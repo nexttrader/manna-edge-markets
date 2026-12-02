@@ -1,5 +1,6 @@
 import { isPg, queryDb } from '../db/database';
 import * as queries from '../db/queries';
+import { publishEvents } from '../publish-gate/publish-gate';
 import { computeBlendedRealizedR } from '../analytics/r-accounting';
 import { computeATR } from './atr';
 import type { MtfStyleSetup, SwingPairMode, TradingStyleMode } from './mtf-style-signals';
@@ -1031,6 +1032,26 @@ async function evaluateAndPersistOpenRows(rows: TrackedMtfSetupRow[], nowIso: st
     });
     if (evalRes.changed) {
       await persistEvaluatedRow(row.id, evalRes, nowIso);
+      if (!row.is_breakeven && evalRes.is_breakeven) {
+        publishEvents.emit('mtf_setup_breakeven', {
+          setupId: row.id,
+          entryPrice: evalRes.entry_price_recorded || row.entry_zone_mid
+        });
+      }
+      if (row.signal_state !== evalRes.signal_state) {
+        if (evalRes.signal_state === 'invalidated' || evalRes.signal_state === 'superseded') {
+          publishEvents.emit('mtf_setup_invalidated', {
+            setupId: row.id,
+            reason: evalRes.invalidation_reason || evalRes.signal_state
+          });
+        } else if (evalRes.signal_state === 'resolved') {
+          publishEvents.emit('mtf_setup_resolved', {
+            setupId: row.id,
+            realizedR: evalRes.realized_r,
+            outcomeType: evalRes.outcome_type || 'resolved'
+          });
+        }
+      }
     }
 
     evaluatedById.set(row.id, {
@@ -1481,6 +1502,7 @@ export async function syncMtfSetupsAndGetLiveBoard(
     );
     if (insertedRows.length > 0) {
       stillOpenByInst.set(c.instrument, insertedRows[0]);
+      publishEvents.emit('mtf_setup_created', insertedRows[0]);
       if (c.market === 'forex' && !openEurLeaderBias && (isPosDollar || isInvDollar)) {
         openEurLeaderBias = deriveEurLeaderBiasFromRows([insertedRows[0]]);
       }

@@ -154,6 +154,16 @@ export const AdminCommandCenter: React.FC<AdminCommandCenterProps> = ({
           onSelect: () => { onSelectTab('assets'); onClose(); }
         },
         {
+          id: 'vault_broker_feed',
+          title: 'Broker Auto-Execution (Futures Prop Feed)',
+          description: 'Control Mini-to-Micro futures forwarding, ProjectX/Webhook bridge, risk limits & Dry-Run simulator',
+          category: 'Destinations',
+          icon: '⚡',
+          tag: 'Vault',
+          isVault: true,
+          onSelect: () => { onSelectTab('broker_feed'); onClose(); }
+        },
+        {
           id: 'vault_strategy_comparison',
           title: 'Strategy Analytics & Benchmarks',
           description: 'Side-by-side equity curves, drawdown benchmarks and strategy comparison',

@@ -426,6 +426,37 @@ export const AdminLandingTiles: React.FC<AdminLandingTilesProps> = ({
         </div>
 
         <div className="console-tiles-grid">
+          {/* Tile #1: Broker Auto-Execution (Dedicated Super Admin Prop Feed) */}
+          <div
+            className="console-tile vault-card"
+            style={{ '--tile-accent': '#10b981', '--tile-glow': 'rgba(16, 185, 129, 0.2)' } as React.CSSProperties}
+            onClick={() => onNavigateTab('broker_feed')}
+          >
+            <div>
+              <div className="console-tile-top font-mono">
+                <div className="console-tile-icon-wrap" style={{ borderColor: '#10b981' }}>⚡</div>
+                <div className="console-tile-tag-wrap">
+                  <span className="console-tile-category">PROP EXECUTION</span>
+                  <span className="console-tile-stat-badge">Micro Auto-Feed</span>
+                </div>
+              </div>
+              <div className="console-tile-body" style={{ marginTop: '14px' }}>
+                <h3 className="console-tile-title">
+                  <span>Broker Auto-Execution</span>
+                  <span>→</span>
+                </h3>
+                <p className="console-tile-desc">
+                  Forward futures Intraday &amp; Scalp signals as Micros (M2K, MCL, MNQ) with SL, TP &amp; Break-Even via ProjectX API or PickMyTrade/TradersPost webhooks.
+                </p>
+              </div>
+            </div>
+            <div className="console-tile-footer font-mono">
+              <button type="button" className="console-tile-launch-btn" style={{ color: '#34d399' }}>
+                Open Broker Feed →
+              </button>
+            </div>
+          </div>
+
           {/* Tile: Asset Visibility Hub */}
           <div
             className="console-tile vault-card"

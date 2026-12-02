@@ -22,6 +22,8 @@ import { processKillzoneMidpointScan } from './scheduler/midpoint-scanner';
 import setupRoutes from './api/setup-routes';
 import adminRoutes from './api/admin-routes';
 import superAdminRoutes from './api/super-admin-routes';
+import brokerFeedRoutes from './api/broker-feed-routes';
+import { brokerFeedDispatcher } from './broker-feed/broker-feed-dispatcher';
 import hawkeyeRoutes from './api/hawkeye-routes';
 import runRoutes from './api/run-routes';
 import eventsRouter from './api/events';
@@ -54,6 +56,7 @@ app.use((req: any, _res: Response, next: NextFunction) => {
 app.use('/api', setupRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/super-admin', superAdminRoutes);
+app.use('/api/super-admin/broker-feed', brokerFeedRoutes);
 app.use('/api/admin/system', userManagementRoutes);
 app.use('/api/admin', runRoutes);
 app.use('/api/hawkeye', hawkeyeRoutes);
@@ -111,6 +114,7 @@ async function startServer() {
     try {
         logger.info('Initializing database...');
         await initializeDatabase();
+        brokerFeedDispatcher.start();
 
         logger.info('Starting IBKR price streaming daemon (if enabled)...');
         try {
@@ -324,6 +328,7 @@ async function startServer() {
             }
             lifecycleSync.stop();
             outcomeDetector.stop();
+            brokerFeedDispatcher.stop();
             stopMtfLifecycleLoop();
             stopMtfDiscoveryWarmup();
             stopEdgeFinderBackgroundRefresh();
