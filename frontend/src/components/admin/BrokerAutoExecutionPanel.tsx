@@ -466,9 +466,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
 
               <div className="bf-form-grid">
                 <div className="bf-field">
-                  <label>API Key {config.hasProjectXApiKey ? '(Saved — leave masked to keep)' : ''}</label>
+                  <label>API Key</label>
                   <input
-                    type="password"
+                    type="text"
                     value={config.projectX.apiKey}
                     onChange={(e) =>
                       setConfig({ ...config, projectX: { ...config.projectX, apiKey: e.target.value } })
@@ -550,9 +550,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
               </div>
 
               <div className="bf-field">
-                <label>Webhook Secret / Token {config.hasWebhookToken ? '(Saved)' : ''}</label>
+                <label>Webhook Secret / Token</label>
                 <input
-                  type="password"
+                  type="text"
                   value={config.webhook.token}
                   onChange={(e) =>
                     setConfig({ ...config, webhook: { ...config.webhook, token: e.target.value } })

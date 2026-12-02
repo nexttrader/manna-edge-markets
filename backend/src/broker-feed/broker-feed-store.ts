@@ -171,12 +171,10 @@ export function maskBrokerConfigForClient(config: BrokerFeedConfig): BrokerFeedC
   return {
     ...config,
     projectX: {
-      ...config.projectX,
-      apiKey: config.projectX.apiKey ? '••••••••••••' : ''
+      ...config.projectX
     },
     webhook: {
-      ...config.webhook,
-      token: config.webhook.token ? '••••••••••••' : ''
+      ...config.webhook
     },
     hasProjectXApiKey: Boolean(config.projectX.apiKey),
     hasWebhookToken: Boolean(config.webhook.token)
