@@ -30,6 +30,20 @@ export interface AdminHeaderProps {
     timestamp?: string;
   } | null;
   onRefreshTwelveData?: () => void;
+  ctraderStatus?: {
+    connected: boolean;
+    accountId: string;
+    environment: string;
+    expiresAt: string | null;
+    daysRemaining: number | null;
+    expiringSoon: boolean;
+    expired: boolean;
+    lastRefreshedAt: string | null;
+    lastConnectedAt: string | null;
+    lastRefreshError: string | null;
+    tokenSource: string;
+  } | null;
+  onOpenCtraderModal?: () => void;
 }
 
 export const AdminHeader: React.FC<AdminHeaderProps> = ({
@@ -42,7 +56,9 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   onOpenCommandCenter,
   onLogout,
   twelveDataUsage,
-  onRefreshTwelveData
+  onRefreshTwelveData,
+  ctraderStatus,
+  onOpenCtraderModal
 }) => {
   const navigate = useNavigate();
   const { canAccessEdgeFinder } = useEdgeFinderAccess();
@@ -123,6 +139,54 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
 
         {/* Right: Live Telemetry / User Pill / Logout */}
         <div className="console-header-right font-mono">
+          {/* cTrader IC Markets Live Feed Status Pill (Super Admin only) */}
+          {currentConsole === 'super_admin' && ctraderStatus && (
+            <button
+              type="button"
+              onClick={onOpenCtraderModal}
+              title={
+                !ctraderStatus.connected
+                  ? `cTrader Offline (${ctraderStatus.lastRefreshError || 'Disconnected'}) — Click to refresh or update tokens`
+                  : ctraderStatus.expiringSoon
+                  ? `cTrader token expires in ${ctraderStatus.daysRemaining}d — Click to refresh`
+                  : `IC Markets cTrader connected (${ctraderStatus.daysRemaining ?? '?'}d left) — Click to manage tokens`
+              }
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: !ctraderStatus.connected
+                  ? 'rgba(239, 68, 68, 0.16)'
+                  : ctraderStatus.expiringSoon
+                  ? 'rgba(245, 158, 11, 0.16)'
+                  : 'rgba(16, 185, 129, 0.12)',
+                border: !ctraderStatus.connected
+                  ? '1px solid rgba(239, 68, 68, 0.55)'
+                  : ctraderStatus.expiringSoon
+                  ? '1px solid rgba(245, 158, 11, 0.55)'
+                  : '1px solid rgba(16, 185, 129, 0.4)',
+                color: !ctraderStatus.connected
+                  ? '#fca5a5'
+                  : ctraderStatus.expiringSoon
+                  ? '#fcd34d'
+                  : '#6ee7b7',
+                padding: '4px 10px',
+                borderRadius: '6px',
+                fontSize: '0.74rem',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              <span>
+                {!ctraderStatus.connected
+                  ? '🔴 cTrader OFFLINE'
+                  : ctraderStatus.expiringSoon
+                  ? `⚠️ cTrader: ${ctraderStatus.daysRemaining}d left`
+                  : `🟢 cTrader: ${ctraderStatus.daysRemaining ?? '?'}d`}
+              </span>
+            </button>
+          )}
+
           {/* Twelve Data Quota Pill (Super Admin only) */}
           {currentConsole === 'super_admin' && twelveDataUsage && (
             <div

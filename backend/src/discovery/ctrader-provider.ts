@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Candle } from './types';
 import { createLogger } from '../telemetry/logger';
+import { queryDb } from '../db/database';
 
 const logger = createLogger('cTraderProvider');
 
@@ -57,10 +58,47 @@ export interface CTraderLiveQuote {
     timestamp: number;
 }
 
+export interface CtraderStatus {
+    connected: boolean;
+    environment: string;
+    accountId: string;
+    expiresAt: string | null;
+    daysRemaining: number | null;
+    expiringSoon: boolean;
+    expired: boolean;
+    lastRefreshedAt: string | null;
+    lastConnectedAt: string | null;
+    lastRefreshError: string | null;
+    tokenSource: 'database' | 'env' | 'fallback';
+    watchedSymbolsCount: number;
+}
+
+const DEFAULT_CLIENT_ID = '39573_6DFom6Ds6qTufd6UEAeuC95ei5cwKqhbUK8EhJ0AJbuB4oFn36';
+const DEFAULT_CLIENT_SECRET = 'QAJOLFHIEK9hYa4jHsDGq9AzwasNo2sUuP52EZYeVd63GqeX6y';
+const DEFAULT_ACCESS_TOKEN = 'HTsC4gfCgycHtZAi8de_HhNqgFwsyvD5CUKA3d6m6W4';
+const DEFAULT_REFRESH_TOKEN = 'aliOfcmMvUzFuCVRgFORY96GyIXP3tiUVaBnpS4Fj2w';
+const DEFAULT_ACCOUNT_ID = '48662843';
+const DEFAULT_TOKEN_LIFETIME_SEC = 2628000; // ~30.4 days (cTrader standard)
+const DEFAULT_SEED_EXPIRES_AT_MS = new Date('2027-01-02T16:00:00.000Z').getTime();
+
+const PROACTIVE_RENEW_THRESHOLD_DAYS = 5;
+const RENEWAL_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // Check every 6 hours
+
 let ctClient: any = null;
 let isConnected = false;
 let isStarting = false;
 let spotUnsubscribe: (() => Promise<void>) | null = null;
+let renewalTimer: NodeJS.Timeout | null = null;
+let dbTableInitialized = false;
+
+// Track active token lifecycle for proactive renewal & Super Admin monitoring
+let currentAccessToken = '';
+let currentRefreshToken = '';
+let tokenExpiresAtMs: number | null = DEFAULT_SEED_EXPIRES_AT_MS;
+let lastRefreshedAt: string | null = null;
+let lastConnectedAt: string | null = null;
+let lastRefreshError: string | null = null;
+let tokenSource: 'database' | 'env' | 'fallback' = 'fallback';
 
 // Backoff & cooldown state to protect from aggressive reconnect loops
 let nextAllowedConnectAttempt = 0;
@@ -79,6 +117,77 @@ async function getCtraderLib(): Promise<any> {
     return Function('return import("ctrader-ts")')();
 }
 
+async function ensureTokenTable(): Promise<void> {
+    if (dbTableInitialized) return;
+    await queryDb(`
+        CREATE TABLE IF NOT EXISTS ctrader_tokens (
+            id INTEGER PRIMARY KEY,
+            access_token TEXT NOT NULL,
+            refresh_token TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            last_refreshed_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    `);
+    dbTableInitialized = true;
+}
+
+async function loadTokensFromDb(): Promise<{
+    accessToken: string;
+    refreshToken: string;
+    expiresAtMs: number;
+    lastRefreshedAt: string;
+} | null> {
+    try {
+        await ensureTokenTable();
+        const rows = await queryDb<{
+            access_token: string;
+            refresh_token: string;
+            expires_at: string;
+            last_refreshed_at: string;
+        }>('SELECT access_token, refresh_token, expires_at, last_refreshed_at FROM ctrader_tokens WHERE id = 1');
+        if (rows && rows.length > 0 && rows[0].access_token) {
+            const parsedExpiry = Date.parse(rows[0].expires_at);
+            return {
+                accessToken: rows[0].access_token,
+                refreshToken: rows[0].refresh_token || '',
+                expiresAtMs: Number.isFinite(parsedExpiry) ? parsedExpiry : DEFAULT_SEED_EXPIRES_AT_MS,
+                lastRefreshedAt: rows[0].last_refreshed_at || new Date().toISOString(),
+            };
+        }
+    } catch (err: any) {
+        logger.warn({ err: err?.message }, 'Could not load cTrader tokens from DB (will use env/fallback)');
+    }
+    return null;
+}
+
+async function saveTokensToDb(
+    accessToken: string,
+    refreshToken: string,
+    expiresAtMs: number,
+    refreshedAtIso = new Date().toISOString()
+): Promise<void> {
+    try {
+        await ensureTokenTable();
+        const expiresAtIso = new Date(expiresAtMs).toISOString();
+        const nowIso = new Date().toISOString();
+        const existing = await queryDb<{ id: number }>('SELECT id FROM ctrader_tokens WHERE id = 1');
+        if (existing && existing.length > 0) {
+            await queryDb(
+                'UPDATE ctrader_tokens SET access_token = ?, refresh_token = ?, expires_at = ?, last_refreshed_at = ?, updated_at = ? WHERE id = 1',
+                [accessToken, refreshToken, expiresAtIso, refreshedAtIso, nowIso]
+            );
+        } else {
+            await queryDb(
+                'INSERT INTO ctrader_tokens (id, access_token, refresh_token, expires_at, last_refreshed_at, updated_at) VALUES (1, ?, ?, ?, ?, ?)',
+                [accessToken, refreshToken, expiresAtIso, refreshedAtIso, nowIso]
+            );
+        }
+    } catch (err: any) {
+        logger.warn({ err: err?.message }, 'Could not persist cTrader tokens to DB');
+    }
+}
+
 /**
  * Automatically exchange a refresh token for a fresh access token & refresh token.
  */
@@ -86,7 +195,7 @@ async function refreshCtraderToken(
     clientId: string,
     clientSecret: string,
     refreshToken: string
-): Promise<{ accessToken: string; refreshToken?: string } | null> {
+): Promise<{ accessToken: string; refreshToken?: string; expiresIn?: number; error?: string } | null> {
     try {
         const url = new URL('https://openapi.ctrader.com/apps/token');
         url.searchParams.set('grant_type', 'refresh_token');
@@ -97,18 +206,24 @@ async function refreshCtraderToken(
         const res = await fetch(url.toString(), {
             headers: { Accept: 'application/json' },
         });
-        if (!res.ok) return null;
+        if (!res.ok) {
+            return { accessToken: '', error: `HTTP ${res.status} ${res.statusText}` };
+        }
 
         const body = (await res.json()) as any;
         if (body.accessToken) {
             return {
                 accessToken: body.accessToken,
                 refreshToken: body.refreshToken || refreshToken,
+                expiresIn: Number(body.expiresIn) || DEFAULT_TOKEN_LIFETIME_SEC,
             };
         }
-        return null;
-    } catch {
-        return null;
+        const errMsg = body.errorCode
+            ? `${body.errorCode}: ${body.description || 'Token refresh rejected'}`
+            : 'No accessToken returned by cTrader';
+        return { accessToken: '', error: errMsg };
+    } catch (err: any) {
+        return { accessToken: '', error: err?.message || String(err) };
     }
 }
 
@@ -136,6 +251,55 @@ function syncTokenToEnv(newAccessToken: string, newRefreshToken?: string) {
     }
 }
 
+function getDaysRemaining(): number | null {
+    if (!tokenExpiresAtMs) return null;
+    const diffMs = tokenExpiresAtMs - Date.now();
+    return Number((diffMs / (24 * 60 * 60 * 1000)).toFixed(1));
+}
+
+export function getCtraderStatus(): CtraderStatus {
+    const daysRemaining = getDaysRemaining();
+    return {
+        connected: isConnected && ctClient !== null,
+        environment: (process.env.CTRADER_ENVIRONMENT as 'demo' | 'live') || 'demo',
+        accountId: process.env.CTRADER_ACCOUNT_ID || DEFAULT_ACCOUNT_ID,
+        expiresAt: tokenExpiresAtMs ? new Date(tokenExpiresAtMs).toISOString() : null,
+        daysRemaining,
+        expiringSoon: daysRemaining !== null && daysRemaining <= PROACTIVE_RENEW_THRESHOLD_DAYS,
+        expired: daysRemaining !== null && daysRemaining <= 0,
+        lastRefreshedAt,
+        lastConnectedAt,
+        lastRefreshError,
+        tokenSource,
+        watchedSymbolsCount: Object.keys(DEFAULT_DIGITS).length,
+    };
+}
+
+function ensureRenewalTimer(): void {
+    if (renewalTimer) return;
+    renewalTimer = setInterval(async () => {
+        try {
+            const daysRemaining = getDaysRemaining();
+            const needsProactiveRenew = daysRemaining !== null && daysRemaining <= PROACTIVE_RENEW_THRESHOLD_DAYS;
+            if (needsProactiveRenew) {
+                logger.info(
+                    { daysRemaining },
+                    'cTrader token approaching expiry — running proactive background renewal...'
+                );
+                const result = await forceRefreshCtraderToken();
+                if (!result.success) {
+                    logger.error({ err: result.error }, 'Proactive cTrader token renewal failed! Super Admin action required.');
+                }
+            }
+        } catch (err: any) {
+            logger.error({ err: err?.message }, 'Unexpected error in cTrader proactive renewal check');
+        }
+    }, RENEWAL_CHECK_INTERVAL_MS);
+    if (renewalTimer.unref) {
+        renewalTimer.unref();
+    }
+}
+
 export function isCtraderConnected(): boolean {
     return isConnected && ctClient !== null;
 }
@@ -148,14 +312,33 @@ export async function startCtraderProvider(force = false): Promise<void> {
     if (isConnected || isStarting) return;
     if (!force && Date.now() < nextAllowedConnectAttempt) return;
 
-    const clientId = process.env.CTRADER_CLIENT_ID || '39573_6DFom6Ds6qTufd6UEAeuC95ei5cwKqhbUK8EhJ0AJbuB4oFn36';
-    const clientSecret = process.env.CTRADER_CLIENT_SECRET || 'QAJOLFHIEK9hYa4jHsDGq9AzwasNo2sUuP52EZYeVd63GqeX6y';
-    const fallbackAccessToken = 'HTsC4gfCgycHtZAi8de_HhNqgFwsyvD5CUKA3d6m6W4';
-    const fallbackRefreshToken = 'aliOfcmMvUzFuCVRgFORY96GyIXP3tiUVaBnpS4Fj2w';
-    let accessToken = process.env.CTRADER_ACCESS_TOKEN || fallbackAccessToken;
-    let refreshToken = process.env.CTRADER_REFRESH_TOKEN || fallbackRefreshToken;
-    const accountIdStr = process.env.CTRADER_ACCOUNT_ID || '48662843';
+    const clientId = process.env.CTRADER_CLIENT_ID || DEFAULT_CLIENT_ID;
+    const clientSecret = process.env.CTRADER_CLIENT_SECRET || DEFAULT_CLIENT_SECRET;
+    const accountIdStr = process.env.CTRADER_ACCOUNT_ID || DEFAULT_ACCOUNT_ID;
     const environment = (process.env.CTRADER_ENVIRONMENT as 'demo' | 'live') || 'demo';
+
+    // Load persisted tokens from DB first so Render restarts never revert to stale env tokens
+    const dbTokens = await loadTokensFromDb();
+    let accessToken = '';
+    let refreshToken = '';
+
+    if (dbTokens?.accessToken) {
+        accessToken = dbTokens.accessToken;
+        refreshToken = dbTokens.refreshToken || process.env.CTRADER_REFRESH_TOKEN || DEFAULT_REFRESH_TOKEN;
+        tokenExpiresAtMs = dbTokens.expiresAtMs;
+        lastRefreshedAt = dbTokens.lastRefreshedAt;
+        tokenSource = 'database';
+    } else if (process.env.CTRADER_ACCESS_TOKEN) {
+        accessToken = process.env.CTRADER_ACCESS_TOKEN;
+        refreshToken = process.env.CTRADER_REFRESH_TOKEN || DEFAULT_REFRESH_TOKEN;
+        tokenExpiresAtMs = DEFAULT_SEED_EXPIRES_AT_MS;
+        tokenSource = 'env';
+    } else {
+        accessToken = DEFAULT_ACCESS_TOKEN;
+        refreshToken = DEFAULT_REFRESH_TOKEN;
+        tokenExpiresAtMs = DEFAULT_SEED_EXPIRES_AT_MS;
+        tokenSource = 'fallback';
+    }
 
     if (!clientId || !clientSecret || !accessToken || !accountIdStr) {
         logger.warn('cTrader credentials not fully configured in environment. cTrader provider inactive.');
@@ -164,7 +347,7 @@ export async function startCtraderProvider(force = false): Promise<void> {
 
     isStarting = true;
     try {
-        logger.info({ environment, accountId: accountIdStr }, 'Connecting to cTrader Open API...');
+        logger.info({ environment, accountId: accountIdStr, tokenSource }, 'Connecting to cTrader Open API...');
         const { connect } = await getCtraderLib();
 
         let ct: any = null;
@@ -190,7 +373,14 @@ export async function startCtraderProvider(force = false): Promise<void> {
                         logger.info('🟢 Successfully refreshed cTrader tokens! Re-authenticating...');
                         accessToken = refreshed.accessToken;
                         refreshToken = refreshed.refreshToken || refreshToken;
+                        const newExpiryMs = Date.now() + (refreshed.expiresIn || DEFAULT_TOKEN_LIFETIME_SEC) * 1000;
+                        const nowIso = new Date().toISOString();
+                        tokenExpiresAtMs = newExpiryMs;
+                        lastRefreshedAt = nowIso;
+                        lastRefreshError = null;
+                        tokenSource = 'database';
                         syncTokenToEnv(accessToken, refreshToken);
+                        await saveTokensToDb(accessToken, refreshToken, newExpiryMs, nowIso);
 
                         ct = await connect({
                             clientId,
@@ -200,14 +390,22 @@ export async function startCtraderProvider(force = false): Promise<void> {
                             environment,
                         });
                         recovered = true;
+                    } else if (refreshed?.error) {
+                        lastRefreshError = refreshed.error;
                     }
                 }
 
-                if (!recovered && accessToken !== fallbackAccessToken) {
-                    logger.info('Env cTrader token rejected; falling back to latest configured token...');
-                    accessToken = fallbackAccessToken;
-                    refreshToken = fallbackRefreshToken;
+                if (!recovered && accessToken !== DEFAULT_ACCESS_TOKEN) {
+                    logger.info('Configured cTrader token rejected; falling back to latest configured seed token...');
+                    accessToken = DEFAULT_ACCESS_TOKEN;
+                    refreshToken = DEFAULT_REFRESH_TOKEN;
+                    const nowIso = new Date().toISOString();
+                    tokenExpiresAtMs = DEFAULT_SEED_EXPIRES_AT_MS;
+                    lastRefreshedAt = nowIso;
+                    lastRefreshError = null;
+                    tokenSource = 'database';
                     syncTokenToEnv(accessToken, refreshToken);
+                    await saveTokensToDb(accessToken, refreshToken, DEFAULT_SEED_EXPIRES_AT_MS, nowIso);
 
                     ct = await connect({
                         clientId,
@@ -227,11 +425,24 @@ export async function startCtraderProvider(force = false): Promise<void> {
             }
         }
 
+        // Persist working token to DB on first seed so future Render restarts always use DB state
+        if (!dbTokens) {
+            const nowIso = new Date().toISOString();
+            lastRefreshedAt = lastRefreshedAt || nowIso;
+            await saveTokensToDb(accessToken, refreshToken, tokenExpiresAtMs || DEFAULT_SEED_EXPIRES_AT_MS, lastRefreshedAt);
+            tokenSource = 'database';
+        }
+
+        currentAccessToken = accessToken;
+        currentRefreshToken = refreshToken;
         ctClient = ct;
         isConnected = true;
         isStarting = false;
         nextAllowedConnectAttempt = 0;
-        logger.info('🟢 Successfully connected and authorized with cTrader Open API (IC Markets)!');
+        lastConnectedAt = new Date().toISOString();
+        lastRefreshError = null;
+        ensureRenewalTimer();
+        logger.info({ daysRemaining: getDaysRemaining() }, '🟢 Successfully connected and authorized with cTrader Open API (IC Markets)!');
 
         // Query symbol details to ensure accurate digits
         const watchSymbolNames = Object.keys(DEFAULT_DIGITS);
@@ -319,9 +530,10 @@ export async function startCtraderProvider(force = false): Promise<void> {
         });
 
         ct.onTokenInvalidated(() => {
-            logger.warn('cTrader access token invalidated or expired.');
+            logger.warn('cTrader access token invalidated or expired — triggering immediate auto-refresh.');
             isConnected = false;
             nextAllowedConnectAttempt = 0; // Allow immediate re-connect / auto-refresh attempt
+            forceRefreshCtraderToken().catch(() => {});
         });
     } catch (err: any) {
         isStarting = false;
@@ -333,19 +545,25 @@ export async function startCtraderProvider(force = false): Promise<void> {
                             err?.message?.includes('CH_CLIENT_AUTH_FAILURE');
 
         if (isAuthIssue) {
+            lastRefreshError = err?.message || 'cTrader authentication failed (token expired or invalid)';
             nextAllowedConnectAttempt = Date.now() + AUTH_FAILURE_COOLDOWN_MS;
             logger.error(
                 { err: err.message, nextRetryInMinutes: AUTH_FAILURE_COOLDOWN_MS / 60000 },
-                'cTrader authentication failed (token expired or invalid). Run `npm run ctrader:auth` or update CTRADER_ACCESS_TOKEN. Cooldown active (clean fallback to Twelve Data / Yahoo).'
+                'cTrader authentication failed (token expired or invalid). Run `npm run ctrader:auth` or update tokens in Super Admin. Cooldown active (clean fallback to Twelve Data / Yahoo).'
             );
         } else {
+            lastRefreshError = err?.message || 'Failed to initialize cTrader Open API connection';
             nextAllowedConnectAttempt = Date.now() + NETWORK_FAILURE_COOLDOWN_MS;
             logger.error({ err: err.message }, 'Failed to initialize cTrader Open API connection. Retrying in 30s.');
         }
     }
 }
 
-export async function stopCtraderProvider(): Promise<void> {
+export async function stopCtraderProvider(options?: { keepTimer?: boolean }): Promise<void> {
+    if (!options?.keepTimer && renewalTimer) {
+        clearInterval(renewalTimer);
+        renewalTimer = null;
+    }
     if (spotUnsubscribe) {
         try {
             await spotUnsubscribe();
@@ -358,6 +576,124 @@ export async function stopCtraderProvider(): Promise<void> {
     isConnected = false;
     isStarting = false;
     logger.info('cTrader provider stopped.');
+}
+
+/**
+ * Force an immediate OAuth refresh using the stored refresh token, persist the
+ * new token pair to DB + env, and reconnect live without requiring a redeploy.
+ */
+export async function forceRefreshCtraderToken(): Promise<{
+    success: boolean;
+    status: CtraderStatus;
+    error?: string;
+}> {
+    const clientId = process.env.CTRADER_CLIENT_ID || DEFAULT_CLIENT_ID;
+    const clientSecret = process.env.CTRADER_CLIENT_SECRET || DEFAULT_CLIENT_SECRET;
+
+    let refreshToken = currentRefreshToken;
+    if (!refreshToken) {
+        const dbTokens = await loadTokensFromDb();
+        refreshToken = dbTokens?.refreshToken || process.env.CTRADER_REFRESH_TOKEN || DEFAULT_REFRESH_TOKEN;
+    }
+
+    if (!refreshToken) {
+        const error = 'No refresh token available. Please paste a new token pair from cTrader Open API.';
+        lastRefreshError = error;
+        return { success: false, status: getCtraderStatus(), error };
+    }
+
+    const refreshed = await refreshCtraderToken(clientId, clientSecret, refreshToken);
+    if (!refreshed?.accessToken) {
+        const error = refreshed?.error || 'cTrader rejected the refresh token. Paste a fresh token pair in Super Admin.';
+        lastRefreshError = error;
+        logger.error({ err: error }, 'Manual/proactive cTrader token refresh failed');
+        return { success: false, status: getCtraderStatus(), error };
+    }
+
+    const newAccessToken = refreshed.accessToken;
+    const newRefreshToken = refreshed.refreshToken || refreshToken;
+    const newExpiryMs = Date.now() + (refreshed.expiresIn || DEFAULT_TOKEN_LIFETIME_SEC) * 1000;
+    const nowIso = new Date().toISOString();
+
+    currentAccessToken = newAccessToken;
+    currentRefreshToken = newRefreshToken;
+    tokenExpiresAtMs = newExpiryMs;
+    lastRefreshedAt = nowIso;
+    lastRefreshError = null;
+    tokenSource = 'database';
+
+    syncTokenToEnv(newAccessToken, newRefreshToken);
+    await saveTokensToDb(newAccessToken, newRefreshToken, newExpiryMs, nowIso);
+
+    // Reconnect cleanly with the new access token
+    await stopCtraderProvider({ keepTimer: true });
+    nextAllowedConnectAttempt = 0;
+    await startCtraderProvider(true);
+
+    const status = getCtraderStatus();
+    if (!status.connected) {
+        return {
+            success: false,
+            status,
+            error: status.lastRefreshError || 'Refreshed token saved, but reconnect did not complete.',
+        };
+    }
+
+    logger.info({ expiresAt: status.expiresAt, daysRemaining: status.daysRemaining }, '🟢 cTrader token refreshed and reconnected live!');
+    return { success: true, status };
+}
+
+/**
+ * Super Admin zero-deploy override: save a freshly generated Access + Refresh
+ * token pair to the database and reconnect live immediately.
+ */
+export async function updateCtraderTokensAndReconnect(
+    accessTokenInput: string,
+    refreshTokenInput: string,
+    expiresInSeconds = DEFAULT_TOKEN_LIFETIME_SEC
+): Promise<{
+    success: boolean;
+    status: CtraderStatus;
+    error?: string;
+}> {
+    const newAccessToken = (accessTokenInput || '').trim();
+    const newRefreshToken = (refreshTokenInput || '').trim();
+
+    if (!newAccessToken || newAccessToken.length < 10) {
+        return { success: false, status: getCtraderStatus(), error: 'Valid Access Token is required.' };
+    }
+
+    const lifetimeSec = Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
+        ? expiresInSeconds
+        : DEFAULT_TOKEN_LIFETIME_SEC;
+    const newExpiryMs = Date.now() + lifetimeSec * 1000;
+    const nowIso = new Date().toISOString();
+
+    currentAccessToken = newAccessToken;
+    currentRefreshToken = newRefreshToken || currentRefreshToken;
+    tokenExpiresAtMs = newExpiryMs;
+    lastRefreshedAt = nowIso;
+    lastRefreshError = null;
+    tokenSource = 'database';
+
+    syncTokenToEnv(newAccessToken, currentRefreshToken);
+    await saveTokensToDb(newAccessToken, currentRefreshToken, newExpiryMs, nowIso);
+
+    await stopCtraderProvider({ keepTimer: true });
+    nextAllowedConnectAttempt = 0;
+    await startCtraderProvider(true);
+
+    const status = getCtraderStatus();
+    if (!status.connected) {
+        return {
+            success: false,
+            status,
+            error: status.lastRefreshError || 'Saved tokens, but cTrader rejected authentication. Double-check the Access Token.',
+        };
+    }
+
+    logger.info({ expiresAt: status.expiresAt, daysRemaining: status.daysRemaining }, '🟢 Super Admin updated cTrader tokens and reconnected live!');
+    return { success: true, status };
 }
 
 export function getCtraderLivePrice(instrument: string): number {

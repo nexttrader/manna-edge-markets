@@ -88,6 +88,89 @@ export const SuperAdminPanel: React.FC = () => {
     timestamp?: string;
   } | null>(null);
 
+  // Live IC Markets cTrader OAuth & Token Health State
+  const [ctraderStatus, setCtraderStatus] = useState<{
+    connected: boolean;
+    accountId: string;
+    environment: string;
+    expiresAt: string | null;
+    daysRemaining: number | null;
+    expiringSoon: boolean;
+    expired: boolean;
+    lastRefreshedAt: string | null;
+    lastConnectedAt: string | null;
+    lastRefreshError: string | null;
+    tokenSource: string;
+    watchedSymbolsCount?: number;
+  } | null>(null);
+  const [isCtraderModalOpen, setIsCtraderModalOpen] = useState(false);
+  const [ctraderBusy, setCtraderBusy] = useState(false);
+  const [ctraderFeedback, setCtraderFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [manualAccessToken, setManualAccessToken] = useState('');
+  const [manualRefreshToken, setManualRefreshToken] = useState('');
+
+  const fetchCtraderStatus = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/super-admin/ctrader/status`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.status) setCtraderStatus(json.status);
+      }
+    } catch {}
+  };
+
+  const handleForceRefreshCtrader = async () => {
+    setCtraderBusy(true);
+    setCtraderFeedback(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/super-admin/ctrader/refresh`, { method: 'POST' });
+      const json = await res.json();
+      if (json.status) setCtraderStatus(json.status);
+      if (res.ok && json.success) {
+        setCtraderFeedback({ type: 'success', text: 'Refreshed cTrader OAuth tokens and reconnected live!' });
+      } else {
+        setCtraderFeedback({ type: 'error', text: json.error || 'Auto-refresh failed. Paste a fresh token pair below.' });
+      }
+    } catch (e: any) {
+      setCtraderFeedback({ type: 'error', text: e?.message || 'Network error refreshing cTrader token.' });
+    } finally {
+      setCtraderBusy(false);
+    }
+  };
+
+  const handleSaveManualCtraderTokens = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualAccessToken.trim()) {
+      setCtraderFeedback({ type: 'error', text: 'Please paste an Access Token.' });
+      return;
+    }
+    setCtraderBusy(true);
+    setCtraderFeedback(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/super-admin/ctrader/tokens`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accessToken: manualAccessToken.trim(),
+          refreshToken: manualRefreshToken.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (json.status) setCtraderStatus(json.status);
+      if (res.ok && json.success) {
+        setManualAccessToken('');
+        setManualRefreshToken('');
+        setCtraderFeedback({ type: 'success', text: 'Saved tokens to database and reconnected live to IC Markets!' });
+      } else {
+        setCtraderFeedback({ type: 'error', text: json.error || 'Failed to authenticate with provided tokens.' });
+      }
+    } catch (e: any) {
+      setCtraderFeedback({ type: 'error', text: e?.message || 'Network error saving cTrader tokens.' });
+    } finally {
+      setCtraderBusy(false);
+    }
+  };
+
   const fetchTwelveDataUsage = async (force = false) => {
     try {
       const res = await fetch(`${API_BASE}/api/super-admin/twelve-data-usage${force ? '?force=true' : ''}`);
@@ -699,9 +782,11 @@ export const SuperAdminPanel: React.FC = () => {
     fetchLatestAuditReport();
     fetchDailyCapStatus();
     fetchTwelveDataUsage();
+    fetchCtraderStatus();
     const interval = setInterval(() => {
       fetchSuperAdminData();
       fetchSentinelData();
+      fetchCtraderStatus();
     }, 15000);
     return () => clearInterval(interval);
   }, []);
@@ -744,6 +829,8 @@ export const SuperAdminPanel: React.FC = () => {
         onLogout={() => { logout(); navigate('/login'); }}
         twelveDataUsage={twelveDataUsage}
         onRefreshTwelveData={() => fetchTwelveDataUsage(true)}
+        ctraderStatus={ctraderStatus}
+        onOpenCtraderModal={() => { setCtraderFeedback(null); setIsCtraderModalOpen(true); }}
       />
 
       <AdminCommandCenter
@@ -756,6 +843,249 @@ export const SuperAdminPanel: React.FC = () => {
       />
 
       <main className="container" style={{ maxWidth: '1540px', margin: '20px auto', padding: '0 24px' }}>
+        {ctraderStatus && (!ctraderStatus.connected || ctraderStatus.expiringSoon) && (
+          <div
+            className="font-mono"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '16px',
+              padding: '12px 16px',
+              marginBottom: '16px',
+              borderRadius: '10px',
+              background: !ctraderStatus.connected
+                ? 'rgba(239, 68, 68, 0.14)'
+                : 'rgba(245, 158, 11, 0.14)',
+              border: !ctraderStatus.connected
+                ? '1px solid rgba(239, 68, 68, 0.5)'
+                : '1px solid rgba(245, 158, 11, 0.5)',
+              color: !ctraderStatus.connected ? '#fecaca' : '#fde68a',
+              fontSize: '0.82rem',
+            }}
+          >
+            <div>
+              <strong>
+                {!ctraderStatus.connected
+                  ? '🔴 IC MARKETS cTRADER OFFLINE (FALLBACK: TWELVE DATA): '
+                  : `⚠️ cTRADER TOKEN EXPIRES IN ${ctraderStatus.daysRemaining} DAYS: `}
+              </strong>
+              <span>
+                {!ctraderStatus.connected
+                  ? ctraderStatus.lastRefreshError || 'Forex charts fell back to Twelve Data. Refresh or paste a new cTrader token pair.'
+                  : 'Auto-renewal runs every 6 hours, or you can refresh/update tokens right now.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setCtraderFeedback(null); setIsCtraderModalOpen(true); }}
+              style={{
+                whiteSpace: 'nowrap',
+                padding: '6px 12px',
+                borderRadius: '6px',
+                border: '1px solid rgba(255,255,255,0.28)',
+                background: 'rgba(15, 23, 42, 0.75)',
+                color: '#fff',
+                fontWeight: 700,
+                cursor: 'pointer',
+                fontSize: '0.76rem',
+              }}
+            >
+              Manage cTrader Tokens
+            </button>
+          </div>
+        )}
+
+        {isCtraderModalOpen && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(2, 6, 23, 0.78)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+            }}
+            onClick={() => setIsCtraderModalOpen(false)}
+          >
+            <div
+              className="font-mono"
+              style={{
+                width: '100%',
+                maxWidth: '560px',
+                background: '#0b1220',
+                border: '1px solid rgba(148, 163, 184, 0.28)',
+                borderRadius: '14px',
+                padding: '22px',
+                color: '#e2e8f0',
+                boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                <h3 style={{ margin: 0, fontSize: '1rem', color: '#f8fafc' }}>
+                  🔌 IC Markets cTrader OAuth & Auto-Renewal
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsCtraderModalOpen(false)}
+                  style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '1.1rem', cursor: 'pointer' }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {ctraderStatus && (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '10px',
+                    padding: '12px',
+                    borderRadius: '8px',
+                    background: 'rgba(15, 23, 42, 0.75)',
+                    border: '1px solid rgba(148, 163, 184, 0.16)',
+                    fontSize: '0.78rem',
+                    marginBottom: '14px',
+                  }}
+                >
+                  <div>
+                    <span style={{ color: '#94a3b8' }}>Status: </span>
+                    <strong style={{ color: ctraderStatus.connected ? '#34d399' : '#f87171' }}>
+                      {ctraderStatus.connected ? 'CONNECTED' : 'OFFLINE (TWELVE DATA)'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ color: '#94a3b8' }}>Days Left: </span>
+                    <strong style={{ color: ctraderStatus.expiringSoon ? '#fbbf24' : '#34d399' }}>
+                      {ctraderStatus.daysRemaining !== null ? `${ctraderStatus.daysRemaining}d` : 'Unknown'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ color: '#94a3b8' }}>Account: </span>
+                    <span>{ctraderStatus.accountId} ({ctraderStatus.environment})</span>
+                  </div>
+                  <div>
+                    <span style={{ color: '#94a3b8' }}>Storage: </span>
+                    <span>{ctraderStatus.tokenSource}</span>
+                  </div>
+                  {ctraderStatus.expiresAt && (
+                    <div style={{ gridColumn: '1 / -1', color: '#94a3b8' }}>
+                      Expires: <span style={{ color: '#cbd5e1' }}>{new Date(ctraderStatus.expiresAt).toLocaleString()}</span>
+                    </div>
+                  )}
+                  {ctraderStatus.lastRefreshError && (
+                    <div style={{ gridColumn: '1 / -1', color: '#fca5a5' }}>
+                      Last Error: {ctraderStatus.lastRefreshError}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {ctraderFeedback && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    marginBottom: '14px',
+                    fontSize: '0.78rem',
+                    background: ctraderFeedback.type === 'success' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)',
+                    border: ctraderFeedback.type === 'success' ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(239, 68, 68, 0.45)',
+                    color: ctraderFeedback.type === 'success' ? '#6ee7b7' : '#fca5a5',
+                  }}
+                >
+                  {ctraderFeedback.text}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '10px', marginBottom: '18px' }}>
+                <button
+                  type="button"
+                  disabled={ctraderBusy}
+                  onClick={handleForceRefreshCtrader}
+                  style={{
+                    flex: 1,
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(16, 185, 129, 0.5)',
+                    background: 'rgba(16, 185, 129, 0.18)',
+                    color: '#6ee7b7',
+                    fontWeight: 700,
+                    cursor: ctraderBusy ? 'not-allowed' : 'pointer',
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  {ctraderBusy ? 'Refreshing...' : '🔄 Auto-Refresh Token Now'}
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveManualCtraderTokens} style={{ borderTop: '1px solid rgba(148,163,184,0.18)', paddingTop: '14px' }}>
+                <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginBottom: '10px' }}>
+                  Zero-Deploy Override — Paste fresh tokens from cTrader Open API Playground (saved to DB & reconnected live):
+                </div>
+                <label style={{ display: 'block', fontSize: '0.74rem', color: '#cbd5e1', marginBottom: '4px' }}>
+                  Access Token
+                </label>
+                <input
+                  type="text"
+                  value={manualAccessToken}
+                  onChange={(e) => setManualAccessToken(e.target.value)}
+                  placeholder="Paste new cTrader Access Token"
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(148,163,184,0.3)',
+                    background: '#0f172a',
+                    color: '#f8fafc',
+                    marginBottom: '10px',
+                    fontSize: '0.78rem',
+                  }}
+                />
+                <label style={{ display: 'block', fontSize: '0.74rem', color: '#cbd5e1', marginBottom: '4px' }}>
+                  Refresh Token
+                </label>
+                <input
+                  type="text"
+                  value={manualRefreshToken}
+                  onChange={(e) => setManualRefreshToken(e.target.value)}
+                  placeholder="Paste new cTrader Refresh Token"
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(148,163,184,0.3)',
+                    background: '#0f172a',
+                    color: '#f8fafc',
+                    marginBottom: '12px',
+                    fontSize: '0.78rem',
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={ctraderBusy || !manualAccessToken.trim()}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(56, 189, 248, 0.5)',
+                    background: 'rgba(56, 189, 248, 0.16)',
+                    color: '#7dd3fc',
+                    fontWeight: 700,
+                    cursor: ctraderBusy || !manualAccessToken.trim() ? 'not-allowed' : 'pointer',
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  {ctraderBusy ? 'Saving & Reconnecting...' : '💾 Save Tokens & Reconnect Live'}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
         <TradingStyleComparisonCard />
         {/* LANDING SECTION: MISSION CONTROL DESTINATION TILES */}
         {activeTab === 'overview' && (

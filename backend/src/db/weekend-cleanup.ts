@@ -266,3 +266,179 @@ export async function purgePreCutoffScalpTradesFromDb(
     scalpOutcomesRemoved: res.scalpOutcomesRemoved
   };
 }
+
+// Exact window when the Oct 23 cTrader OAuth token expired (30.4 days -> Nov 22 17:28Z)
+// until commit ff19ece restored live IC Markets cTrader feeds on Render (Dec 3 16:20Z).
+export const TWELVE_DATA_FALLBACK_START_ISO = '2026-11-22T17:00:00.000Z';
+export const TWELVE_DATA_FALLBACK_END_ISO = '2026-12-03T16:20:00.000Z';
+
+export interface TwelveDataForexLossCleanupResult {
+  intradayOutcomesRemoved: number;
+  forexSetupsRemoved: number;
+  mtfLossesRemoved: number;
+  exclusiveLossesRemoved: number;
+  totalRemoved: number;
+}
+
+function isInTwelveDataFallbackWindow(
+  iso: string | null | undefined,
+  startIso: string,
+  endIso: string
+): boolean {
+  if (!iso) return false;
+  const ts = Date.parse(String(iso));
+  const startMs = Date.parse(startIso);
+  const endMs = Date.parse(endIso);
+  if (!Number.isFinite(ts) || !Number.isFinite(startMs) || !Number.isFinite(endMs)) return false;
+  return ts >= startMs && ts <= endMs;
+}
+
+function isForexInstrumentOrMarket(instrument?: string | null, market?: string | null): boolean {
+  if (String(market || '').toLowerCase() === 'forex') return true;
+  return String(instrument || '').includes('/');
+}
+
+/**
+ * Removes Forex LOST trades recorded during the Twelve Data fallback outage window
+ * (2026-11-22T17:00:00.000Z to 2026-12-03T16:20:00.000Z) across Intraday (`outcomes`,
+ * `forex_edge_setups`), Scalping/Swing (`mtf_style_setups`), and Elite Fractal
+ * (`superadmin_edge_setups`), while preserving Futures trades and Forex wins/BEs.
+ */
+export async function purgeTwelveDataFallbackForexLossesFromDb(
+  startIso: string = TWELVE_DATA_FALLBACK_START_ISO,
+  endIso: string = TWELVE_DATA_FALLBACK_END_ISO
+): Promise<TwelveDataForexLossCleanupResult> {
+  let intradayOutcomesRemoved = 0;
+  let forexSetupsRemoved = 0;
+  let mtfLossesRemoved = 0;
+  let exclusiveLossesRemoved = 0;
+
+  // 1. Intraday Forex loss outcomes (`outcomes` + parent `forex_edge_setups`)
+  try {
+    const outcomeRows = await queryDb<any>(`
+      SELECT
+        o.id,
+        o.setup_id,
+        o.setup_market,
+        o.outcome_type,
+        o.realized_pl,
+        o.is_breakeven,
+        o.exit_reason,
+        o.execution_time,
+        o.created_at,
+        f.instrument AS forex_instrument,
+        f.market AS forex_market,
+        f.resolved_at AS forex_resolved_at
+      FROM outcomes o
+      LEFT JOIN forex_edge_setups f ON o.setup_id = f.id
+    `);
+
+    const setupIdsToDelete = new Set<string>();
+    for (const row of outcomeRows) {
+      if (!isForexInstrumentOrMarket(row.forex_instrument, row.forex_market || row.setup_market)) {
+        continue;
+      }
+      const eventIso = row.execution_time || row.forex_resolved_at || row.created_at;
+      if (!isInTwelveDataFallbackWindow(eventIso, startIso, endIso)) {
+        continue;
+      }
+      const isBe = Number(row.is_breakeven || 0) === 1;
+      const oType = String(row.outcome_type || '').toUpperCase();
+      const exitReason = String(row.exit_reason || '').toUpperCase();
+      const pl = row.realized_pl !== null && row.realized_pl !== undefined ? Number(row.realized_pl) : null;
+      const isLossType = ['STOP_LOSS', 'SL_HIT', 'STOPPED', 'LOSS', 'SL'].includes(oType) || exitReason.includes('STOP');
+      const isLoss = (!isBe && isLossType) || (pl !== null && Number.isFinite(pl) && pl < 0);
+      if (!isLoss) continue;
+
+      await queryDb(`DELETE FROM outcomes WHERE id = ?`, [row.id]);
+      intradayOutcomesRemoved++;
+      if (row.setup_id) {
+        setupIdsToDelete.add(String(row.setup_id));
+      }
+    }
+
+    for (const setupId of setupIdsToDelete) {
+      await queryDb(`DELETE FROM forex_edge_setups WHERE id = ?`, [setupId]);
+      forexSetupsRemoved++;
+      try {
+        await queryDb(`DELETE FROM signal_confluence_audit WHERE setup_id = ?`, [setupId]);
+      } catch {
+        // Table may not exist yet
+      }
+    }
+  } catch {
+    // Tables may not exist on fresh test initialization
+  }
+
+  // 2. Scalping & Swing Forex losses (`mtf_style_setups`)
+  try {
+    const mtfRows = await queryDb<any>(`
+      SELECT id, instrument, market, signal_state, is_breakeven, realized_r, created_at, filled_at, resolved_at, updated_at
+      FROM mtf_style_setups
+    `);
+
+    for (const r of mtfRows) {
+      if (!isForexInstrumentOrMarket(r.instrument, r.market)) continue;
+      const eventIso = r.resolved_at || r.updated_at || r.filled_at || r.created_at;
+      if (!isInTwelveDataFallbackWindow(eventIso, startIso, endIso)) continue;
+
+      const isBe = Number(r.is_breakeven || 0) === 1;
+      const state = String(r.signal_state || '').toLowerCase();
+      const realizedR = r.realized_r !== null && r.realized_r !== undefined ? Number(r.realized_r) : null;
+      const isLoss = (!isBe && state === 'stopped') || (realizedR !== null && Number.isFinite(realizedR) && realizedR < 0);
+      if (!isLoss) continue;
+
+      await queryDb(`DELETE FROM mtf_style_setups WHERE id = ?`, [r.id]);
+      mtfLossesRemoved++;
+      try {
+        await queryDb(`DELETE FROM signal_confluence_audit WHERE setup_id = ?`, [r.id]);
+      } catch {
+        // Table may not exist yet
+      }
+    }
+  } catch {
+    // Table is created lazily by MTF tracker
+  }
+
+  // 3. Elite Fractal Forex losses (`superadmin_edge_setups`)
+  try {
+    const efRows = await queryDb<any>(`
+      SELECT id, instrument, market, signal_state, is_breakeven, realized_r, exit_reason, created_at, resolved_at
+      FROM superadmin_edge_setups
+    `);
+
+    for (const s of efRows) {
+      if (!isForexInstrumentOrMarket(s.instrument, s.market)) continue;
+      const eventIso = s.resolved_at || s.created_at;
+      if (!isInTwelveDataFallbackWindow(eventIso, startIso, endIso)) continue;
+
+      const isBe = Number(s.is_breakeven || 0) === 1;
+      const exitReason = String(s.exit_reason || '').toUpperCase();
+      const realizedR = s.realized_r !== null && s.realized_r !== undefined ? Number(s.realized_r) : null;
+      const isLoss =
+        (realizedR !== null && Number.isFinite(realizedR) && realizedR < 0) ||
+        (!isBe && exitReason.includes('STOP'));
+      if (!isLoss) continue;
+
+      await queryDb(`DELETE FROM superadmin_edge_setups WHERE id = ?`, [s.id]);
+      exclusiveLossesRemoved++;
+    }
+  } catch {
+    // Table may not exist yet
+  }
+
+  const totalRemoved = intradayOutcomesRemoved + forexSetupsRemoved + mtfLossesRemoved + exclusiveLossesRemoved;
+  if (totalRemoved > 0) {
+    console.log(
+      `🧹 Purged Twelve Data fallback Forex losses (${startIso}..${endIso}): intradayOutcomes=${intradayOutcomesRemoved}, forexSetups=${forexSetupsRemoved}, mtfLosses=${mtfLossesRemoved}, exclusiveLosses=${exclusiveLossesRemoved}`
+    );
+  }
+
+  return {
+    intradayOutcomesRemoved,
+    forexSetupsRemoved,
+    mtfLossesRemoved,
+    exclusiveLossesRemoved,
+    totalRemoved,
+  };
+}

@@ -10,6 +10,7 @@ import { getAllUsers, addUser, updateUserTier, updateUserPassword, updateUserFul
 import { outcomeDetector } from '../outcomes/outcome-detector';
 import { signalAuditService } from '../analytics/signal-audit-service';
 import { getTwelveDataUsage } from '../discovery/twelvedata-provider';
+import { getCtraderStatus, forceRefreshCtraderToken, updateCtraderTokensAndReconnect } from '../discovery/ctrader-provider';
 import { telegramBotService } from '../notifications/telegram-bot';
 import { instrumentStateTelemetry, DASHBOARD_PHASES } from '../discovery/strategies/elite-fractal';
 import { getMtfStyleSignals } from '../discovery/mtf-style-signals';
@@ -2113,6 +2114,55 @@ router.get('/twelve-data-usage', async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     res.status(500).json({ error: 'Failed to fetch Twelve Data usage', details: error?.message || String(error) });
+  }
+});
+
+/**
+ * GET /api/super-admin/ctrader/status
+ * Live IC Markets cTrader Open API connection & token expiry status (Super Admin only)
+ */
+router.get('/ctrader/status', async (_req: Request, res: Response) => {
+  try {
+    res.json({
+      success: true,
+      status: getCtraderStatus(),
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to fetch cTrader status', details: error?.message || String(error) });
+  }
+});
+
+/**
+ * POST /api/super-admin/ctrader/refresh
+ * Force an immediate OAuth token refresh and reconnect live (Super Admin only)
+ */
+router.post('/ctrader/refresh', async (_req: Request, res: Response) => {
+  try {
+    const result = await forceRefreshCtraderToken();
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || String(error), status: getCtraderStatus() });
+  }
+});
+
+/**
+ * POST /api/super-admin/ctrader/tokens
+ * Zero-deploy Super Admin override: persist new cTrader Access + Refresh tokens to DB and reconnect live
+ */
+router.post('/ctrader/tokens', async (req: Request, res: Response) => {
+  try {
+    const { accessToken, refreshToken, expiresIn } = req.body || {};
+    if (!accessToken || typeof accessToken !== 'string') {
+      return res.status(400).json({ success: false, error: 'accessToken is required' });
+    }
+    const result = await updateCtraderTokensAndReconnect(
+      accessToken,
+      typeof refreshToken === 'string' ? refreshToken : '',
+      typeof expiresIn === 'number' ? expiresIn : undefined
+    );
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || String(error), status: getCtraderStatus() });
   }
 });
 
