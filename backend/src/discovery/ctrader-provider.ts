@@ -150,8 +150,10 @@ export async function startCtraderProvider(force = false): Promise<void> {
 
     const clientId = process.env.CTRADER_CLIENT_ID || '39573_6DFom6Ds6qTufd6UEAeuC95ei5cwKqhbUK8EhJ0AJbuB4oFn36';
     const clientSecret = process.env.CTRADER_CLIENT_SECRET || 'QAJOLFHIEK9hYa4jHsDGq9AzwasNo2sUuP52EZYeVd63GqeX6y';
-    let accessToken = process.env.CTRADER_ACCESS_TOKEN || 'OKmsnXLgz24iJqgx2rA1Tr9rkx2VWslOS3GKjtz_Sic';
-    let refreshToken = process.env.CTRADER_REFRESH_TOKEN || 'SZo0NJRytDchBJClRMJkmDKnXM5_pYTU16Ml39t3268';
+    const fallbackAccessToken = 'HTsC4gfCgycHtZAi8de_HhNqgFwsyvD5CUKA3d6m6W4';
+    const fallbackRefreshToken = 'aliOfcmMvUzFuCVRgFORY96GyIXP3tiUVaBnpS4Fj2w';
+    let accessToken = process.env.CTRADER_ACCESS_TOKEN || fallbackAccessToken;
+    let refreshToken = process.env.CTRADER_REFRESH_TOKEN || fallbackRefreshToken;
     const accountIdStr = process.env.CTRADER_ACCOUNT_ID || '48662843';
     const environment = (process.env.CTRADER_ENVIRONMENT as 'demo' | 'live') || 'demo';
 
@@ -179,13 +181,32 @@ export async function startCtraderProvider(force = false): Promise<void> {
                                 initialErr?.message?.includes('OA_AUTH_TOKEN_EXPIRED') ||
                                 initialErr?.message?.includes('OAUTH_TOKEN_INVALIDATED');
 
-            if (isAuthIssue && refreshToken) {
-                logger.info('cTrader access token expired. Attempting automatic refresh via refresh token...');
-                const refreshed = await refreshCtraderToken(clientId, clientSecret, refreshToken);
-                if (refreshed?.accessToken) {
-                    logger.info('🟢 Successfully refreshed cTrader tokens! Re-authenticating...');
-                    accessToken = refreshed.accessToken;
-                    refreshToken = refreshed.refreshToken || refreshToken;
+            if (isAuthIssue) {
+                let recovered = false;
+                if (refreshToken) {
+                    logger.info('cTrader access token expired. Attempting automatic refresh via refresh token...');
+                    const refreshed = await refreshCtraderToken(clientId, clientSecret, refreshToken);
+                    if (refreshed?.accessToken) {
+                        logger.info('🟢 Successfully refreshed cTrader tokens! Re-authenticating...');
+                        accessToken = refreshed.accessToken;
+                        refreshToken = refreshed.refreshToken || refreshToken;
+                        syncTokenToEnv(accessToken, refreshToken);
+
+                        ct = await connect({
+                            clientId,
+                            clientSecret,
+                            accessToken,
+                            accountId: Number(accountIdStr),
+                            environment,
+                        });
+                        recovered = true;
+                    }
+                }
+
+                if (!recovered && accessToken !== fallbackAccessToken) {
+                    logger.info('Env cTrader token rejected; falling back to latest configured token...');
+                    accessToken = fallbackAccessToken;
+                    refreshToken = fallbackRefreshToken;
                     syncTokenToEnv(accessToken, refreshToken);
 
                     ct = await connect({
@@ -195,7 +216,10 @@ export async function startCtraderProvider(force = false): Promise<void> {
                         accountId: Number(accountIdStr),
                         environment,
                     });
-                } else {
+                    recovered = true;
+                }
+
+                if (!recovered) {
                     throw initialErr;
                 }
             } else {
