@@ -2182,14 +2182,15 @@ router.get('/exclusive-signals', verifySuperAdmin, async (req: Request, res: Res
   try {
     try {
       const { evaluateEliteFractalOutcomes } = await import('../scheduler/elite-fractal-scanner');
-      await evaluateEliteFractalOutcomes();
+      await evaluateEliteFractalOutcomes(false);
     } catch {}
 
     const rows = await queryDb<any>(
       `SELECT * FROM superadmin_edge_setups WHERE superseded = 0 AND signal_state IN ('active','runner','awaiting_entry') ORDER BY created_at DESC LIMIT 50`
     );
 
-    const { getLiveCurrentPrice, getLiveQuoteDetails } = await import('../discovery/yahoo-provider');
+    const { getLiveCurrentPrice, getLiveQuoteDetails, prefetchLiveQuotes } = await import('../discovery/yahoo-provider');
+    await prefetchLiveQuotes(rows.map((s: any) => s.instrument)).catch(() => {});
 
     const enriched = await Promise.all(rows.map(async (s: any) => {
       let currentPrice = 0;

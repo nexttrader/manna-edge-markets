@@ -5,7 +5,7 @@ import { FUTURES_INSTRUMENTS, FOREX_INSTRUMENTS } from '../discovery/mock-data';
 import { mapTimestampToKillzone, isTradingSessionActive } from './killzone-mapper';
 import { queryDb } from '../db/database';
 import { createLogger } from '../telemetry/logger';
-import { getLiveQuoteDetails, getLiveCurrentPrice, getLiveCandles } from '../discovery/yahoo-provider';
+import { getLiveQuoteDetails, getLiveCurrentPrice, getLiveCandles, prefetchLiveQuotes } from '../discovery/yahoo-provider';
 import { calculateTradeExcursion } from '../analytics/candle-excursion-service';
 
 const logger = createLogger('EliteFractalScanner');
@@ -14,6 +14,8 @@ let scanTask: cron.ScheduledTask | null = null;
 let outcomeInterval: NodeJS.Timeout | null = null;
 let isRunning = false;
 let isEvaluatingOutcomes = false;
+let lastOutcomeEvaluatedAt = 0;
+const OUTCOME_EVAL_THROTTLE_MS = 25_000;
 
 // =============================================================================
 // CONTINUOUS SCAN ON/OFF SWITCH (persisted in superadmin_strategy_settings)
@@ -83,8 +85,11 @@ export async function setEliteFractalContinuousScanEnabled(enabled: boolean): Pr
  * - When TP2 is hit, marks setup as 'resolved' with outcome_type = 'tp2_hit'.
  * - When Stop is hit, marks setup as 'resolved' with outcome_type = 'sl_hit' (or 'be_hit' if at BE).
  */
-export async function evaluateEliteFractalOutcomes(): Promise<{ evaluated: number; resolved: number }> {
+export async function evaluateEliteFractalOutcomes(force = true): Promise<{ evaluated: number; resolved: number }> {
   if (isEvaluatingOutcomes) {
+    return { evaluated: 0, resolved: 0 };
+  }
+  if (!force && Date.now() - lastOutcomeEvaluatedAt < OUTCOME_EVAL_THROTTLE_MS) {
     return { evaluated: 0, resolved: 0 };
   }
   const evalNow = new Date();
@@ -92,6 +97,7 @@ export async function evaluateEliteFractalOutcomes(): Promise<{ evaluated: numbe
     return { evaluated: 0, resolved: 0 };
   }
   isEvaluatingOutcomes = true;
+  lastOutcomeEvaluatedAt = Date.now();
   let evaluated = 0;
   let resolved = 0;
 
@@ -103,6 +109,8 @@ export async function evaluateEliteFractalOutcomes(): Promise<{ evaluated: numbe
     if (!activeSetups || activeSetups.length === 0) {
       return { evaluated: 0, resolved: 0 };
     }
+
+    await prefetchLiveQuotes(activeSetups.map((s: any) => s.instrument)).catch(() => {});
 
     evaluated = activeSetups.length;
 

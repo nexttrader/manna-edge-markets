@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { API_BASE } from '../config';
 import { type EdgeSetup } from '../types';
 
@@ -99,36 +99,22 @@ export function useExclusiveSignals() {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [continuousScanEnabled, setContinuousScanEnabled] = useState<boolean>(true);
   const [togglingContinuousScan, setTogglingContinuousScan] = useState(false);
+  const activeSignalSignatureRef = useRef<string | null>(null);
+  const lastArchiveFetchAtRef = useRef<number>(0);
 
-  const fetchAll = useCallback(async () => {
+  const fetchArchive = useCallback(async () => {
     try {
       const headers = {
         'Content-Type': 'application/json',
         'x-user-role': 'super_admin'
       };
 
-      const [signalsRes, telemetryRes, analyticsRes, historyRes, outcomesRes, continuousScanRes] = await Promise.all([
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/state-machine`, { headers }),
+      const [analyticsRes, historyRes, outcomesRes] = await Promise.all([
         fetch(`${API_BASE}/api/super-admin/exclusive-signals/analytics?scope=${analyticsScope}&market=${marketFilter}`, { headers }),
         fetch(`${API_BASE}/api/super-admin/exclusive-signals/history`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/outcomes?market=${marketFilter}`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/continuous-scan`, { headers }).catch(() => null)
+        fetch(`${API_BASE}/api/super-admin/exclusive-signals/outcomes?market=${marketFilter}`, { headers })
       ]);
 
-      if (continuousScanRes && continuousScanRes.ok) {
-        const data = await continuousScanRes.json();
-        if (typeof data.enabled === 'boolean') setContinuousScanEnabled(data.enabled);
-      }
-      if (signalsRes.ok) {
-        const data = await signalsRes.json();
-        setSignals(data.signals || []);
-      }
-      if (telemetryRes.ok) {
-        const data = await telemetryRes.json();
-        setTelemetry(data.telemetry || []);
-        if (data.byPhase) setPhaseCount(data.byPhase);
-      }
       if (analyticsRes.ok) {
         const data = await analyticsRes.json();
         if (data.analytics) setAnalytics(data.analytics);
@@ -141,19 +127,83 @@ export function useExclusiveSignals() {
         const data = await outcomesRes.json();
         setOutcomes(data.outcomes || []);
       }
-      setLastUpdated(new Date().toISOString());
+      lastArchiveFetchAtRef.current = Date.now();
     } catch (err) {
-      console.warn('ExclusiveSignals: fetch error', err);
-    } finally {
-      setLoading(false);
+      console.warn('ExclusiveSignals: archive fetch error', err);
     }
   }, [analyticsScope, marketFilter]);
 
+  const fetchLive = useCallback(async (syncArchiveOnChange = true) => {
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-user-role': 'super_admin'
+      };
+
+      const [signalsRes, telemetryRes, continuousScanRes] = await Promise.all([
+        fetch(`${API_BASE}/api/super-admin/exclusive-signals`, { headers }),
+        fetch(`${API_BASE}/api/super-admin/exclusive-signals/state-machine`, { headers }),
+        fetch(`${API_BASE}/api/super-admin/exclusive-signals/continuous-scan`, { headers }).catch(() => null)
+      ]);
+
+      if (continuousScanRes && continuousScanRes.ok) {
+        const data = await continuousScanRes.json();
+        if (typeof data.enabled === 'boolean') setContinuousScanEnabled(data.enabled);
+      }
+      if (signalsRes.ok) {
+        const data = await signalsRes.json();
+        const nextSignals: EdgeSetup[] = data.signals || [];
+        setSignals(nextSignals);
+
+        const nextSig = nextSignals.map((s) => `${s.id}:${s.signal_state}`).join('|');
+        const changed = activeSignalSignatureRef.current !== null && activeSignalSignatureRef.current !== nextSig;
+        activeSignalSignatureRef.current = nextSig;
+        if (syncArchiveOnChange && changed) {
+          void fetchArchive();
+        }
+      }
+      if (telemetryRes.ok) {
+        const data = await telemetryRes.json();
+        setTelemetry(data.telemetry || []);
+        if (data.byPhase) setPhaseCount(data.byPhase);
+      }
+      setLastUpdated(new Date().toISOString());
+    } catch (err) {
+      console.warn('ExclusiveSignals: live fetch error', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchArchive]);
+
+  const fetchAll = useCallback(async () => {
+    await Promise.all([fetchLive(false), fetchArchive()]);
+  }, [fetchLive, fetchArchive]);
+
   useEffect(() => {
-    fetchAll();
-    const interval = setInterval(fetchAll, 5000);
-    return () => clearInterval(interval);
-  }, [fetchAll]);
+    void fetchAll();
+    const liveInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void fetchLive(true);
+    }, 10_000);
+    const archiveInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void fetchArchive();
+    }, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchLive(true);
+        if (Date.now() - lastArchiveFetchAtRef.current >= 60_000) {
+          void fetchArchive();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(liveInterval);
+      clearInterval(archiveInterval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [fetchAll, fetchLive, fetchArchive]);
 
   const triggerScan = useCallback(async (market: 'both' | 'forex' | 'futures' = 'both') => {
     setScanning(true);

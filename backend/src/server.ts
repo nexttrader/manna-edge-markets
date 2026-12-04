@@ -142,7 +142,7 @@ async function startServer() {
         startMtfLifecycleLoop(15000);
 
         logger.info('Starting EdgeFinder & MTF desk background warm-up...');
-        startEdgeFinderBackgroundRefresh(50000);
+        startEdgeFinderBackgroundRefresh(60000);
         startMtfDiscoveryWarmup();
 
         logger.info('Starting automated 15-minute system health diagnostic checker...');

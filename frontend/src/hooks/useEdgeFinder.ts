@@ -1141,6 +1141,7 @@ export function useEdgeFinderData(enabled = true) {
   useEffect(() => {
     if (!enabled || !autoRefresh) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       setSecondsUntilRefresh((prev) => {
         if (prev <= 1) {
           void fetchSnapshot(false);
@@ -1149,7 +1150,16 @@ export function useEdgeFinderData(enabled = true) {
         return prev - 1;
       });
     }, 1000);
-    return () => window.clearInterval(timer);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && Date.now() - sharedSnapshotCache.ts >= SNAPSHOT_CACHE_TTL_MS) {
+        void fetchSnapshot(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [enabled, autoRefresh, fetchSnapshot]);
 
   const refreshData = useCallback(async () => {

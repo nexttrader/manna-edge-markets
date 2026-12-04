@@ -4,8 +4,10 @@ import YahooFinance from 'yahoo-finance2';
 import { queryDb } from '../db/database';
 import { getAllActiveSetups } from '../db/queries';
 import { Candle, EdgeSetup } from '../discovery/types';
+import { getCtraderQuoteDetails } from '../discovery/ctrader-provider';
 import { getLiveCandles, getLiveCurrentPrice } from '../discovery/yahoo-provider';
 import { EconomicEvent, newsEngine } from '../news/news-engine';
+import { isTradingSessionActive } from '../scheduler/killzone-mapper';
 
 export type EconomyCode = 'USD' | 'EUR' | 'GBP' | 'JPY' | 'AUD' | 'CAD' | 'CHF' | 'NZD';
 export type EdgeBiasLabel = 'Strong Buy' | 'Buy' | 'Neutral' | 'Sell' | 'Strong Sell';
@@ -1369,11 +1371,13 @@ let smartMoneyCache: { fetchedAt: number; data: SmartMoneyData } | null = null;
 let snapshotCache: { data: EdgeFinderSnapshot; cachedAt: number } | null = null;
 let inFlightSnapshot: Promise<EdgeFinderSnapshot> | null = null;
 let backgroundRefreshTimer: NodeJS.Timeout | null = null;
+let batchQuoteCache: { fetchedAt: number; prices: Map<string, number> } | null = null;
 
 const SNAPSHOT_TTL_MS = 60_000;
-const SNAPSHOT_SWR_MAX_AGE_MS = 120_000;
-const INTRADAY_MARKET_TTL_MS = 45_000;
-const DAILY_MARKET_TTL_MS = 120_000;
+const SNAPSHOT_SWR_MAX_AGE_MS = 180_000;
+const LIVE_QUOTE_BATCH_TTL_MS = 45_000;
+const INTRADAY_MARKET_TTL_MS = 180_000;
+const DAILY_MARKET_TTL_MS = 15 * 60_000;
 const COT_TTL_MS = 30 * 60_000;
 const MACRO_INTERNALS_TTL_MS = 5 * 60_000;
 const SMART_MONEY_TTL_MS = 60 * 60_000;
@@ -2355,13 +2359,90 @@ async function fetchYahooMonthlySeasonality(asset: AssetDefinition): Promise<{ m
   return { monthlyReturns10Y, monthlyWinRate10Y };
 }
 
-async function fetchYahooIntraday15m(asset: AssetDefinition): Promise<{
+function isAssetMarketClosedWithWarmCache(asset: AssetDefinition, forceRefresh: boolean): boolean {
+  if (forceRefresh || isTestEnv() || asset.assetClass === 'crypto') return false;
+  const now = new Date();
+  const isClosed =
+    (asset.assetClass === 'forex' && !isTradingSessionActive('forex', now)) ||
+    (asset.assetClass === 'futures' && !isTradingSessionActive('futures', now));
+  if (!isClosed) return false;
+  return Boolean(dailyMarketCache[asset.instrument] && intradayMarketCache[asset.instrument]);
+}
+
+async function fetchEdgeFinderLivePricesBatch(
+  assets: AssetDefinition[],
+  forceRefresh: boolean
+): Promise<Map<string, number>> {
+  if (!forceRefresh && batchQuoteCache && Date.now() - batchQuoteCache.fetchedAt < LIVE_QUOTE_BATCH_TTL_MS) {
+    return batchQuoteCache.prices;
+  }
+
+  const prices = new Map<string, number>();
+  const yahooToInstruments = new Map<string, AssetDefinition[]>();
+
+  for (const asset of assets) {
+    if (asset.assetClass === 'forex') {
+      const ctQuote = getCtraderQuoteDetails(asset.instrument);
+      if (ctQuote && ctQuote.price > 0) {
+        prices.set(asset.instrument, roundTo(ctQuote.price, asset.decimals));
+        continue;
+      }
+    }
+
+    if (isAssetMarketClosedWithWarmCache(asset, forceRefresh)) {
+      const cachedPrice = intradayMarketCache[asset.instrument]?.livePrice ?? dailyMarketCache[asset.instrument]?.livePrice;
+      if (cachedPrice && cachedPrice > 0) {
+        prices.set(asset.instrument, cachedPrice);
+      }
+      continue;
+    }
+
+    const yahooSym = YAHOO_SYMBOL_MAP[asset.instrument];
+    if (!yahooSym) continue;
+    const key = yahooSym.toUpperCase();
+    const list = yahooToInstruments.get(key) || [];
+    list.push(asset);
+    yahooToInstruments.set(key, list);
+  }
+
+  const uniqueYahooSyms = Array.from(yahooToInstruments.keys());
+  if (uniqueYahooSyms.length > 0) {
+    try {
+      const rawQuotes: any = await runYahooLimited(
+        () => yahooClient.quote(uniqueYahooSyms, {}, { validateResult: false }),
+        10_000
+      );
+      const quoteList: any[] = Array.isArray(rawQuotes) ? rawQuotes : rawQuotes ? [rawQuotes] : [];
+      for (const q of quoteList) {
+        if (!q || typeof q.symbol !== 'string') continue;
+        const rawPrice = q.regularMarketPrice ?? q.postMarketPrice ?? q.bid ?? q.ask;
+        if (typeof rawPrice !== 'number' || !Number.isFinite(rawPrice) || rawPrice <= 0) continue;
+        const matchedAssets = yahooToInstruments.get(q.symbol.toUpperCase()) || [];
+        for (const asset of matchedAssets) {
+          prices.set(asset.instrument, roundTo(rawPrice, asset.decimals));
+        }
+      }
+    } catch {
+      // Fall back cleanly to candle endpoint prices
+    }
+  }
+
+  if (prices.size > 0) {
+    batchQuoteCache = { fetchedAt: Date.now(), prices };
+  }
+  return prices;
+}
+
+async function fetchYahooIntraday15m(
+  asset: AssetDefinition,
+  forceRefresh = false
+): Promise<{
   candles15m: Candle[];
   livePrice: number | null;
   isLive: boolean;
 }> {
   const cached = intradayMarketCache[asset.instrument];
-  if (cached && Date.now() - cached.fetchedAt < INTRADAY_MARKET_TTL_MS) {
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < INTRADAY_MARKET_TTL_MS) {
     return {
       candles15m: cached.candles,
       livePrice: cached.livePrice,
@@ -2409,7 +2490,11 @@ async function fetchYahooIntraday15m(asset: AssetDefinition): Promise<{
   return { candles15m: [], livePrice: null, isLive: false };
 }
 
-async function fetchAssetMarketData(asset: AssetDefinition): Promise<{
+async function fetchAssetMarketData(
+  asset: AssetDefinition,
+  forceRefresh = false,
+  batchedLivePrices?: Map<string, number>
+): Promise<{
   candles: Candle[];
   candles15m: Candle[];
   livePrice: number | null;
@@ -2417,10 +2502,26 @@ async function fetchAssetMarketData(asset: AssetDefinition): Promise<{
   monthlyReturns10Y: number[];
   monthlyWinRate10Y: number[];
 }> {
+  const batchedPrice = batchedLivePrices?.get(asset.instrument) ?? null;
+
+  if (isAssetMarketClosedWithWarmCache(asset, forceRefresh)) {
+    const cachedDaily = dailyMarketCache[asset.instrument];
+    const cachedIntraday = intradayMarketCache[asset.instrument];
+    const seasonal = await fetchYahooMonthlySeasonality(asset);
+    const livePrice = batchedPrice ?? cachedIntraday.livePrice ?? cachedDaily.livePrice;
+    return {
+      candles: cachedDaily.candles,
+      candles15m: cachedIntraday.candles,
+      livePrice,
+      isLive: (cachedIntraday.isLive || cachedDaily.isLive) && livePrice !== null,
+      ...seasonal
+    };
+  }
+
   const yahooSym = YAHOO_SYMBOL_MAP[asset.instrument];
   const cachedDaily = dailyMarketCache[asset.instrument];
   const dailyPromise = (async (): Promise<{ candles: Candle[]; livePrice: number | null; isLive: boolean }> => {
-    if (cachedDaily && Date.now() - cachedDaily.fetchedAt < DAILY_MARKET_TTL_MS) {
+    if (!forceRefresh && cachedDaily && Date.now() - cachedDaily.fetchedAt < DAILY_MARKET_TTL_MS) {
       return {
         candles: cachedDaily.candles,
         livePrice: cachedDaily.livePrice,
@@ -2491,12 +2592,12 @@ async function fetchAssetMarketData(asset: AssetDefinition): Promise<{
 
   const [daily, intraday, seasonal] = await Promise.all([
     dailyPromise,
-    fetchYahooIntraday15m(asset),
+    fetchYahooIntraday15m(asset, forceRefresh),
     fetchYahooMonthlySeasonality(asset)
   ]);
 
-  const livePrice = intraday.livePrice ?? daily.livePrice;
-  const isLive = (intraday.isLive || daily.isLive) && livePrice !== null;
+  const livePrice = batchedPrice ?? intraday.livePrice ?? daily.livePrice;
+  const isLive = (intraday.isLive || daily.isLive || batchedPrice !== null) && livePrice !== null;
 
   return {
     candles: daily.candles,
@@ -3954,10 +4055,12 @@ function buildTimeframeProfiles(params: {
   };
 }
 
-async function executeEdgeFinderSnapshotBuild(): Promise<EdgeFinderSnapshot> {
+async function executeEdgeFinderSnapshotBuild(forceRefresh = false): Promise<EdgeFinderSnapshot> {
   const allEvents = newsEngine.getAllEvents();
   const upcomingHighImpact = newsEngine.getUpcomingHighImpactEvents().slice(0, 14);
   const calendarStatus = newsEngine.getCalendarStatus();
+
+  const batchedLivePrices = await fetchEdgeFinderLivePricesBatch(EDGE_FINDER_ASSETS, forceRefresh);
 
   const [rollout, liveCot, activeSetups, macroRes, macroInternals, smartMoney, marketDataList] = await Promise.all([
     getEdgeFinderRollout(),
@@ -3966,7 +4069,7 @@ async function executeEdgeFinderSnapshotBuild(): Promise<EdgeFinderSnapshot> {
     getMacroEconomies(allEvents),
     fetchMacroInternals(),
     fetchSmartMoneyAndTargets(),
-    mapWithConcurrency(EDGE_FINDER_ASSETS, 16, (asset) => fetchAssetMarketData(asset))
+    mapWithConcurrency(EDGE_FINDER_ASSETS, 16, (asset) => fetchAssetMarketData(asset, forceRefresh, batchedLivePrices))
   ]);
 
   const { economies, macroSource } = macroRes;
@@ -4239,7 +4342,7 @@ async function executeEdgeFinderSnapshotBuild(): Promise<EdgeFinderSnapshot> {
     {
       key: 'intraday_price',
       name: 'Spot, Futures & Crypto Quotes',
-      provider: 'Yahoo Finance 15m + Meta Quote',
+      provider: 'cTrader Stream + Yahoo Batch Quote',
       pollCadence: 'Every 60s (Auto-Poll)',
       upstreamFrequency: 'Live Exchange Ticks',
       status: livePriceCount >= EDGE_FINDER_ASSETS.length - 2 ? 'LIVE' : 'PARTIAL',
@@ -4249,7 +4352,7 @@ async function executeEdgeFinderSnapshotBuild(): Promise<EdgeFinderSnapshot> {
       key: 'intraday_mtf',
       name: 'Scalp & Intraday (M15 / H1 / H4)',
       provider: 'Yahoo Finance 15m OHLC Candles',
-      pollCadence: 'Every 60s',
+      pollCadence: 'Every 3m',
       upstreamFrequency: 'Live 15-Min Session Bars',
       status: liveIntradayCount >= EDGE_FINDER_ASSETS.length - 4 ? 'LIVE' : 'PARTIAL',
       lastUpdated: nowIso
@@ -4258,7 +4361,7 @@ async function executeEdgeFinderSnapshotBuild(): Promise<EdgeFinderSnapshot> {
       key: 'daily_trend',
       name: 'Daily Trend, ADR & 30D History',
       provider: 'Yahoo Finance Daily Bars',
-      pollCadence: 'Every 2m',
+      pollCadence: 'Every 15m',
       upstreamFrequency: 'Rolling Daily Session',
       status: livePriceCount > 0 ? 'LIVE' : 'PARTIAL',
       lastUpdated: nowIso
@@ -4347,8 +4450,8 @@ async function executeEdgeFinderSnapshotBuild(): Promise<EdgeFinderSnapshot> {
   return snapshot;
 }
 
-function runEdgeFinderSnapshotBuild(): Promise<EdgeFinderSnapshot> {
-  const buildPromise = executeEdgeFinderSnapshotBuild().finally(() => {
+function runEdgeFinderSnapshotBuild(forceRefresh = false): Promise<EdgeFinderSnapshot> {
+  const buildPromise = executeEdgeFinderSnapshotBuild(forceRefresh).finally(() => {
     if (inFlightSnapshot === buildPromise) {
       inFlightSnapshot = null;
     }
@@ -4371,7 +4474,7 @@ export async function buildEdgeFinderSnapshot(forceRefresh = false): Promise<Edg
     }
     if (ageMs < SNAPSHOT_SWR_MAX_AGE_MS && !isTestEnv()) {
       if (!inFlightSnapshot) {
-        void runEdgeFinderSnapshotBuild().catch(() => {});
+        void runEdgeFinderSnapshotBuild(false).catch(() => {});
       }
       return {
         ...snapshotCache.data,
@@ -4387,15 +4490,15 @@ export async function buildEdgeFinderSnapshot(forceRefresh = false): Promise<Edg
     return inFlightSnapshot;
   }
 
-  return runEdgeFinderSnapshotBuild();
+  return runEdgeFinderSnapshotBuild(forceRefresh);
 }
 
-export function startEdgeFinderBackgroundRefresh(intervalMs = 50_000): void {
+export function startEdgeFinderBackgroundRefresh(intervalMs = 60_000): void {
   if (isTestEnv() || backgroundRefreshTimer) return;
   void buildEdgeFinderSnapshot(false).catch(() => {});
   backgroundRefreshTimer = setInterval(() => {
     if (!inFlightSnapshot) {
-      void runEdgeFinderSnapshotBuild().catch(() => {});
+      void runEdgeFinderSnapshotBuild(false).catch(() => {});
     }
   }, intervalMs);
 }
@@ -4410,6 +4513,7 @@ export function stopEdgeFinderBackgroundRefresh(): void {
 export function clearEdgeFinderCaches(): void {
   snapshotCache = null;
   inFlightSnapshot = null;
+  batchQuoteCache = null;
   cotCache = null;
   macroExternalCache = null;
   macroInternalsCache = null;
