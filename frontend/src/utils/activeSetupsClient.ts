@@ -6,7 +6,7 @@ export interface ActiveSetupsResponse {
   data: any;
 }
 
-const DEDUP_TTL_MS = 1500;
+const DEDUP_TTL_MS = 5000;
 
 const inFlightRequests = new Map<string, Promise<ActiveSetupsResponse>>();
 const recentCache = new Map<string, { ts: number; response: ActiveSetupsResponse }>();

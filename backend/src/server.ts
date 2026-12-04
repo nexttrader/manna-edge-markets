@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import path from 'path';
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
@@ -46,6 +47,16 @@ const PORT = process.env.PORT || 4001;
 
 // Middleware
 app.use(cors());
+app.use(compression({
+    level: 4,
+    threshold: 1024,
+    filter: (req: Request, res: Response) => {
+        if (req.path === '/api/events' || req.headers['x-no-compression']) {
+            return false;
+        }
+        return compression.filter(req, res);
+    }
+}));
 app.use(express.json());
 app.use((req: any, _res: Response, next: NextFunction) => {
     req.id = uuidv4();

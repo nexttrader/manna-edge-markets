@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import './MarketClosedBanner.css';
 import { API_BASE } from '../config';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export const MarketClosedBanner: React.FC = () => {
   const [isClosed, setIsClosed] = useState<boolean>(false);
@@ -56,11 +57,7 @@ export const MarketClosedBanner: React.FC = () => {
       }
     };
 
-    fetchStatus();
-    // Poll API status every 10 seconds
-    const apiInterval = setInterval(fetchStatus, 10000);
-
-    return () => clearInterval(apiInterval);
+    return startVisibilityPoll(() => void fetchStatus(), 60000);
   }, []);
 
   // Update countdown timers every second

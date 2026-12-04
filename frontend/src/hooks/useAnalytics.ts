@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../config';
 import { useAuth } from '../context/AuthContext';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export interface StrategyStat {
   id: string;
@@ -94,7 +95,7 @@ export interface AnalyticsData {
   mtfOutcomes?: Array<any>;
 }
 
-export function useAnalytics(strategyId: string = 'all', pollIntervalMs: number = 10000) {
+export function useAnalytics(strategyId: string = 'all', pollIntervalMs: number = 30000) {
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -131,9 +132,7 @@ export function useAnalytics(strategyId: string = 'all', pollIntervalMs: number 
   }, [strategyId, user, effectiveRole]);
 
   useEffect(() => {
-    fetchAnalytics();
-    const interval = setInterval(fetchAnalytics, pollIntervalMs);
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchAnalytics(), pollIntervalMs, { wakeOnSseEvents: true });
   }, [fetchAnalytics, pollIntervalMs]);
 
   return { analytics, loading, error, refetch: fetchAnalytics };

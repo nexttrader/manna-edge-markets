@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE } from '../config';
 import { useAuth } from '../context/AuthContext';
 import type { EdgeSetup } from '../types';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export type DashboardStyleTab = 'scalp' | 'intraday' | 'swing';
 export type SwingPairMode = 'd1_h4' | 'h4_h1';
@@ -142,9 +143,7 @@ export function useMtfStyleSetups(
 
   useEffect(() => {
     if (!isMtf) return;
-    void fetchDesk(false);
-    const interval = window.setInterval(() => void fetchDesk(false), 15_000);
-    return () => window.clearInterval(interval);
+    return startVisibilityPoll(() => void fetchDesk(false), 20_000, { wakeOnSseEvents: true });
   }, [isMtf, fetchDesk]);
 
   return {

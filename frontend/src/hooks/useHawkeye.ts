@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Market, type InvalidationAudit } from '../types';
 import { API_BASE } from '../config';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export function useHawkeye() {
   const [invalidations, setInvalidations] = useState<InvalidationAudit[]>([]);
@@ -25,9 +26,7 @@ export function useHawkeye() {
   }, []);
 
   useEffect(() => {
-    fetchInvalidations();
-    const interval = setInterval(fetchInvalidations, 10000);
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchInvalidations(), 30_000, { wakeOnSseEvents: true });
   }, [fetchInvalidations]);
 
   return { invalidations: Array.isArray(invalidations) ? invalidations : [], loading, error, refetch: fetchInvalidations };

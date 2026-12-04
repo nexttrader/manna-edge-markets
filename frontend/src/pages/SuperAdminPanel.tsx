@@ -19,6 +19,7 @@ import { formatETDate, formatETTime } from '../utils/time';
 import { ExclusiveSignalsDashboard } from '../components/admin/ExclusiveSignalsDashboard';
 import { DailyTradeLedgerPanel } from '../components/admin/DailyTradeLedgerPanel';
 import { BrokerAutoExecutionPanel } from '../components/admin/BrokerAutoExecutionPanel';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export const SuperAdminPanel: React.FC = () => {
   const { user, logout } = useAuth();
@@ -783,12 +784,11 @@ export const SuperAdminPanel: React.FC = () => {
     fetchDailyCapStatus();
     fetchTwelveDataUsage();
     fetchCtraderStatus();
-    const interval = setInterval(() => {
+    return startVisibilityPoll(() => {
       fetchSuperAdminData();
       fetchSentinelData();
       fetchCtraderStatus();
-    }, 15000);
-    return () => clearInterval(interval);
+    }, 30000, { immediate: false, wakeOnSseEvents: true });
   }, []);
 
   const roster = data?.roster || [];

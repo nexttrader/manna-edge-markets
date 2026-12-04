@@ -5,6 +5,7 @@ import { useAuth } from './AuthContext';
 import { API_BASE } from '../config';
 import { translateRationaleToPlainEnglish, translateInvalidationToPlainEnglish } from '../utils/plainLanguage';
 import { fetchActiveSetupsDeduped } from '../utils/activeSetupsClient';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export interface SignalToastItem {
   id: string;
@@ -67,6 +68,9 @@ export const SignalNotificationProvider: React.FC<{ children: React.ReactNode }>
   const { user, effectiveRole } = useAuth();
 
   const prevSetupsRef = useRef<Map<string, EdgeSetup>>(new Map());
+  const prevActiveIdsRef = useRef<Set<string>>(new Set());
+  const cachedPastListRef = useRef<EdgeSetup[]>([]);
+  const lastPastFetchAtRef = useRef<number>(0);
   const isInitialLoad = useRef(true);
   const isFetchingRef = useRef(false);
   const announcedBERef = useRef<Set<string>>((() => {
@@ -139,21 +143,34 @@ export const SignalNotificationProvider: React.FC<{ children: React.ReactNode }>
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
     try {
-      // Fetch both active AND recent past setups so exit/invalidation/replacement events are detected reliably!
+      // Fetch active setups (deduped with useSetups) and only fetch past-setups when an active setup disappears or every 60s
       const role = effectiveRole || user?.role || 'trader';
       const email = encodeURIComponent(user.email);
-      const [activeRes, pastRes] = await Promise.all([
-        fetchActiveSetupsDeduped(role, user.email),
-        fetch(`${API_BASE}/api/accelerate/past-setups?limit=20&role=${role}&email=${email}`)
-      ]);
-
+      const activeRes = await fetchActiveSetupsDeduped(role, user.email);
       if (!activeRes.ok) return;
 
       const activeData = activeRes.data || {};
-      const pastData = pastRes.ok ? await pastRes.json() : { setups: [] };
-
       const activeList: EdgeSetup[] = activeData.setups || [];
-      const pastList: EdgeSetup[] = pastData.setups || [];
+      const currentActiveIds = new Set(activeList.map((s) => s.id));
+      let hadDisappearedActive = false;
+      prevActiveIdsRef.current.forEach((id) => {
+        if (!currentActiveIds.has(id)) hadDisappearedActive = true;
+      });
+      prevActiveIdsRef.current = currentActiveIds;
+
+      let pastList: EdgeSetup[] = cachedPastListRef.current;
+      const pastStale = Date.now() - lastPastFetchAtRef.current >= 60_000;
+      if (isInitialLoad.current || hadDisappearedActive || pastStale) {
+        try {
+          const pastRes = await fetch(`${API_BASE}/api/accelerate/past-setups?limit=20&role=${role}&email=${email}`);
+          if (pastRes.ok) {
+            const pastData = await pastRes.json();
+            pastList = pastData.setups || [];
+            cachedPastListRef.current = pastList;
+            lastPastFetchAtRef.current = Date.now();
+          }
+        } catch {}
+      }
 
       // Combine active + recent past setups
       const combinedList: EdgeSetup[] = [...activeList];
@@ -401,9 +418,7 @@ export const SignalNotificationProvider: React.FC<{ children: React.ReactNode }>
   }, [speak, addToast, user?.email, user?.role, effectiveRole]);
 
   useEffect(() => {
-    fetchSetups();
-    const interval = setInterval(fetchSetups, 5000);
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchSetups(), 15_000, { wakeOnSseEvents: true });
   }, [fetchSetups]);
 
   return (

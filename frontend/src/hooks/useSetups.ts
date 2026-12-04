@@ -4,6 +4,7 @@ import { useVoice } from '../context/VoiceContext';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE } from '../config';
 import { fetchActiveSetupsDeduped, invalidateActiveSetupsCache } from '../utils/activeSetupsClient';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export function useSetups() {
   const [setups, setSetups] = useState<EdgeSetup[]>([]);
@@ -123,9 +124,7 @@ export function useSetups() {
   const refetch = useCallback(() => fetchSetups(true), [fetchSetups]);
 
   useEffect(() => {
-    void fetchSetups(false);
-    const interval = setInterval(() => void fetchSetups(false), 3000);
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchSetups(false), 15_000, { wakeOnSseEvents: true });
   }, [fetchSetups]);
 
   return { setups: Array.isArray(setups) ? setups : [], runnerSetups, allRunnerSetups, loading, error, refetch };

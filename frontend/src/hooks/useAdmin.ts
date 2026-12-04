@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { type SystemStatus, type PublishRun } from '../types';
 import { API_BASE } from '../config';
 import { useAuth } from '../context/AuthContext';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export function useAdmin() {
   const triggerRun = async (mode: 'live' | 'dry_run', market: 'FUTURES' | 'FOREX' | 'ALL', strategyId?: string) => {
@@ -152,9 +153,7 @@ export function useSystemStatus() {
   };
 
   useEffect(() => {
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 5000);
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchStatus(), 15000);
   }, [fetchStatus]);
 
   return { status, resetCircuitBreaker, refetch: fetchStatus };
@@ -176,9 +175,7 @@ export function usePublishRuns(limit: number = 10) {
   }, [limit]);
 
   useEffect(() => {
-    fetchRuns();
-    const interval = setInterval(fetchRuns, 5000);
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchRuns(), 15000, { wakeOnSseEvents: true });
   }, [fetchRuns]);
 
   return { runs, refetch: fetchRuns };

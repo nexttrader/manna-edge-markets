@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../config';
 import { useAuth } from './AuthContext';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export interface MaintenanceState {
   enabled: boolean;
@@ -56,9 +57,7 @@ export const MaintenanceProvider: React.FC<{ children: React.ReactNode }> = ({ c
   }, []);
 
   useEffect(() => {
-    fetchMaintenanceStatus();
-    const interval = setInterval(fetchMaintenanceStatus, 20000); // poll every 20s
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchMaintenanceStatus(), 30000);
   }, [fetchMaintenanceStatus]);
 
   const toggleMaintenance = async (enabled: boolean, message?: string, estimatedReturnTime?: string): Promise<boolean> => {

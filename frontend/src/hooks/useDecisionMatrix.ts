@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE } from '../config';
+import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export interface DecisionMatrixFactors {
   conviction: number;
@@ -82,9 +83,7 @@ export function useDecisionMatrix() {
   }, [user, effectiveRole]);
 
   useEffect(() => {
-    fetchMatrix();
-    const interval = setInterval(fetchMatrix, 10000);
-    return () => clearInterval(interval);
+    return startVisibilityPoll(() => void fetchMatrix(), 20_000, { wakeOnSseEvents: true });
   }, [fetchMatrix]);
 
   return { matrix, topFocus, loading, error, refetch: fetchMatrix };
