@@ -1,4 +1,5 @@
 import { queryDb, getPgPool, isPg } from './database.js';
+import { dbCache } from './cache.js';
 
 export interface UserProfile {
   id: string;
@@ -171,9 +172,13 @@ export const enrichTrialStatus = (u: UserProfile): UserProfile => {
 };
 
 export const findUserByEmail = async (email: string): Promise<UserProfile | undefined> => {
-  const rows = await queryDb('SELECT * FROM user_profiles WHERE LOWER(email) = LOWER(?)', [email.trim()]);
-  if (rows.length > 0) return enrichTrialStatus(mapRowToUserProfile(rows[0]));
-  return undefined;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return undefined;
+  return await dbCache.cached('users', `email:${normalized}`, 15_000, async () => {
+    const rows = await queryDb('SELECT * FROM user_profiles WHERE LOWER(email) = LOWER(?)', [normalized]);
+    if (rows.length > 0) return enrichTrialStatus(mapRowToUserProfile(rows[0]));
+    return undefined;
+  });
 };
 
 export const findUserById = async (id: string): Promise<UserProfile | undefined> => {

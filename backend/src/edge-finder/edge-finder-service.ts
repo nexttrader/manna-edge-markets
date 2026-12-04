@@ -4460,6 +4460,15 @@ function runEdgeFinderSnapshotBuild(forceRefresh = false): Promise<EdgeFinderSna
   return buildPromise;
 }
 
+export function getCachedEdgeFinderSnapshotSync(): EdgeFinderSnapshot | null {
+  return snapshotCache ? snapshotCache.data : null;
+}
+
+export function getCachedEdgeFinderScorecardSync(instrument: string): AssetEdgeScorecard | null {
+  if (!snapshotCache?.data?.scorecards) return null;
+  return findEdgeFinderScorecard(instrument, snapshotCache.data.scorecards);
+}
+
 export async function buildEdgeFinderSnapshot(forceRefresh = false): Promise<EdgeFinderSnapshot> {
   if (!forceRefresh && snapshotCache) {
     const ageMs = Date.now() - snapshotCache.cachedAt;

@@ -6,29 +6,11 @@ import { earlyScanService } from '../scheduler/early-scan-service';
 import { getLiveCurrentPrice, getLiveCandles, getLiveQuoteDetails, prefetchLiveQuotes } from '../discovery/yahoo-provider';
 import { calculateAssetMatrix } from '../analytics/decision-matrix';
 import { outcomeDetector } from '../outcomes/outcome-detector';
-import { getIBKRGatewayStatus } from '../discovery/ib-provider';
+import { getIBKRGatewayStatus, getInMemoryIbkrPriceInfo } from '../discovery/ib-provider';
 import { isCtraderConnected } from '../discovery/ctrader-provider';
 import { findUserByEmail } from '../db/user-store';
 
 const router = express.Router();
-
-async function getIbkrPriceInfo(instrument: string): Promise<{ ibkrPrice: number | null, isIbkrFresh: boolean }> {
-  if (instrument.includes('/')) {
-    return { ibkrPrice: null, isIbkrFresh: false };
-  }
-  try {
-    const rows = await queryDb('SELECT price, updated_at FROM instrument_prices WHERE instrument = ?', [instrument]);
-    if (rows && rows.length > 0) {
-      const price = Number(rows[0].price);
-      const updatedAt = new Date(rows[0].updated_at).getTime();
-      const isFresh = (Date.now() - updatedAt) < 30 * 1000;
-      return { ibkrPrice: price, isIbkrFresh: isFresh };
-    }
-  } catch (err) {
-    // ignore
-  }
-  return { ibkrPrice: null, isIbkrFresh: false };
-}
 
 async function prefetchIbkrPriceInfoMap(
   instruments: string[]
@@ -36,11 +18,40 @@ async function prefetchIbkrPriceInfoMap(
   const map = new Map<string, { ibkrPrice: number | null; isIbkrFresh: boolean }>();
   const uniqueFutures = Array.from(new Set(instruments.filter((i) => i && !i.includes('/'))));
   if (uniqueFutures.length === 0) return map;
-  await Promise.all(
-    uniqueFutures.map(async (inst) => {
-      map.set(inst, await getIbkrPriceInfo(inst));
-    })
-  );
+
+  const missingInMemory: string[] = [];
+  for (const inst of uniqueFutures) {
+    const mem = getInMemoryIbkrPriceInfo(inst);
+    if (mem) {
+      map.set(inst, mem);
+    } else {
+      missingInMemory.push(inst);
+    }
+  }
+
+  if (missingInMemory.length > 0) {
+    try {
+      const placeholders = missingInMemory.map(() => '?').join(', ');
+      const rows = await queryDb<{ instrument: string; price: number; updated_at: string }>(
+        `SELECT instrument, price, updated_at FROM instrument_prices WHERE instrument IN (${placeholders})`,
+        missingInMemory
+      );
+      for (const row of rows || []) {
+        const price = Number(row.price);
+        const updatedAt = new Date(row.updated_at).getTime();
+        const isFresh = (Date.now() - updatedAt) < 30 * 1000;
+        map.set(row.instrument, { ibkrPrice: price, isIbkrFresh: isFresh });
+      }
+    } catch {
+      // ignore
+    }
+    for (const inst of missingInMemory) {
+      if (!map.has(inst)) {
+        map.set(inst, { ibkrPrice: null, isIbkrFresh: false });
+      }
+    }
+  }
+
   return map;
 }
 
@@ -101,26 +112,24 @@ router.get('/accelerate/active-setups', async (req: Request, res: Response) => {
 
     outcomeDetector.triggerBackgroundEvaluation();
     const market = (req.query.market as string) || 'all';
-    const [initialRawSetups, allOutcomes, hiddenIds, disabledAssets] = await Promise.all([
+    // getAllActiveSetups / getActiveSetups already exclude setups that have a matching outcome
+    const [initialRawSetups, hiddenIds, disabledAssets] = await Promise.all([
       market === 'all' ? queries.getAllActiveSetups() : queries.getActiveSetups(market),
-      queryDb(`SELECT setup_id FROM outcomes`),
       queries.getHiddenStrategyIdsForRole(role, email),
       queries.getDisabledDisplayAssets()
     ]);
 
-    const resolvedIds = new Set(allOutcomes.map((o: any) => String(o.setup_id)));
     const assetVisibility = (req.query.asset_visibility || req.query.asset_filter || 'all').toString();
 
     let rawSetups = initialRawSetups;
     if (role === 'super_admin') {
-      rawSetups = rawSetups.filter(s => !resolvedIds.has(String(s.id)));
       if (assetVisibility === 'displayed_only') {
         rawSetups = rawSetups.filter(s => !disabledAssets.includes(s.instrument));
       } else if (assetVisibility === 'hidden_only') {
         rawSetups = rawSetups.filter(s => disabledAssets.includes(s.instrument));
       }
     } else {
-      rawSetups = rawSetups.filter(s => isStrategyVisible(s.strategy_id, hiddenIds) && !resolvedIds.has(String(s.id)) && !disabledAssets.includes(s.instrument));
+      rawSetups = rawSetups.filter(s => isStrategyVisible(s.strategy_id, hiddenIds) && !disabledAssets.includes(s.instrument));
     }
 
     const uniqueInstruments = Array.from(new Set(rawSetups.map((s: any) => s.instrument).filter(Boolean)));

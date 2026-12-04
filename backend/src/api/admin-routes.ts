@@ -8,6 +8,7 @@ import { getCurrentKillzone, getNextKillzoneBoundary, isMarketOpen, isForexMarke
 import { discoverUnifiedSetups } from '../discovery/unified-discovery';
 import { executePublishRun, publishEvents } from '../publish-gate/publish-gate';
 import { queryDb } from '../db/database';
+import { dbCache } from '../db/cache';
 import { purgePreCutoffMtfTradesFromDb, purgeWeekendTradesFromDb, type PreCutoffMtfCleanupResult, type WeekendCleanupResult } from '../db/weekend-cleanup';
 import { v4 as uuidv4 } from 'uuid';
 import { generateReportMetrics } from '../analytics/report-generator';
@@ -1078,12 +1079,15 @@ router.get('/analytics', async (req: Request, res: Response) => {
     const selectedStrategy = req.query.strategy_id as string | undefined;
     const role = (req.query.role as string) || 'admin';
     const email = (req.query.email as string) || (req.query.userEmail as string) || '';
+    const assetVisibility = (req.query.asset_visibility || req.query.asset_scope || 'all').toString();
+    const cacheKey = `admin_analytics:${role}:${email.toLowerCase()}:${selectedStrategy || 'all'}:${assetVisibility}`;
+
+    const cachedBody = await dbCache.cached('analytics', cacheKey, 30_000, async () => {
     const hiddenStrategyIds = await queries.getHiddenStrategyIdsForRole(role, email);
     const disabledAssets = await queries.getDisabledDisplayAssets();
-    const assetVisibility = (req.query.asset_visibility || req.query.asset_scope || 'all').toString();
 
-    let futuresQuery = `SELECT * FROM edge_setups`;
-    let forexQuery = `SELECT * FROM forex_edge_setups`;
+    let futuresQuery = `SELECT id, instrument, strategy_id FROM edge_setups`;
+    let forexQuery = `SELECT id, instrument, strategy_id FROM forex_edge_setups`;
     let outcomesQuery = `
       SELECT 
         o.*,
@@ -1415,8 +1419,8 @@ router.get('/analytics', async (req: Request, res: Response) => {
     const invStats = await queries.getInvalidationStats();
 
     // ── Separate Scheduled Runs vs Manual Triggers ──
-    const scheduledRuns = await queryDb(`SELECT * FROM publish_runs WHERE trigger_type = 'scheduled' OR trigger_type IS NULL ORDER BY created_at DESC`);
-    const manualRuns = await queryDb(`SELECT * FROM publish_runs WHERE trigger_type = 'manual' ORDER BY created_at DESC`);
+    const scheduledRuns = await queryDb(`SELECT id, run_timestamp, killzone, market, run_mode, run_state, setups_created, setups_invalidated, setups_preserved, error_detail, trigger_type, created_at FROM publish_runs WHERE trigger_type = 'scheduled' OR trigger_type IS NULL ORDER BY created_at DESC`);
+    const manualRuns = await queryDb(`SELECT id, run_timestamp, killzone, market, run_mode, run_state, setups_created, setups_invalidated, setups_preserved, error_detail, trigger_type, created_at FROM publish_runs WHERE trigger_type = 'manual' ORDER BY created_at DESC`);
 
     const lastScheduledScan = scheduledRuns.length > 0 ? scheduledRuns[0] : null;
     const lastManualTrigger = manualRuns.length > 0 ? manualRuns[0] : null;
@@ -1469,7 +1473,7 @@ router.get('/analytics', async (req: Request, res: Response) => {
     const recentOutcomesWithConfluence = enrichedOutcomes.map(attachConfluence);
     const mtfOutcomes = mtfOutcomesRaw.map(attachConfluence);
 
-    res.json({
+    return {
       summary: {
         totalSetupsCreated: futuresTotal + forexTotal,
         activeSetupsCount: futuresActive + forexActive,
@@ -1494,10 +1498,6 @@ router.get('/analytics', async (req: Request, res: Response) => {
           winRate: matrixRankOneTotal > 0 ? Number(((matrixRankOneWins / (matrixRankOneWins + matrixRankOneLosses || 1)) * 100).toFixed(1)) : 0
         }
       },
-      currentSession: {
-        activeKillzone: getCurrentKillzone(now),
-        nextBoundary: getNextKillzoneBoundary(now)
-      },
       lastScheduledScan,
       lastManualTrigger,
       triggers: {
@@ -1514,6 +1514,15 @@ router.get('/analytics', async (req: Request, res: Response) => {
       killzones: killzonePerformance,
       recentOutcomes: recentOutcomesWithConfluence,
       mtfOutcomes
+    };
+    }, { clone: false });
+
+    res.json({
+      ...cachedBody,
+      currentSession: {
+        activeKillzone: getCurrentKillzone(now),
+        nextBoundary: getNextKillzoneBoundary(now)
+      }
     });
   } catch (error) {
     res.status(500).json({ error: 'Internal server error', details: error instanceof Error ? error.message : String(error) });
@@ -2705,12 +2714,21 @@ router.get('/analytics/strategies', async (req: Request, res: Response) => {
   try {
     const role = (req.query.role as string) || 'admin';
     const email = (req.query.email as string) || (req.query.userEmail as string) || '';
+    const cacheKey = `admin_strategies:${role}:${email.toLowerCase()}`;
+
+    const payload = await dbCache.cached('analytics', cacheKey, 30_000, async () => {
     const hiddenIds = await queries.getHiddenStrategyIdsForRole(role, email);
 
-    const futuresSetups = await queryDb(`SELECT * FROM edge_setups`);
-    const forexSetups = await queryDb(`SELECT * FROM forex_edge_setups`);
+    const [futuresSetups, forexSetups, allOutcomes] = await Promise.all([
+      queryDb(`SELECT id, strategy_id, strategy_tier, signal_state, instrument, market, created_at, entry_triggered_at, resolved_at, r_multiple_1, r_multiple_2 FROM edge_setups`),
+      queryDb(`SELECT id, strategy_id, strategy_tier, signal_state, instrument, market, created_at, entry_triggered_at, resolved_at, r_multiple_1, r_multiple_2 FROM forex_edge_setups`),
+      queryDb(`SELECT id, setup_id, setup_market, outcome_type, was_runner, realized_pl, execution_time, created_at, strategy_id FROM outcomes`),
+    ]);
     const allSetups = [...futuresSetups, ...forexSetups];
-    const allOutcomes = await queryDb(`SELECT * FROM outcomes`);
+    const setupById = new Map<string, any>();
+    for (const s of allSetups) {
+      setupById.set(String(s.id), s);
+    }
 
     const strategyStats: Record<string, {
       id: string;
@@ -2795,7 +2813,7 @@ router.get('/analytics/strategies', async (req: Request, res: Response) => {
     }
 
     for (const outcome of allOutcomes) {
-      let parentSetup = allSetups.find(s => String(s.id) === String(outcome.setup_id));
+      let parentSetup = setupById.get(String(outcome.setup_id));
       if (!parentSetup) {
         parentSetup = await queries.getSetupById(outcome.setup_id, outcome.setup_market || 'futures');
         // Retry opposite market
@@ -2909,10 +2927,13 @@ router.get('/analytics/strategies', async (req: Request, res: Response) => {
       tp2Hits: collectiveTp2Hits
     };
 
-    res.json({
+    return {
       collective: collectiveStats,
       strategies: stratsArray
-    });
+    };
+    }, { clone: false });
+
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ error: 'Internal server error', details: error instanceof Error ? error.message : String(error) });
   }

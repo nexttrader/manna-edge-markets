@@ -5,6 +5,7 @@ import '../components/admin/ui/AdminDesignSystem.css';
 import { AdminHeader } from '../components/admin/ui/AdminHeader';
 import type { AdminTabConfig } from '../components/admin/ui/AdminHeader';
 import { EdgeFinderRolloutCard } from '../components/edge-finder/EdgeFinderRolloutCard';
+import { ResearchEngineExportCard } from '../components/edge-finder/ResearchEngineExportCard';
 import { ConfluencePerformanceTracker } from '../components/edge-finder/ConfluencePerformanceTracker';
 import { AdminLandingTiles } from '../components/admin/ui/AdminLandingTiles';
 import { AdminCommandCenter } from '../components/admin/ui/AdminCommandCenter';
@@ -3291,7 +3292,10 @@ export const SuperAdminPanel: React.FC = () => {
 
         {/* TAB: EdgeFinder Signal Card Confluence Performance & Mathematical Proof Lab */}
         {activeTab === 'confluence_tracker' && (
-          <ConfluencePerformanceTracker />
+          <>
+            <ConfluencePerformanceTracker />
+            <ResearchEngineExportCard />
+          </>
         )}
 
         {/* TAB 6: Admin Audit Log */}

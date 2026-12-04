@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { queryDb } from './database';
+import { dbCache } from './cache';
 import { EdgeSetup, InvalidationAudit, PublishRun, Outcome } from '../discovery/types';
 import { saveSignalsSnapshot } from './signal-snapshot-restore';
 import { getCurrentKillzone } from '../scheduler/killzone-mapper';
@@ -9,7 +10,11 @@ import { getCurrentKillzone } from '../scheduler/killzone-mapper';
 
 export async function getActiveSetups(market: string): Promise<EdgeSetup[]> {
     const table = market === 'forex' ? 'forex_edge_setups' : 'edge_setups';
-    return await queryDb<EdgeSetup>(`SELECT * FROM ${table} WHERE superseded = 0 AND signal_state IN ('awaiting_entry', 'active') AND id NOT IN (SELECT setup_id FROM outcomes)`);
+    return await dbCache.cached('setups', `active:${market}`, 10_000, () =>
+        queryDb<EdgeSetup>(
+            `SELECT * FROM ${table} WHERE superseded = 0 AND signal_state IN ('awaiting_entry', 'active') AND NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.setup_id = ${table}.id)`
+        )
+    );
 }
 
 export async function getAllActiveSetups(): Promise<EdgeSetup[]> {
@@ -34,10 +39,14 @@ export async function getSetupsByInstrument(instrument: string, market: string):
 }
 
 export async function getSetupsByState(state: string): Promise<EdgeSetup[]> {
-    // Use COALESCE so the stored market column takes priority; only fall back to the literal if the column is NULL.
-    const futures = await queryDb<EdgeSetup>(`SELECT *, COALESCE(market, 'futures') AS market FROM edge_setups WHERE signal_state = ?`, [state]);
-    const forex = await queryDb<EdgeSetup>(`SELECT *, COALESCE(market, 'forex') AS market FROM forex_edge_setups WHERE signal_state = ?`, [state]);
-    return [...futures, ...forex];
+    return await dbCache.cached('setups', `state:${state}`, 10_000, async () => {
+        // Use COALESCE so the stored market column takes priority; only fall back to the literal if the column is NULL.
+        const [futures, forex] = await Promise.all([
+            queryDb<EdgeSetup>(`SELECT *, COALESCE(market, 'futures') AS market FROM edge_setups WHERE signal_state = ?`, [state]),
+            queryDb<EdgeSetup>(`SELECT *, COALESCE(market, 'forex') AS market FROM forex_edge_setups WHERE signal_state = ?`, [state])
+        ]);
+        return [...futures, ...forex];
+    });
 }
 
 export async function countActiveSetupsForInstrument(instrument: string, market: string, strategyId?: string): Promise<number> {
@@ -52,7 +61,9 @@ export async function countActiveSetupsForInstrument(instrument: string, market:
 
 export async function getPastSetups(market: string, limit: number = 50): Promise<EdgeSetup[]> {
     const table = market === 'forex' ? 'forex_edge_setups' : 'edge_setups';
-    return await queryDb<EdgeSetup>(`SELECT * FROM ${table} WHERE signal_state IN ('invalidated', 'superseded', 'resolved') ORDER BY created_at DESC LIMIT ?`, [limit]);
+    return await dbCache.cached('setups', `past:${market}:${limit}`, 15_000, () =>
+        queryDb<EdgeSetup>(`SELECT * FROM ${table} WHERE signal_state IN ('invalidated', 'superseded', 'resolved') ORDER BY created_at DESC LIMIT ?`, [limit])
+    );
 }
 
 export async function getAllPastSetups(limit: number = 50): Promise<EdgeSetup[]> {
@@ -98,6 +109,28 @@ export async function insertSetup(setup: EdgeSetup, market: string): Promise<voi
                 })
             )
             .catch(() => {});
+
+        import('../edge-finder/research-engine')
+            .then(({ enqueueSignalCreationVector }) =>
+                enqueueSignalCreationVector({
+                    setupId: setup.id,
+                    sourceTable: table as 'edge_setups' | 'forex_edge_setups',
+                    instrument: setup.instrument,
+                    market: market || setup.market || 'futures',
+                    tradingStyle: 'INTRADAY',
+                    strategyId: setup.strategy_id || 'sentinel_v2',
+                    bias: setup.bias || 'long',
+                    killzoneOrigin: setup.killzone_origin || null,
+                    createdAt: setup.created_at || new Date().toISOString(),
+                    deliveredAt: new Date().toISOString(),
+                    convictionScore: setup.conviction_score ?? null,
+                    liquidityScore: setup.liquidity_score ?? null,
+                    rMultiple1: setup.r_multiple_1 ?? null,
+                    rMultiple2: setup.r_multiple_2 ?? null,
+                    metadata: setup.metadata ?? null
+                })
+            )
+            .catch(() => {});
     }
 }
 
@@ -116,6 +149,25 @@ export async function updateSetupState(id: string, market: string, state: string
     const setClause = keys.map(k => `${k} = ?`).join(', ');
     await queryDb(`UPDATE ${primaryTable} SET ${setClause} WHERE id = ?`, [...values, id]);
     await queryDb(`UPDATE ${fallbackTable} SET ${setClause} WHERE id = ?`, [...values, id]);
+
+    if (
+        process.env.NODE_ENV !== 'test' &&
+        (state === 'invalidated' || state === 'superseded' || state === 'expired' || state === 'resolved' || state === 'runner')
+    ) {
+        import('../edge-finder/research-engine')
+            .then(({ enqueueSignalExitVector }) =>
+                enqueueSignalExitVector({
+                    setupId: id,
+                    instrument: fields?.instrument || null,
+                    bias: fields?.bias || null,
+                    exitState: state as 'resolved' | 'runner' | 'invalidated' | 'superseded' | 'expired',
+                    exitReason: fields?.invalidation_reason || state,
+                    exitAt: fields?.resolved_at || new Date().toISOString(),
+                    entryTriggeredAt: fields?.entry_triggered_at || null
+                })
+            )
+            .catch(() => {});
+    }
 
     // Auto update snapshot
     try {
@@ -160,17 +212,25 @@ export async function insertInvalidationAudit(audit: InvalidationAudit): Promise
 export const createInvalidationAudit = insertInvalidationAudit;
 
 export async function getRecentInvalidations(limit: number = 50): Promise<any[]> {
-    const records = await queryDb<any>(`SELECT * FROM invalidation_audit ORDER BY timestamp DESC LIMIT ?`, [limit]);
-    return await Promise.all(records.map(async r => {
-        let setup = await getSetupById(r.setup_id, r.setup_market || 'futures');
-        if (!setup) setup = await getSetupById(r.setup_id, 'forex');
-        const symbol = r.instrument || setup?.instrument;
-        return {
-            ...r,
-            instrument: symbol || (r.setup_market === 'forex' ? 'EUR/USD' : 'NQ'),
-            bias: setup?.bias
-        };
-    }));
+    return await dbCache.cached('invalidations', `recent:${limit}`, 15_000, async () => {
+        const records = await queryDb<any>(
+            `SELECT ia.*, e.instrument AS e_instrument, f.instrument AS f_instrument, e.bias AS e_bias, f.bias AS f_bias
+             FROM invalidation_audit ia
+             LEFT JOIN edge_setups e ON ia.setup_id = e.id
+             LEFT JOIN forex_edge_setups f ON ia.setup_id = f.id
+             ORDER BY ia.timestamp DESC LIMIT ?`,
+            [limit]
+        );
+        return records.map((r: any) => {
+            const { e_instrument, f_instrument, e_bias, f_bias, ...auditRow } = r;
+            const symbol = auditRow.instrument || e_instrument || f_instrument;
+            return {
+                ...auditRow,
+                instrument: symbol || (auditRow.setup_market === 'forex' ? 'EUR/USD' : 'NQ'),
+                bias: e_bias ?? f_bias ?? undefined
+            };
+        });
+    });
 }
 
 export async function getSetupHistory(setupId: string, market: string): Promise<InvalidationAudit[]> {
@@ -182,15 +242,17 @@ export async function getInvalidationsByRun(runId: string): Promise<Invalidation
 }
 
 export async function getInvalidationStats(): Promise<{ total: number, byReason: Record<string, number>, last24h: number }> {
-    const totalRows = await queryDb<{ c: string | number }>(`SELECT COUNT(*) as c FROM invalidation_audit`);
-    const total = totalRows.length > 0 ? Number(totalRows[0].c) : 0;
-    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const last24hRows = await queryDb<{ c: string | number }>(`SELECT COUNT(*) as c FROM invalidation_audit WHERE timestamp > ?`, [cutoff]);
-    const last24h = last24hRows.length > 0 ? Number(last24hRows[0].c) : 0;
-    const reasons = await queryDb<{ reason_code: string, c: string | number }>(`SELECT reason_code, COUNT(*) as c FROM invalidation_audit GROUP BY reason_code`);
-    const byReason: Record<string, number> = {};
-    for (const r of reasons) { byReason[r.reason_code] = Number(r.c); }
-    return { total, byReason, last24h };
+    return await dbCache.cached('invalidations', 'stats', 30_000, async () => {
+        const totalRows = await queryDb<{ c: string | number }>(`SELECT COUNT(*) as c FROM invalidation_audit`);
+        const total = totalRows.length > 0 ? Number(totalRows[0].c) : 0;
+        const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const last24hRows = await queryDb<{ c: string | number }>(`SELECT COUNT(*) as c FROM invalidation_audit WHERE timestamp > ?`, [cutoff]);
+        const last24h = last24hRows.length > 0 ? Number(last24hRows[0].c) : 0;
+        const reasons = await queryDb<{ reason_code: string, c: string | number }>(`SELECT reason_code, COUNT(*) as c FROM invalidation_audit GROUP BY reason_code`);
+        const byReason: Record<string, number> = {};
+        for (const r of reasons) { byReason[r.reason_code] = Number(r.c); }
+        return { total, byReason, last24h };
+    }, { clone: false });
 }
 
 // ── Publish Runs ──
@@ -250,7 +312,9 @@ export async function getPublishRun(id: string): Promise<PublishRun | undefined>
 }
 
 export async function getRecentPublishRuns(limit: number = 20): Promise<PublishRun[]> {
-    return await queryDb<PublishRun>(`SELECT * FROM publish_runs ORDER BY created_at DESC LIMIT ?`, [limit]);
+    return await dbCache.cached('publish_runs', `recent:${limit}`, 15_000, () =>
+        queryDb<PublishRun>(`SELECT * FROM publish_runs ORDER BY created_at DESC LIMIT ?`, [limit])
+    );
 }
 
 export async function getSetupsByRun(runId: string): Promise<EdgeSetup[]> {
@@ -303,6 +367,25 @@ export const createOutcome = async (outcome: any): Promise<void> => {
     (o as any).runner_realized_r = outcome.runner_realized_r || 0.0;
     (o as any).is_breakeven = outcome.is_breakeven || 0;
     await insertOutcome(o);
+
+    if (process.env.NODE_ENV !== 'test') {
+        import('../edge-finder/research-engine')
+            .then(({ enqueueSignalExitVector }) =>
+                enqueueSignalExitVector({
+                    setupId: o.setup_id,
+                    exitState: (o as any).was_runner ? 'runner' : 'resolved',
+                    exitReason: o.outcome_type,
+                    exitAt: o.execution_time || o.created_at,
+                    realizedR: o.realized_pl ?? null,
+                    wasRunner: (o as any).was_runner || 0,
+                    mae: o.mae ?? null,
+                    mfe: o.mfe ?? null,
+                    barsHeld: o.bars_held ?? null,
+                    durationMin: o.duration_min ?? null
+                })
+            )
+            .catch(() => {});
+    }
 
     // ── Backfill client tag outcomes ──────────────────────────────────────────
     // When a tagged signal resolves, mark its outcome so Super Admin can compute accuracy.
@@ -487,6 +570,8 @@ export async function getStrategySettings(role?: string, userEmail?: string): Pr
   consecutiveLossHaltEnabled?: boolean;
 }[]> {
     await ensureStrategySettingsSeeded();
+    const cacheKey = `list:${role || ''}:${(userEmail || '').trim().toLowerCase()}`;
+    return await dbCache.cached('strategy_settings', cacheKey, 30_000, async () => {
     try {
         let rows = await queryDb<{ 
           id: string; 
@@ -528,6 +613,7 @@ export async function getStrategySettings(role?: string, userEmail?: string): Pr
             { id: 'sentinel_v2', name: 'Manna Elite v1.2', enabled: true, visibleToAdmins: true, visibleToTraders: true, halvedFloorTp1Be: false, dailySignalCapEnabled: false, dailySignalCapMax: 2, preLondonFilterEnabled: true, signalCapMarketScope: 'forex_only', consecutiveLossHaltEnabled: true }
         ];
     }
+    });
 }
 
 function syncStrategySnapshot(): void {
@@ -600,6 +686,7 @@ export async function updateStrategyHalvedFloorTp1Be(id: string, enabled: boolea
 }
 
 export async function isHalvedFloorTp1BeEnabled(strategyId: string = 'manna_snd'): Promise<boolean> {
+    return await dbCache.cached('strategy_settings', `halved_floor:${strategyId}`, 30_000, async () => {
     try {
         const rows = await queryDb<{ halved_floor_tp1_be: any }>(
             `SELECT halved_floor_tp1_be FROM strategy_settings WHERE id = ?`,
@@ -617,6 +704,7 @@ export async function isHalvedFloorTp1BeEnabled(strategyId: string = 'manna_snd'
     } catch {
         return strategyId === 'manna_snd';
     }
+    }, { clone: false });
 }
 
 export async function updateStrategyDailySignalCap(id: string, enabled: boolean, maxSignals: number = 2): Promise<void> {
@@ -634,6 +722,7 @@ export async function updateStrategyDailySignalCap(id: string, enabled: boolean,
 }
 
 export async function isDailySignalCapEnabled(strategyId: string = 'manna_snd'): Promise<{ enabled: boolean; maxSignals: number }> {
+    return await dbCache.cached('strategy_settings', `daily_cap:${strategyId}`, 30_000, async () => {
     try {
         const rows = await queryDb<{ daily_signal_cap_enabled: any; daily_signal_cap_max: any }>(
             `SELECT daily_signal_cap_enabled, daily_signal_cap_max FROM strategy_settings WHERE id = ?`,
@@ -656,6 +745,7 @@ export async function isDailySignalCapEnabled(strategyId: string = 'manna_snd'):
     } catch {
         return { enabled: false, maxSignals: 2 };
     }
+    });
 }
 
 export async function updateStrategyPreLondonFilter(id: string, enabled: boolean): Promise<void> {
@@ -1165,6 +1255,8 @@ export async function revokeAdminStrategyAccess(userEmail: string, strategyId: s
 }
 
 export async function getHiddenStrategyIdsForRole(role: string, userEmail?: string): Promise<string[]> {
+    const emailLower = userEmail ? userEmail.trim().toLowerCase() : '';
+    return await dbCache.cached('strategy_settings', `hidden:${role || ''}:${emailLower}`, 30_000, async () => {
     try {
         await ensureStrategySettingsSeeded();
         let rows = await queryDb<{ id: string, enabled?: any, visible_to_admins?: any, visible_to_traders?: any }>(`SELECT * FROM strategy_settings WHERE id != 'manna_basic'`);
@@ -1172,7 +1264,6 @@ export async function getHiddenStrategyIdsForRole(role: string, userEmail?: stri
             await getStrategySettings('super_admin');
             rows = await queryDb<{ id: string, enabled?: any, visible_to_admins?: any, visible_to_traders?: any }>(`SELECT * FROM strategy_settings WHERE id != 'manna_basic'`);
         }
-        const emailLower = userEmail ? userEmail.trim().toLowerCase() : '';
         
         let grantedAccessMap: Record<string, string[]> = {};
         if (role === 'admin' && emailLower) {
@@ -1206,6 +1297,7 @@ export async function getHiddenStrategyIdsForRole(role: string, userEmail?: stri
     } catch {
         return [];
     }
+    });
 }
 
 export async function getStrategyTuning(strategyId: string = 'sentinel_v2') {
@@ -1281,6 +1373,7 @@ const MAINTENANCE_FILE_PATH = path.resolve(process.cwd(), 'src/db/system_mainten
 const MAINTENANCE_FILE_TMP = '/tmp/system_maintenance_state.json';
 
 export async function getMaintenanceState(): Promise<MaintenanceState> {
+  return await dbCache.cached('maintenance', 'current', 15_000, async () => {
   try {
     const rows = await queryDb<any>(`SELECT * FROM system_maintenance WHERE id = 'current'`);
     if (rows && rows.length > 0) {
@@ -1318,6 +1411,7 @@ export async function getMaintenanceState(): Promise<MaintenanceState> {
     updatedAt: new Date().toISOString(),
     updatedBy: 'admin'
   };
+  });
 }
 
 export async function setMaintenanceState(enabled: boolean, message: string, estimatedReturnTime: string, updatedBy: string = 'admin'): Promise<MaintenanceState> {
@@ -1858,8 +1952,9 @@ export async function ensureAssetSettingsSeeded(): Promise<void> {
 
 export async function getAssetSettings(): Promise<AssetSetting[]> {
   await ensureAssetSettingsSeeded();
+  const currentKz = getCurrentKillzone().killzone;
+  return await dbCache.cached('asset_settings', `all:${currentKz}`, 30_000, async () => {
   try {
-    const currentKz = getCurrentKillzone().killzone;
     const rows = await queryDb<{
       symbol: string;
       market: string;
@@ -1921,12 +2016,14 @@ export async function getAssetSettings(): Promise<AssetSetting[]> {
       };
     });
   }
+  });
 }
 
 export async function getDisabledDisplayAssets(currentSession?: string): Promise<string[]> {
+  const session = currentSession || getCurrentKillzone().killzone;
+  return await dbCache.cached('asset_settings', `disabled:${session}`, 30_000, async () => {
   try {
     await ensureAssetSettingsSeeded();
-    const session = currentSession || getCurrentKillzone().killzone;
     const rows = await queryDb<{ symbol: string; display_enabled: any; allowed_sessions?: string }>(
       `SELECT symbol, display_enabled, allowed_sessions FROM asset_settings`
     );
@@ -1956,6 +2053,7 @@ export async function getDisabledDisplayAssets(currentSession?: string): Promise
   } catch {
     return [];
   }
+  });
 }
 
 export async function setAssetDisplay(symbol: string, displayEnabled: boolean): Promise<AssetSetting[]> {

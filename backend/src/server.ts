@@ -36,6 +36,7 @@ import mtfSignalsRoutes from './api/mtf-signals-routes';
 import { startMtfLifecycleLoop, stopMtfLifecycleLoop } from './discovery/mtf-style-tracker';
 import { startMtfDiscoveryWarmup, stopMtfDiscoveryWarmup } from './discovery/mtf-style-signals';
 import { startEdgeFinderBackgroundRefresh, stopEdgeFinderBackgroundRefresh } from './edge-finder/edge-finder-service';
+import { flushResearchWriteQueue, startResearchEngineScheduler, stopResearchEngineScheduler } from './edge-finder/research-engine';
 import { startSubscriptionScheduler } from './scheduler/subscription-cron';
 import { telegramBotService } from './notifications/telegram-bot';
 import { earlyScanService } from './scheduler/early-scan-service';
@@ -154,6 +155,7 @@ async function startServer() {
 
         logger.info('Starting EdgeFinder & MTF desk background warm-up...');
         startEdgeFinderBackgroundRefresh(60000);
+        startResearchEngineScheduler();
         startMtfDiscoveryWarmup();
 
         logger.info('Starting automated 15-minute system health diagnostic checker...');
@@ -342,6 +344,8 @@ async function startServer() {
             brokerFeedDispatcher.stop();
             stopMtfLifecycleLoop();
             stopMtfDiscoveryWarmup();
+            stopResearchEngineScheduler();
+            await flushResearchWriteQueue().catch(() => {});
             stopEdgeFinderBackgroundRefresh();
             stopEliteFractalContinuousScanner();
             stopScheduler();

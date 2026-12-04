@@ -4,6 +4,7 @@ import { createLogger } from '../telemetry/logger';
 import { queryDb } from '../db/database';
 import { getTwelveDataCandles, getTwelveDataPrice } from './twelvedata-provider';
 import { getCtraderCandles, getCtraderLivePrice, getCtraderQuoteDetails } from './ctrader-provider';
+import { getInMemoryIbkrPriceInfo } from './ib-provider';
 import { deriveBidAsk, QuoteDetails } from './spread-helper';
 
 export type LiveQuoteDetails = QuoteDetails;
@@ -324,30 +325,40 @@ export async function prefetchLiveQuotes(instruments: string[]): Promise<void> {
         remainingForYahoo.push(...forexList);
 
         if (nonForex.length > 0) {
-            try {
-                const placeholders = nonForex.map(() => '?').join(', ');
-                const rows = await queryDb<{ instrument: string; price: number; updated_at: string }>(
-                    `SELECT instrument, price, updated_at FROM instrument_prices WHERE instrument IN (${placeholders})`,
-                    nonForex
-                );
-                const freshSet = new Set<string>();
-                for (const row of rows || []) {
-                    const lastUpdate = new Date(row.updated_at).getTime();
-                    const p = Number(row.price);
-                    if (Date.now() - lastUpdate < 30 * 1000 && Number.isFinite(p) && p > 0) {
-                        cacheQuoteDetails(row.instrument, deriveBidAsk(Number(p.toFixed(5)), row.instrument));
-                        freshSet.add(row.instrument);
-                    }
+            const dbLookupNeeded: string[] = [];
+            const freshSet = new Set<string>();
+            for (const inst of nonForex) {
+                const mem = getInMemoryIbkrPriceInfo(inst);
+                if (mem && mem.isIbkrFresh && mem.ibkrPrice && mem.ibkrPrice > 0) {
+                    cacheQuoteDetails(inst, deriveBidAsk(Number(mem.ibkrPrice.toFixed(5)), inst));
+                    freshSet.add(inst);
+                } else {
+                    dbLookupNeeded.push(inst);
                 }
-                for (const inst of nonForex) {
-                    if (!freshSet.has(inst) && SYMBOL_MAP[inst]) {
-                        remainingForYahoo.push(inst);
+            }
+
+            if (dbLookupNeeded.length > 0) {
+                try {
+                    const placeholders = dbLookupNeeded.map(() => '?').join(', ');
+                    const rows = await queryDb<{ instrument: string; price: number; updated_at: string }>(
+                        `SELECT instrument, price, updated_at FROM instrument_prices WHERE instrument IN (${placeholders})`,
+                        dbLookupNeeded
+                    );
+                    for (const row of rows || []) {
+                        const lastUpdate = new Date(row.updated_at).getTime();
+                        const p = Number(row.price);
+                        if (Date.now() - lastUpdate < 30 * 1000 && Number.isFinite(p) && p > 0) {
+                            cacheQuoteDetails(row.instrument, deriveBidAsk(Number(p.toFixed(5)), row.instrument));
+                            freshSet.add(row.instrument);
+                        }
                     }
+                } catch (err: any) {
+                    logger.error({ err: err.message }, 'Failed batch IBKR instrument_prices lookup; falling back to Yahoo');
                 }
-            } catch (err: any) {
-                logger.error({ err: err.message }, 'Failed batch IBKR instrument_prices lookup; falling back to Yahoo');
-                for (const inst of nonForex) {
-                    if (SYMBOL_MAP[inst]) remainingForYahoo.push(inst);
+            }
+            for (const inst of nonForex) {
+                if (!freshSet.has(inst) && SYMBOL_MAP[inst]) {
+                    remainingForYahoo.push(inst);
                 }
             }
         }
@@ -457,6 +468,13 @@ export async function getLiveQuoteDetails(instrument: string, bypassCache = fals
 
     // 4. Check if IBKR is configured as the active provider (futures only)
     if (process.env.MARKET_DATA_PROVIDER === 'ibkr' && !isForex) {
+        const mem = getInMemoryIbkrPriceInfo(instrument);
+        if (mem && mem.isIbkrFresh && mem.ibkrPrice && mem.ibkrPrice > 0) {
+            const numPrice = Number(mem.ibkrPrice.toFixed(5));
+            const details = deriveBidAsk(numPrice, instrument);
+            cacheQuoteDetails(instrument, details);
+            return details;
+        }
         try {
             const rows = await queryDb('SELECT price, updated_at FROM instrument_prices WHERE instrument = ?', [instrument]);
             if (rows && rows.length > 0) {

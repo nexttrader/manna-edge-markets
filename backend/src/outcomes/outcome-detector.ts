@@ -1,4 +1,5 @@
 import { queryDb } from '../db/database';
+import { dbCache } from '../db/cache';
 import * as queries from '../db/queries';
 import { getLiveCurrentPrice, getLiveCandles, getLiveQuoteDetails, prefetchLiveQuotes } from '../discovery/yahoo-provider';
 import { Candle } from '../discovery/types';
@@ -64,8 +65,10 @@ export class OutcomeDetector {
         queries.getSetupsByState('awaiting_entry'),
         queries.getSetupsByState('active'),
         queries.getSetupsByState('runner'),
-        queryDb<{ setup_id: string; outcome_type: string; created_at: string }>(
-          `SELECT setup_id, outcome_type, created_at FROM outcomes`
+        dbCache.cached('outcomes', 'summary_rows', 10_000, () =>
+          queryDb<{ setup_id: string; outcome_type: string; created_at: string }>(
+            `SELECT setup_id, outcome_type, created_at FROM outcomes`
+          )
         ).catch(() => [] as Array<{ setup_id: string; outcome_type: string; created_at: string }>)
       ]);
 

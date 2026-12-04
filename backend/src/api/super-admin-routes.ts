@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import * as queries from '../db/queries';
 import { queryDb } from '../db/database';
+import { dbCache } from '../db/cache';
 import { circuitBreaker } from '../publish-gate/circuit-breaker';
 import { isMarketOpen, isTradingSessionActive, isWeekendTrade, getCurrentKillzone, getNextKillzoneBoundary } from '../scheduler/killzone-mapper';
 import { getAllUsers, addUser, updateUserTier, updateUserPassword, updateUserFull } from '../db/user-store';
@@ -965,11 +966,15 @@ router.delete('/strategies/:id', async (req: Request, res: Response) => {
 router.get('/assets', async (_req: Request, res: Response) => {
   try {
     await outcomeDetector.evaluateAllSetups(true);
-    const assetSettings = await queries.getAssetSettings();
-    const futuresSetups = await queryDb<any>(`SELECT * FROM edge_setups`);
-    const forexSetups = await queryDb<any>(`SELECT * FROM forex_edge_setups`);
+    const currentKz = getCurrentKillzone();
+    const payload = await dbCache.cached('analytics', `super_admin_assets:${currentKz.killzone}`, 30_000, async () => {
+    const [assetSettings, futuresSetups, forexSetups, outcomes] = await Promise.all([
+      queries.getAssetSettings(),
+      queryDb<any>(`SELECT id, instrument, signal_state, created_at, r_multiple_1, r_multiple_2 FROM edge_setups`),
+      queryDb<any>(`SELECT id, instrument, signal_state, created_at, r_multiple_1, r_multiple_2 FROM forex_edge_setups`),
+      queryDb<any>(`SELECT setup_id, outcome_type, was_runner, realized_pl FROM outcomes`),
+    ]);
     const allSetups = [...futuresSetups, ...forexSetups];
-    const outcomes = await queryDb<any>(`SELECT * FROM outcomes`);
     const setupMap = new Map<string, any>();
     allSetups.forEach(s => setupMap.set(s.id, s));
 
@@ -1072,12 +1077,11 @@ router.get('/assets', async (_req: Request, res: Response) => {
       };
     });
 
-    const currentKz = getCurrentKillzone();
     const displayedCount = assets.filter(a => a.display_enabled).length;
     const hiddenCount = assets.filter(a => !a.display_enabled).length;
     const activeCurrentSessionCount = assets.filter(a => a.is_active_current_session).length;
 
-    res.json({
+    return {
       success: true,
       assets,
       summary: {
@@ -1089,7 +1093,10 @@ router.get('/assets', async (_req: Request, res: Response) => {
         currentSessionName: currentKz.name,
         allTrackingActive: true
       }
-    });
+    };
+    }, { clone: false });
+
+    res.json(payload);
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to fetch asset controls', details: err.message });
   }
@@ -1236,6 +1243,8 @@ async function calculateStrategyComparisonData(filters?: {
     await outcomeDetector.evaluateAllSetups(false);
   }
 
+  const cacheKey = `strategy_comparison:${JSON.stringify(filters || {})}`;
+  return await dbCache.cached('analytics', cacheKey, 30_000, async () => {
   const registeredStrategies = await queries.getStrategySettings('super_admin');
   const disabledAssets = await queries.getDisabledDisplayAssets();
   const futuresSetups = await queryDb<any>(`SELECT * FROM edge_setups`);
@@ -1669,6 +1678,7 @@ async function calculateStrategyComparisonData(filters?: {
     strategies: strategyList,
     tradeLogs
   };
+  }, { clone: false });
 }
 
 router.get('/strategy-analytics/style-comparison', async (req: Request, res: Response) => {

@@ -29,6 +29,23 @@ let nextReqId = 1;
 const lastErrors: any[] = [];
 const receivedFirstTick = new Set<string>();
 
+const IBKR_DB_FLUSH_INTERVAL_MS = 5000;
+const IBKR_DB_HEARTBEAT_MS = 15000;
+const livePriceMemoryCache = new Map<
+  string,
+  { price: number; updatedAtMs: number; lastDbFlushMs: number; lastFlushedPrice: number }
+>();
+
+/** Return the latest in-memory IBKR tick without hitting Supabase. */
+export function getInMemoryIbkrPriceInfo(
+  instrument: string
+): { ibkrPrice: number | null; isIbkrFresh: boolean } | null {
+  const entry = livePriceMemoryCache.get(instrument);
+  if (!entry || !(entry.price > 0)) return null;
+  const isFresh = (Date.now() - entry.updatedAtMs) < 30 * 1000;
+  return { ibkrPrice: entry.price, isIbkrFresh: isFresh };
+}
+
 // 2. Dynamic Futures Expiry Calculators (Rollover automation)
 function getIndexFuturesExpiry(): string {
   const now = new Date();
@@ -144,16 +161,40 @@ function getContractSpec(instrument: string): Contract | null {
   }
 }
 
-// 4. Update the database cache
+// 4. Update in-memory tick cache immediately and throttle database persistence
 async function updateCachedPrice(instrument: string, price: number) {
+  const now = Date.now();
+  const prev = livePriceMemoryCache.get(instrument);
+  const lastDbFlushMs = prev?.lastDbFlushMs ?? 0;
+  const lastFlushedPrice = prev?.lastFlushedPrice ?? 0;
+  const elapsed = now - lastDbFlushMs;
+  const shouldFlush =
+    !prev ||
+    (elapsed >= IBKR_DB_FLUSH_INTERVAL_MS && lastFlushedPrice !== price) ||
+    elapsed >= IBKR_DB_HEARTBEAT_MS;
+
+  livePriceMemoryCache.set(instrument, {
+    price,
+    updatedAtMs: now,
+    lastDbFlushMs: shouldFlush ? now : lastDbFlushMs,
+    lastFlushedPrice: shouldFlush ? price : lastFlushedPrice,
+  });
+
+  if (!shouldFlush) return;
+
   try {
     await queryDb(
       `INSERT INTO instrument_prices (instrument, price, updated_at) 
        VALUES (?, ?, ?) 
        ON CONFLICT(instrument) DO UPDATE SET price = EXCLUDED.price, updated_at = EXCLUDED.updated_at`,
-      [instrument, price, new Date().toISOString()]
+      [instrument, price, new Date(now).toISOString()]
     );
   } catch (err: any) {
+    const cur = livePriceMemoryCache.get(instrument);
+    if (cur) {
+      cur.lastDbFlushMs = lastDbFlushMs;
+      cur.lastFlushedPrice = lastFlushedPrice;
+    }
     logger.error({ instrument, err: err.message }, 'Failed to save price tick to database');
   }
 }

@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { Pool } from 'pg';
 import { ensureActiveSignalsRestored } from './signal-snapshot-restore';
 import { purgePreCutoffMtfTradesFromDb, purgeTwelveDataFallbackForexLossesFromDb, purgeWeekendTradesFromDb } from './weekend-cleanup';
+import { dbCache } from './cache';
 
 let sqliteDb: Database.Database | null = null;
 let pgPool: Pool | null = null;
@@ -42,6 +43,7 @@ export async function queryDb<T = any>(sql: string, params: any[] = []): Promise
         let index = 1;
         const pgSql = sql.replace(/\?/g, () => `$${index++}`);
         const res = await pool.query(pgSql, params);
+        dbCache.invalidateBySql(sql);
         return res.rows as T[];
     } else {
         const db = getSqliteDb();
@@ -51,6 +53,7 @@ export async function queryDb<T = any>(sql: string, params: any[] = []): Promise
             return stmt.all(...params) as T[];
         } else {
             const info = stmt.run(...params);
+            dbCache.invalidateBySql(sql);
             return [info as any] as T[];
         }
     }
@@ -107,6 +110,16 @@ export async function initializeDatabase(): Promise<void> {
                     `ALTER TABLE outcomes ADD COLUMN IF NOT EXISTS exit_reason TEXT`,
                     `CREATE INDEX IF NOT EXISTS idx_edge_setups_strategy ON edge_setups(strategy_id)`,
                     `CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_strategy ON forex_edge_setups(strategy_id)`,
+                    `CREATE INDEX IF NOT EXISTS idx_outcomes_setup_id ON outcomes(setup_id)`,
+                    `CREATE INDEX IF NOT EXISTS idx_outcomes_created_at ON outcomes(created_at DESC)`,
+                    `CREATE INDEX IF NOT EXISTS idx_invalidation_audit_timestamp_desc ON invalidation_audit(timestamp DESC)`,
+                    `CREATE INDEX IF NOT EXISTS idx_invalidation_audit_setup_id ON invalidation_audit(setup_id)`,
+                    `CREATE INDEX IF NOT EXISTS idx_publish_runs_created_at_desc ON publish_runs(created_at DESC)`,
+                    `CREATE INDEX IF NOT EXISTS idx_edge_setups_state_created_desc ON edge_setups(signal_state, created_at DESC)`,
+                    `CREATE INDEX IF NOT EXISTS idx_edge_setups_superseded_state ON edge_setups(superseded, signal_state)`,
+                    `CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_state_created_desc ON forex_edge_setups(signal_state, created_at DESC)`,
+                    `CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_superseded_state ON forex_edge_setups(superseded, signal_state)`,
+                    `CREATE INDEX IF NOT EXISTS idx_user_profiles_lower_email ON user_profiles(LOWER(email))`,
                     // Hard-cap PnL values in outcomes table to exact R multiples
                     `UPDATE outcomes SET realized_pl = -1.0 WHERE outcome_type = 'sl_hit' AND (realized_pl IS NULL OR realized_pl < -1.0 OR realized_pl > 0)`,
                     `UPDATE outcomes SET realized_pl = 0.0 WHERE (outcome_type = 'be_hit' OR outcome_type = 'breakeven') AND realized_pl != 0.0`,
@@ -704,6 +717,18 @@ export async function initializeDatabase(): Promise<void> {
     try { db.exec(`UPDATE strategy_settings SET name = 'Manna Elite v1.2' WHERE id = 'sentinel_v2'`); } catch {}
     try { db.exec(`UPDATE edge_setups SET strategy_id = 'sentinel_v2' WHERE metadata LIKE '%sentinel%' OR metadata LIKE '%context_tf%' OR metadata LIKE '%poi_type%'`); } catch {}
     try { db.exec(`UPDATE forex_edge_setups SET strategy_id = 'sentinel_v2' WHERE metadata LIKE '%sentinel%' OR metadata LIKE '%context_tf%' OR metadata LIKE '%poi_type%'`); } catch {}
+    try {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_outcomes_setup_id ON outcomes(setup_id);
+        CREATE INDEX IF NOT EXISTS idx_invalidation_audit_timestamp_desc ON invalidation_audit(timestamp DESC);
+        CREATE INDEX IF NOT EXISTS idx_invalidation_audit_setup_id ON invalidation_audit(setup_id);
+        CREATE INDEX IF NOT EXISTS idx_publish_runs_created_at_desc ON publish_runs(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_edge_setups_state_created_desc ON edge_setups(signal_state, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_edge_setups_superseded_state ON edge_setups(superseded, signal_state);
+        CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_state_created_desc ON forex_edge_setups(signal_state, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_superseded_state ON forex_edge_setups(superseded, signal_state);
+      `);
+    } catch {}
 
     // ── Client Signal Tagging ─────────────────────────────────────────────────
     try {

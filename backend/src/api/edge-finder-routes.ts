@@ -16,6 +16,14 @@ import {
   backfillHistoricalSignalConfluence,
   getConfluencePerformanceReport
 } from '../edge-finder/confluence-analytics';
+import {
+  captureDailyEdgeFinderMatrixSnapshot,
+  computeResearchSummaryRollup,
+  flushResearchWriteQueue,
+  getResearchSummaryOverview,
+  streamDailyMatrixExport,
+  streamResearchVectorsExport
+} from '../edge-finder/research-engine';
 
 const router = express.Router();
 const VALID_ECONOMIES = new Set<EconomyCode>(['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD', 'CHF', 'NZD']);
@@ -357,6 +365,80 @@ router.get('/confluence-analytics/export-csv', requireConfluenceAnalyticsAccess,
     return res.send(lines.join('\n'));
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ── Super Admin Research Engine: Lightweight Rollups & Streaming AI Exports ──
+
+router.get('/research/summary', requireSuperAdminHeader, async (_req: Request, res: Response) => {
+  try {
+    await flushResearchWriteQueue().catch(() => {});
+    const overview = await getResearchSummaryOverview();
+    return res.json({ success: true, ...overview });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/research/snapshot-now', requireSuperAdminHeader, async (_req: Request, res: Response) => {
+  try {
+    await flushResearchWriteQueue().catch(() => {});
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const weekStart = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    const monthStart = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+
+    const snapshotResult = await captureDailyEdgeFinderMatrixSnapshot({ snapshotDate: todayStr });
+    const [daily, weekly, monthly] = await Promise.all([
+      computeResearchSummaryRollup({
+        periodType: 'daily',
+        periodStart: `${todayStr}T00:00:00.000Z`,
+        periodEnd: `${todayStr}T23:59:59.999Z`
+      }),
+      computeResearchSummaryRollup({
+        periodType: 'weekly',
+        periodStart: `${weekStart}T00:00:00.000Z`,
+        periodEnd: `${todayStr}T23:59:59.999Z`
+      }),
+      computeResearchSummaryRollup({
+        periodType: 'monthly',
+        periodStart: `${monthStart}T00:00:00.000Z`,
+        periodEnd: `${todayStr}T23:59:59.999Z`
+      })
+    ]);
+    return res.json({ success: true, snapshotResult, rollups: { daily, weekly, monthly } });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/research/export-signals', requireSuperAdminHeader, async (req: Request, res: Response) => {
+  try {
+    await flushResearchWriteQueue().catch(() => {});
+    const from = req.query.from ? String(req.query.from) : undefined;
+    const until = req.query.until ? String(req.query.until) : undefined;
+    const format = req.query.format === 'ndjson' ? 'ndjson' : 'csv';
+    const market = req.query.market ? String(req.query.market) : 'all';
+    const style = req.query.style ? String(req.query.style) : 'all';
+    await streamResearchVectorsExport(res, { from, until, format, market, style });
+  } catch (err: any) {
+    if (!res.headersSent) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+    res.end();
+  }
+});
+
+router.get('/research/export-matrix', requireSuperAdminHeader, async (req: Request, res: Response) => {
+  try {
+    const from = req.query.from ? String(req.query.from) : undefined;
+    const until = req.query.until ? String(req.query.until) : undefined;
+    const format = req.query.format === 'ndjson' ? 'ndjson' : 'csv';
+    await streamDailyMatrixExport(res, { from, until, format });
+  } catch (err: any) {
+    if (!res.headersSent) {
+      return res.status(400).json({ success: false, error: err.message });
+    }
+    res.end();
   }
 });
 

@@ -929,6 +929,28 @@ async function persistEvaluatedRow(rowId: string, evalRes: LifecycleEvaluationRe
       rowId
     ]
   );
+
+  if (
+    process.env.NODE_ENV !== 'test' &&
+    (evalRes.signal_state === 'resolved' ||
+      evalRes.signal_state === 'runner' ||
+      evalRes.signal_state === 'invalidated' ||
+      evalRes.signal_state === 'superseded')
+  ) {
+    import('../edge-finder/research-engine')
+      .then(({ enqueueSignalExitVector }) =>
+        enqueueSignalExitVector({
+          setupId: rowId,
+          exitState: evalRes.signal_state as 'resolved' | 'runner' | 'invalidated' | 'superseded',
+          exitReason: evalRes.outcome_type || evalRes.invalidation_reason || evalRes.signal_state,
+          exitAt: evalRes.resolved_at || nowIso,
+          entryTriggeredAt: evalRes.entry_triggered_at || evalRes.filled_at || null,
+          realizedR: evalRes.signal_state === 'resolved' || evalRes.signal_state === 'runner' ? evalRes.realized_r : null,
+          wasRunner: evalRes.signal_state === 'runner' ? 1 : 0
+        })
+      )
+      .catch(() => {});
+  }
 }
 
 function getEvaluationCandleTf(row: Pick<TrackedMtfSetupRow, 'trading_style' | 'swing_mode' | 'entry_tf'>): '1m' | '5m' | '15m' {
@@ -1436,6 +1458,20 @@ export async function syncMtfSetupsAndGetLiveBoard(
            WHERE id = ?`,
           [c.id, reason, detail, nowIso, nowIso, existing.id]
         );
+        if (process.env.NODE_ENV !== 'test') {
+          import('../edge-finder/research-engine')
+            .then(({ enqueueSignalExitVector }) =>
+              enqueueSignalExitVector({
+                setupId: existing.id,
+                instrument: existing.instrument,
+                bias: existing.bias,
+                exitState: 'superseded',
+                exitReason: reason,
+                exitAt: nowIso
+              })
+            )
+            .catch(() => {});
+        }
         stillOpenByInst.delete(c.instrument);
       } else {
         continue;
@@ -1521,6 +1557,29 @@ export async function syncMtfSetupsAndGetLiveBoard(
             strategyId: c.strategy_id,
             bias: c.bias,
             createdAt: c.created_at || nowIso,
+            scorecard: sc
+          })
+        )
+        .catch(() => {});
+
+      import('../edge-finder/research-engine')
+        .then(({ enqueueSignalCreationVector }) =>
+          enqueueSignalCreationVector({
+            setupId: c.id,
+            sourceTable: 'mtf_style_setups',
+            instrument: c.instrument,
+            market: c.market,
+            tradingStyle: c.trading_style,
+            strategyId: c.strategy_id,
+            bias: c.bias,
+            killzoneOrigin: c.killzone_origin || null,
+            createdAt: c.created_at || nowIso,
+            deliveredAt: nowIso,
+            convictionScore: c.conviction_score ?? null,
+            liquidityScore: c.liquidity_score ?? null,
+            rMultiple1: c.r_multiple_1 ?? null,
+            rMultiple2: c.r_multiple_2 ?? null,
+            metadata: c.metadata ?? null,
             scorecard: sc
           })
         )
