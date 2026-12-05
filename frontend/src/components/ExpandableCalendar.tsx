@@ -571,6 +571,18 @@ export function ExpandableCalendar({
     });
   }, [combinedOutcomes, strategyFilter, activeStyleFilter, currentMarketFilter, selectedDegrees, applyNewScalpRules, confluenceLookup, confluenceLoaded, hasAnyConfluenceData]);
 
+  // Base outcomes for AssetPerformanceModal: preserves strategy, scalp v2 rules, and market filter
+  // while keeping all trading styles and EdgeFinder confluence degrees available to filter inside the modal
+  const assetPerfBaseOutcomes = useMemo(() => {
+    return combinedOutcomes.filter(o => {
+      const style = getTradeStyleCategory(o);
+      if (style === 'intraday' && !matchesStrategy(o.strategy_id)) return false;
+      if (!matchesNewScalpRules(o)) return false;
+      if (currentMarketFilter !== 'all' && getOutcomeMarket(o) !== currentMarketFilter) return false;
+      return true;
+    });
+  }, [combinedOutcomes, strategyFilter, currentMarketFilter, applyNewScalpRules]);
+
   const processedOutcomes = useMemo(() => {
     // Group by Trading Day
     const grouped: Record<string, Record<SessionType, Outcome[]>> = {};
@@ -1318,7 +1330,7 @@ export function ExpandableCalendar({
             type="button"
             className="asset-perf-trigger-btn"
             onClick={() => setShowAssetPerfModal(true)}
-            title="Compare top performing vs worst performing assets over the last 7 or 30 days"
+            title="Compare top performing vs worst performing assets across All Time, 30D, 7D, or custom date range with style & EdgeFinder filters"
           >
             <span aria-hidden="true">📊</span>
             <span>Top vs Worst Assets</span>
@@ -1702,22 +1714,19 @@ export function ExpandableCalendar({
         />
       )}
 
-      {/* Top vs Worst Performing Assets Modal (7D / 30D) */}
+      {/* Top vs Worst Performing Assets Modal (All Time / 30D / 7D / Custom + Style & EdgeFinder Filters) */}
       {showAssetPerfModal && (
         <AssetPerformanceModal
-          outcomes={filteredOutcomesList}
+          outcomes={assetPerfBaseOutcomes}
           includeFees={activeIncludeFees}
           exitProfile={exitProfile}
           riskPerR={riskPerR}
-          styleLabel={
-            !enableStyleToggle || activeStyleFilter === 'intraday'
-              ? 'Intraday'
-              : activeStyleFilter === 'scalp'
-              ? 'Scalping'
-              : activeStyleFilter === 'swing'
-              ? 'Swing'
-              : 'All Styles'
-          }
+          enableStyleToggle={enableStyleToggle}
+          initialStyleFilter={activeStyleFilter}
+          initialSelectedDegrees={selectedDegrees}
+          confluenceLookup={confluenceLookup}
+          hasAnyConfluenceData={hasAnyConfluenceData}
+          confluenceLoaded={confluenceLoaded}
           marketLabel={
             currentMarketFilter === 'forex'
               ? 'Forex'
