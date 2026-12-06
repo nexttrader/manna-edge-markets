@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { API_BASE } from '../config';
+import { API_BASE, BOOK_DEMO_URL } from '../config';
 import { useAuth } from '../context/AuthContext';
 import { useRecordWall } from '../hooks/useRecordWall';
 import '../components/admin/DailyTradeLedgerPanel.css';
@@ -151,9 +151,14 @@ export const RecordWallPage: React.FC = () => {
               <Link to="/" className="daily-ledger-btn">
                 ← Home
               </Link>
-              <Link to="/signup" className="daily-ledger-btn btn-green">
-                Start 14-Day Free Trial →
-              </Link>
+              <a
+                href={BOOK_DEMO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="daily-ledger-btn btn-gold"
+              >
+                Book a Demo →
+              </a>
             </>
           )}
         </div>

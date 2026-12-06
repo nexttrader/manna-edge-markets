@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { API_BASE } from '../config';
+import { API_BASE, BOOK_DEMO_URL } from '../config';
 import './LoginPage.css';
 
 export interface LoginPageProps {
-  initialMode?: 'login' | 'register';
+  initialMode?: 'login' | 'demo';
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
@@ -14,25 +14,35 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
   const location = useLocation();
   const { login } = useAuth();
 
-  const isExplicitSignup = initialMode === 'register' || 
-    location.pathname === '/signup' || 
-    location.pathname === '/trial' || 
+  const isExplicitDemo =
+    initialMode === 'demo' ||
+    location.pathname === '/signup' ||
+    location.pathname === '/trial' ||
     new URLSearchParams(location.search).get('signup') === 'true' ||
-    new URLSearchParams(location.search).get('trial') === 'true';
+    new URLSearchParams(location.search).get('trial') === 'true' ||
+    new URLSearchParams(location.search).get('demo') === 'true';
 
-  // Auth Flow Steps: 'email' | 'create_password' | 'enter_password' | 'register'
-  const [step, setStep] = useState<'email' | 'create_password' | 'enter_password' | 'register'>(
-    isExplicitSignup ? 'register' : 'email'
+  // Auth Flow Steps: 'email' | 'create_password' | 'enter_password' | 'book_demo'
+  const [step, setStep] = useState<'email' | 'create_password' | 'enter_password' | 'book_demo'>(
+    isExplicitDemo ? 'book_demo' : 'email'
   );
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [name, setName] = useState('');
   const [role, setRole] = useState<'trader' | 'admin' | 'super_admin'>('trader');
   const [tier, setTier] = useState<'free' | 'forex_only' | 'futures_forex'>('futures_forex');
-  
-  const [userInfo, setUserInfo] = useState<{ name: string; isTrial?: boolean; trialDaysRemaining?: number; trialExpiresAt?: string; customFeatures?: any; role?: string; tier?: string } | null>(null);
+  const [unregisteredEmail, setUnregisteredEmail] = useState<string | null>(null);
+
+  const [userInfo, setUserInfo] = useState<{
+    name: string;
+    isTrial?: boolean;
+    trialDaysRemaining?: number;
+    trialExpiresAt?: string;
+    customFeatures?: any;
+    role?: string;
+    tier?: string;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,6 +73,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
       }
 
       if (data.status === 'preloaded_first_login') {
+        setUnregisteredEmail(null);
         setUserInfo({
           name: data.name,
           isTrial: data.isTrial,
@@ -74,6 +85,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
         setTier(data.tier || 'futures_forex');
         setStep('create_password');
       } else if (data.status === 'existing_member') {
+        setUnregisteredEmail(null);
         setUserInfo({
           name: data.name,
           role: data.role,
@@ -87,7 +99,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
         setTier(data.tier || 'futures_forex');
         setStep('enter_password');
       } else {
-        setStep('register');
+        setUnregisteredEmail(trimmedEmail);
+        setStep('book_demo');
       }
     } catch (err: any) {
       setLoading(false);
@@ -126,10 +139,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
 
       const activeUser = data.user;
       login(
-        activeUser.email, 
-        activeUser.role, 
-        activeUser.name, 
-        activeUser.tier, 
+        activeUser.email,
+        activeUser.role,
+        activeUser.name,
+        activeUser.tier,
         activeUser.mustChangePassword,
         activeUser.isTrial,
         activeUser.trialDaysRemaining,
@@ -153,13 +166,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
     }
     setError(null);
     login(
-      email.trim(), 
-      role, 
-      userInfo?.name || 'Institutional Trader', 
-      tier, 
-      false, 
-      userInfo?.isTrial, 
-      userInfo?.trialDaysRemaining, 
+      email.trim(),
+      role,
+      userInfo?.name || 'Institutional Trader',
+      tier,
+      false,
+      userInfo?.isTrial,
+      userInfo?.trialDaysRemaining,
       false,
       userInfo?.trialExpiresAt,
       userInfo?.customFeatures
@@ -167,57 +180,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
     navigate(role === 'admin' || role === 'super_admin' ? '/admin' : '/dashboard');
   };
 
-  // Step 2C: Register New Member (Self-Signup: Free Tier - 14-Day Trial Pass ONLY)
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name || !password) {
-      setError('Please fill in your name and password.');
-      return;
-    }
-    try {
-      setLoading(true);
-      setError(null);
-
-      const res = await fetch(`${API_BASE}/api/admin/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim(),
-          password
-        })
-      });
-
-      const data = await res.json();
-      setLoading(false);
-
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Registration failed');
-      }
-
-      const registeredUser = data.user;
-      login(
-        registeredUser.email, 
-        'trader', 
-        registeredUser.name, 
-        registeredUser.tier || 'futures_forex', 
-        false, 
-        true, 
-        14, 
-        false, 
-        registeredUser.trialExpiresAt
-      );
-      navigate('/dashboard');
-    } catch (err: any) {
-      setLoading(false);
-      setError(err.message || 'Registration failed. Please try again.');
-    }
-  };
-
   const handleResetStep = () => {
     setStep('email');
     setPassword('');
     setConfirmPassword('');
+    setUnregisteredEmail(null);
     setError(null);
   };
 
@@ -235,21 +202,25 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
             <div className="login-logo-emblem">⚡</div>
             <h1 className="login-logo-text font-mono">MANNA EDGE MARKETS</h1>
           </Link>
-          <p className="login-subtitle">Institutional Killzone Discovery Engine & Multi-Timeframe Trading Desk</p>
+          <p className="login-subtitle">Institutional Killzone Discovery Engine &amp; Multi-Timeframe Trading Desk</p>
         </div>
 
-        {/* Toggle Mode Tabs for Sign In vs 14-Day Free Trial */}
+        {/* Toggle Mode Tabs for Sign In vs Book a Demo */}
         <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', background: 'rgba(255,255,255,0.05)', padding: '4px', borderRadius: '8px' }}>
           <button
             type="button"
-            onClick={() => { setStep('email'); setError(null); }}
+            onClick={() => {
+              setStep('email');
+              setUnregisteredEmail(null);
+              setError(null);
+            }}
             style={{
               flex: 1,
               padding: '10px 12px',
               borderRadius: '6px',
               border: 'none',
-              background: step !== 'register' ? 'rgba(0, 229, 255, 0.2)' : 'transparent',
-              color: step !== 'register' ? '#00e5ff' : '#888',
+              background: step !== 'book_demo' ? 'rgba(0, 229, 255, 0.2)' : 'transparent',
+              color: step !== 'book_demo' ? '#00e5ff' : '#888',
               fontWeight: 800,
               fontSize: '0.85rem',
               cursor: 'pointer'
@@ -259,20 +230,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
           </button>
           <button
             type="button"
-            onClick={() => { setStep('register'); setError(null); }}
+            onClick={() => {
+              setStep('book_demo');
+              setError(null);
+            }}
             style={{
               flex: 1,
               padding: '10px 12px',
               borderRadius: '6px',
               border: 'none',
-              background: step === 'register' ? 'linear-gradient(135deg, rgba(255,215,0,0.25), rgba(255,140,0,0.25))' : 'transparent',
-              color: step === 'register' ? '#ffd700' : '#888',
+              background: step === 'book_demo' ? 'linear-gradient(135deg, rgba(245,224,150,0.28), rgba(212,175,55,0.28))' : 'transparent',
+              color: step === 'book_demo' ? '#f5e096' : '#888',
               fontWeight: 800,
               fontSize: '0.85rem',
               cursor: 'pointer'
             }}
           >
-            🎁 14-Day Free Trial
+            📅 Book a Demo
           </button>
         </div>
 
@@ -282,12 +256,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
         {step === 'email' && (
           <form onSubmit={handleCheckEmail} className="login-form">
             <div className="form-group">
-              <label className="font-mono">Enter Your Institutional Email</label>
-              <input 
-                type="email" 
-                placeholder="name@example.com" 
-                value={email} 
-                onChange={e => setEmail(e.target.value)} 
+              <label className="font-mono">Enter Your Member Email</label>
+              <input
+                type="email"
+                placeholder="name@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 className="font-mono"
                 autoFocus
                 required
@@ -299,14 +273,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
             </button>
 
             <div style={{ marginTop: '18px', textAlign: 'center', fontSize: '0.85rem', color: '#94a3b8' }}>
-              <span>New trader? </span>
-              <button
-                type="button"
-                onClick={() => { setStep('register'); setError(null); }}
-                style={{ background: 'none', border: 'none', color: '#ffd700', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline' }}
+              <span>New to Manna Edge Markets? </span>
+              <a
+                href={BOOK_DEMO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#f5e096', fontWeight: 800, textDecoration: 'underline' }}
               >
-                Claim your 14-Day Free Trial ➔
-              </button>
+                Book a Live Demo ➔
+              </a>
             </div>
           </form>
         )}
@@ -324,9 +299,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
                   {userInfo?.role === 'admin' || userInfo?.role === 'super_admin' ? (
                     <>Set up your private password below to activate your <strong>Administrative Access</strong>.</>
                   ) : userInfo?.isTrial ? (
-                    <>Welcome back! As part of our recent system upgrade, we kindly ask that you reset your password. Once set, your <strong>{userInfo?.trialDaysRemaining || 21}-Day VIP Trial Access</strong> will activate. We apologize for the inconvenience!</>
+                    <>Welcome back! Set your password below to activate your <strong>VIP Pass Access</strong>.</>
                   ) : (
-                    <>Welcome back! As part of our recent system upgrade, we kindly ask that you reset your password to restore your <strong>Full Membership Access</strong>. We apologize for this one-time inconvenience—once set, you'll be able to log in normally moving forward.</>
+                    <>Welcome back! As part of our recent system upgrade, we kindly ask that you reset your password to restore your <strong>Full Membership Access</strong>. Once set, you&apos;ll be able to log in normally moving forward.</>
                   )}
                 </p>
               </div>
@@ -339,11 +314,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
 
             <div className="form-group">
               <label className="font-mono">Create New Password</label>
-              <input 
-                type="password" 
-                placeholder="••••••••••••" 
-                value={password} 
-                onChange={e => setPassword(e.target.value)}
+              <input
+                type="password"
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
                 className="font-mono"
                 autoFocus
                 required
@@ -352,11 +327,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
 
             <div className="form-group">
               <label className="font-mono">Confirm New Password</label>
-              <input 
-                type="password" 
-                placeholder="••••••••••••" 
-                value={confirmPassword} 
-                onChange={e => setConfirmPassword(e.target.value)}
+              <input
+                type="password"
+                placeholder="••••••••••••"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
                 className="font-mono"
                 required
               />
@@ -390,11 +365,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
 
             <div className="form-group">
               <label className="font-mono">Password</label>
-              <input 
-                type="password" 
-                placeholder="••••••••••••" 
-                value={password} 
-                onChange={e => setPassword(e.target.value)}
+              <input
+                type="password"
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
                 className="font-mono"
                 autoFocus
                 required
@@ -411,85 +386,68 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
           </form>
         )}
 
-        {/* STEP 2C: NEW MEMBER REGISTRATION (14-DAY FREE TRIAL) */}
-        {step === 'register' && (
-          <form onSubmit={handleRegister} className="login-form">
-            <div className="welcome-banner glass-card font-mono" style={{ border: '1px solid #ffd700', background: 'rgba(255, 215, 0, 0.08)' }}>
-              <div className="welcome-icon">🎁</div>
+        {/* STEP 2C: BOOK A LIVE DEMO (REPLACES 14-DAY FREE TRIAL) */}
+        {step === 'book_demo' && (
+          <div className="login-form">
+            <div
+              className="welcome-banner glass-card font-mono"
+              style={{ border: '1px solid rgba(212, 175, 55, 0.55)', background: 'rgba(212, 175, 55, 0.08)' }}
+            >
+              <div className="welcome-icon">📅</div>
               <div>
-                <h4 style={{ color: '#ffd700', margin: '0 0 4px 0' }}>14-Day Free Trial Pass</h4>
-                <p style={{ margin: 0, fontSize: '0.82rem', color: '#ccc', lineHeight: 1.4 }}>
-                  Instant access to live CME Futures & Forex setups for 14 days. Zero commitments, no credit card required.
+                <h4 style={{ color: '#f5e096', margin: '0 0 4px 0' }}>
+                  {unregisteredEmail ? 'Member Account Not Found' : 'Book a Live Manna Edge Demo'}
+                </h4>
+                <p style={{ margin: 0, fontSize: '0.82rem', color: '#cbd5e1', lineHeight: 1.5 }}>
+                  {unregisteredEmail ? (
+                    <>
+                      We didn&apos;t find an active member desk for <strong>{unregisteredEmail}</strong>. Book a free live walkthrough to see Manna Edge Markets in action and get onboarded.
+                    </>
+                  ) : (
+                    <>
+                      See plug-and-play Futures &amp; Forex entries, stop losses, and 2R–3R targets scanned live in real time — free walkthrough with zero pressure.
+                    </>
+                  )}
                 </p>
               </div>
             </div>
 
-            <div className="form-group">
-              <label className="font-mono">Full Name</label>
-              <input 
-                type="text" 
-                placeholder="e.g. Alex Morgan" 
-                value={name} 
-                onChange={e => setName(e.target.value)}
-                className="font-mono"
-                autoFocus={!name}
-                required
-              />
-            </div>
+            <a
+              href={BOOK_DEMO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-submit font-mono"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                textDecoration: 'none',
+                background: 'linear-gradient(135deg, #f5e096 0%, #d4af37 52%, #b8860b 100%)',
+                color: '#09090b',
+                fontWeight: 900,
+                textAlign: 'center',
+                boxShadow: '0 10px 26px rgba(212, 175, 55, 0.32)'
+              }}
+            >
+              <span>📅 Book Your Live Demo →</span>
+            </a>
 
-            <div className="form-group">
-              <label className="font-mono">Email Address</label>
-              <input 
-                type="email" 
-                placeholder="name@example.com" 
-                value={email} 
-                onChange={e => setEmail(e.target.value)} 
-                className="font-mono"
-                required 
-              />
-            </div>
+            <p style={{ textAlign: 'center', fontSize: '0.74rem', color: '#94a3b8', margin: '6px 0 0 0' }} className="font-mono">
+              Opens manna.kingdomdaytraders.com/get-started
+            </p>
 
-            <div className="form-group">
-              <label className="font-mono">Create Password</label>
-              <input 
-                type="password" 
-                placeholder="••••••••••••" 
-                value={password} 
-                onChange={e => setPassword(e.target.value)}
-                className="font-mono"
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="font-mono">Access Level</label>
-              <input 
-                type="text" 
-                value="👑 14-Day Full VIP Pass (Futures & Forex)" 
-                disabled 
-                className="font-mono disabled-input" 
-                style={{ color: '#ffd700', fontWeight: 800 }}
-              />
-              <span style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '4px', display: 'block' }}>
-                Full 14 days of institutional signal discovery. When your 14 days conclude, you can request continued access directly from your desk.
-              </span>
-            </div>
-
-            <button type="submit" className="btn-submit font-mono" disabled={loading} style={{ background: 'linear-gradient(135deg, #ffd700, #ff8c00)', color: '#090314', fontWeight: 900 }}>
-              {loading ? 'Activating 14-Day VIP Trial...' : '🚀 Launch 14-Day Free Trial Desk'}
-            </button>
-
-            <div style={{ marginTop: '16px', textAlign: 'center', fontSize: '0.85rem', color: '#94a3b8' }}>
-              <span>Already have an account? </span>
+            <div style={{ marginTop: '14px', textAlign: 'center', fontSize: '0.85rem', color: '#94a3b8' }}>
+              <span>Already a member? </span>
               <button
                 type="button"
-                onClick={() => { setStep('email'); setError(null); }}
+                onClick={handleResetStep}
                 style={{ background: 'none', border: 'none', color: '#00e5ff', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline' }}
               >
-                Sign in here ➔
+                Sign in with your email ➔
               </button>
             </div>
-          </form>
+          </div>
         )}
 
         <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid rgba(255,255,255,0.08)', textAlign: 'center' }}>
