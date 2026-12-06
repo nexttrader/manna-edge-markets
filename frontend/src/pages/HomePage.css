@@ -11,7 +11,7 @@
   overflow-x: clip;
 }
 
-/* Subtle 48px gold architectural grid overlay (inspired by KDT Get-Started) */
+/* Subtle 48px gold architectural grid overlay (feathered smoothly on all sides) */
 .home-grid-overlay {
   position: absolute;
   inset: 0;
@@ -19,23 +19,40 @@
     linear-gradient(to right, rgba(212, 175, 55, 0.032) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(212, 175, 55, 0.032) 1px, transparent 1px);
   background-size: 48px 48px;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.35) 55%, transparent 92%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.35) 55%, transparent 92%);
+  mask-image: radial-gradient(ellipse 82% 58% at 50% 14%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 52%, transparent 86%);
+  -webkit-mask-image: radial-gradient(ellipse 82% 58% at 50% 14%, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 52%, transparent 86%);
   pointer-events: none;
   z-index: 0;
 }
 
+/* Full-bleed seamless radial glow (zero box-edge clipping at any viewport width) */
 .home-backdrop-glow {
   position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(1240px, 100%);
-  height: 620px;
+  inset: 0 0 auto 0;
+  width: 100%;
+  height: 960px;
   background:
-    radial-gradient(ellipse 68% 55% at 50% 0%, rgba(212, 175, 55, 0.14) 0%, transparent 62%),
-    radial-gradient(ellipse at 22% 24%, rgba(212, 175, 55, 0.08) 0%, transparent 52%),
-    radial-gradient(ellipse at 78% 28%, rgba(124, 58, 237, 0.1) 0%, transparent 58%);
+    radial-gradient(
+      ellipse 64% 46% at 50% 0%,
+      rgba(212, 175, 55, 0.14) 0%,
+      rgba(212, 175, 55, 0.065) 36%,
+      rgba(212, 175, 55, 0.018) 64%,
+      transparent 86%
+    ),
+    radial-gradient(
+      ellipse 44% 38% at 24% 22%,
+      rgba(212, 175, 55, 0.065) 0%,
+      rgba(212, 175, 55, 0.022) 48%,
+      transparent 78%
+    ),
+    radial-gradient(
+      ellipse 48% 42% at 76% 26%,
+      rgba(124, 58, 237, 0.095) 0%,
+      rgba(124, 58, 237, 0.032) 48%,
+      transparent 78%
+    );
+  mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
   pointer-events: none;
   z-index: 0;
 }
@@ -853,7 +870,7 @@
   position: relative;
   z-index: 1;
   overflow: hidden;
-  transition: background 0.3s ease, border-color 0.3s ease;
+  transition: background 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease;
 }
 
 .hero-preview-card.style-theme-scalp {
@@ -964,13 +981,13 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  animation: hpSlideFade 0.34s ease-out;
+  animation: hpSlideFade 0.48s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes hpSlideFade {
   from {
-    opacity: 0.35;
-    transform: translateY(4px);
+    opacity: 0;
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
