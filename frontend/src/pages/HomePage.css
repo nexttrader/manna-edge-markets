@@ -576,7 +576,7 @@
 
 /* ── Hero Section ── */
 .hero-section {
-  padding: 52px 24px 32px;
+  padding-block: 56px 36px;
   position: relative;
   z-index: 10;
 }
@@ -931,7 +931,9 @@
 }
 
 .hp-style-tab {
-  padding: 7px 6px;
+  position: relative;
+  overflow: hidden;
+  padding: 8px 6px;
   border-radius: 7px;
   font-size: 0.66rem;
   font-weight: 800;
@@ -940,6 +942,71 @@
   border: 1px solid transparent;
   cursor: pointer;
   transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.hp-tab-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #f5e096, #d4af37);
+  transform-origin: left center;
+  animation: hpTabProgress 4.5s linear forwards;
+}
+
+@keyframes hpTabProgress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.hp-slide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: hpSlideFade 0.34s ease-out;
+}
+
+@keyframes hpSlideFade {
+  from {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hp-carousel-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.hp-carousel-dot {
+  width: 22px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: width 0.22s ease, background 0.22s ease;
+}
+
+.hp-carousel-dot.is-active {
+  width: 34px;
+  background: linear-gradient(90deg, #f5e096, #d4af37);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-tab-progress,
+  .hp-slide-body {
+    animation: none;
+  }
 }
 
 .hp-style-tab:hover {
@@ -1281,7 +1348,7 @@
 
 /* ── Covered Markets Strip ── */
 .hero-ticker-wrap {
-  margin-top: 38px;
+  margin-top: 44px;
 }
 
 .home-ticker-shell {
@@ -1330,8 +1397,8 @@
 
 .home-ticker-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .home-ticker-item {
@@ -1381,6 +1448,11 @@
   color: #7dd3fc;
 }
 
+.home-ticker-tag.is-crypto {
+  background: rgba(168, 85, 247, 0.18);
+  color: #d8b4fe;
+}
+
 .home-ticker-bottom {
   display: flex;
   align-items: baseline;
@@ -1404,7 +1476,7 @@
 
 @media (max-width: 1080px) {
   .home-ticker-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -1416,7 +1488,7 @@
 
 /* ── Feature Showcase Section ── */
 .features-section {
-  padding: 52px 24px 56px;
+  padding-block: 68px 64px;
   position: relative;
   z-index: 10;
   scroll-margin-top: 84px;
@@ -1445,7 +1517,8 @@
   color: #facc15;
 }
 
-.section-title {
+.home-page-container .section-title {
+  display: block;
   font-family: var(--font-headline);
   font-size: clamp(1.75rem, 1.3rem + 1.5vw, 2.55rem);
   font-weight: 900;
@@ -1545,7 +1618,7 @@
 
 /* ── Bottom Gold-Featured CTA Banner (inspired by KDT Get-Started) ── */
 .home-cta-section {
-  padding: 8px 24px 68px;
+  padding-block: 16px 76px;
   position: relative;
   z-index: 10;
 }
@@ -1615,7 +1688,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 24px 24px;
+  padding-block: 28px;
 }
 
 .home-footer-brand {
@@ -1722,7 +1795,7 @@
     padding: 5px;
   }
   .hero-section {
-    padding: 32px 14px 22px;
+    padding-block: 36px 26px;
   }
   .hero-cta-group,
   .home-cta-actions {
@@ -1738,10 +1811,10 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .features-section {
-    padding: 34px 14px 44px;
+    padding-block: 48px 44px;
   }
   .home-cta-section {
-    padding: 6px 14px 48px;
+    padding-block: 12px 56px;
   }
   .home-cta-card {
     padding: 32px 18px;
@@ -1750,7 +1823,7 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
-    padding: 22px 14px;
+    padding-block: 26px;
   }
   .home-footer-links {
     justify-content: center;

@@ -11,9 +11,12 @@ import './HomePage.css';
 interface MarketTickerItem {
   symbol: string;
   label: string;
-  market: 'FUTURES' | 'FOREX';
+  market: 'FUTURES' | 'FOREX' | 'CRYPTO';
   fallbackPrice: string;
 }
+
+const PREVIEW_STYLE_ORDER: DashboardStyleTab[] = ['scalp', 'intraday', 'swing'];
+const PREVIEW_CYCLE_MS = 4500;
 
 const HOME_MARKETS: MarketTickerItem[] = [
   { symbol: 'NQ', label: 'Nasdaq 100', market: 'FUTURES', fallbackPrice: '20,528.50' },
@@ -22,7 +25,10 @@ const HOME_MARKETS: MarketTickerItem[] = [
   { symbol: 'SI', label: 'Silver', market: 'FUTURES', fallbackPrice: '31.420' },
   { symbol: 'CL', label: 'Crude Oil', market: 'FUTURES', fallbackPrice: '71.85' },
   { symbol: 'EUR/USD', label: 'Euro / Dollar', market: 'FOREX', fallbackPrice: '1.08480' },
-  { symbol: 'GBP/USD', label: 'Pound / Dollar', market: 'FOREX', fallbackPrice: '1.29640' }
+  { symbol: 'GBP/USD', label: 'Pound / Dollar', market: 'FOREX', fallbackPrice: '1.29640' },
+  { symbol: 'BTC/USD', label: 'Bitcoin', market: 'CRYPTO', fallbackPrice: '96,420.00' },
+  { symbol: 'ETH/USD', label: 'Ethereum', market: 'CRYPTO', fallbackPrice: '3,418.50' },
+  { symbol: 'SOL/USD', label: 'Solana', market: 'CRYPTO', fallbackPrice: '214.80' }
 ];
 
 const CalendarDemoIcon: React.FC<{ className?: string }> = ({ className = 'demo-btn-icon' }) => (
@@ -65,16 +71,24 @@ const LiveTickerWidget: React.FC<{
       <div className="home-ticker-header font-mono">
         <span className="home-ticker-badge">
           <span className="home-ticker-dot" aria-hidden="true" />
-          24/5 MONITORED MARKETS
+          24/7 MONITORED MARKETS
         </span>
-        <span className="home-ticker-note">Futures · Metals · Energy · Major FX</span>
+        <span className="home-ticker-note">Futures · Metals · Energy · Major FX · Crypto</span>
       </div>
       <div className="home-ticker-grid font-mono">
         {HOME_MARKETS.map((item) => (
           <div key={item.symbol} className="home-ticker-item">
             <div className="home-ticker-top">
               <span className="home-ticker-sym">{item.symbol}</span>
-              <span className={`home-ticker-tag ${item.market === 'FUTURES' ? 'is-futures' : 'is-forex'}`}>
+              <span
+                className={`home-ticker-tag ${
+                  item.market === 'FUTURES'
+                    ? 'is-futures'
+                    : item.market === 'CRYPTO'
+                    ? 'is-crypto'
+                    : 'is-forex'
+                }`}
+              >
                 {item.market}
               </span>
             </div>
@@ -91,9 +105,27 @@ const LiveTickerWidget: React.FC<{
 
 export const HomePage: React.FC = () => {
   const { user, logout } = useAuth();
-  const [previewTab, setPreviewTab] = useState<DashboardStyleTab>('intraday');
+  const [previewTab, setPreviewTab] = useState<DashboardStyleTab>('scalp');
+  const [isPreviewPaused, setIsPreviewPaused] = useState(false);
   const mtfPreview = useMtfPreview();
   const { isAvailable: hasRecordWall } = useRecordWall();
+
+  // Auto-cycle preview card carousel: Scalping -> Intraday -> Swing
+  useEffect(() => {
+    if (isPreviewPaused) return;
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      setPreviewTab((current) => {
+        const idx = PREVIEW_STYLE_ORDER.indexOf(current);
+        return PREVIEW_STYLE_ORDER[(idx + 1) % PREVIEW_STYLE_ORDER.length];
+      });
+    }, PREVIEW_CYCLE_MS);
+
+    return () => window.clearInterval(timer);
+  }, [isPreviewPaused, previewTab]);
 
   // Responsive guest navbar measurement (wide inline vs narrow native popover)
   const headerRef = useRef<HTMLElement | null>(null);
@@ -262,8 +294,8 @@ export const HomePage: React.FC = () => {
             <span className="logo-lockup">
               <span className="logo-text">MANNA EDGE MARKETS</span>
               <span className="logo-subtext font-mono">
-                <span className="logo-subtext-full">FUTURES &amp; FOREX AI · EXECUTION DESK</span>
-                <span className="logo-subtext-short">FUTURES &amp; FOREX AI</span>
+                <span className="logo-subtext-full">FUTURES · FOREX · CRYPTO AI</span>
+                <span className="logo-subtext-short">FUTURES · FX · CRYPTO</span>
               </span>
             </span>
           </Link>
@@ -407,16 +439,16 @@ export const HomePage: React.FC = () => {
             <div className="hero-copy-col">
               <div className="hero-badge">
                 <span className="hero-badge-dot" aria-hidden="true" />
-                <span>PLUG-AND-PLAY FUTURES &amp; FOREX AI</span>
+                <span>PLUG-AND-PLAY FUTURES, FOREX &amp; CRYPTO AI</span>
               </div>
 
               <h1 className="hero-title">
-                Clear Futures &amp; Forex Setups.{' '}
+                Clear Futures, Forex &amp; Crypto Setups.{' '}
                 <span className="hero-title-gold">Without Staring at Charts All Day.</span>
               </h1>
 
               <p className="hero-subtitle">
-                Whether you&apos;re a scalper catching fast moves, an intraday trader working daily sessions, or a swing trader riding multi-day trends — Manna Edge Markets scans 24/5, ranks the strongest pairs with EdgeFinder, and lays out your exact entry zone, stop loss, and profit targets in plain sight.
+                Whether you&apos;re a scalper catching fast moves, an intraday trader working daily sessions, or a swing trader riding multi-day trends — Manna Edge Markets scans 24/7 across Futures, Forex &amp; Crypto, ranks the strongest pairs with EdgeFinder, and lays out your exact entry zone, stop loss, and profit targets in plain sight.
               </p>
 
               <div className="hero-cta-wrap">
@@ -490,16 +522,28 @@ export const HomePage: React.FC = () => {
               </div>
             </div>
 
-            {/* Right Column: Interactive 3-Tab Terminal Preview Bento Card */}
+            {/* Right Column: Interactive Auto-Cycling 3-Tab Terminal Preview Bento Card */}
             <aside id="preview" className="hero-preview-col" aria-label="Multi-Timeframe Signal Card Preview">
               <div className="hero-preview-halo" aria-hidden="true" />
-              <div className={`hero-preview-card style-theme-${previewTab}`}>
+              <div
+                className={`hero-preview-card style-theme-${previewTab}`}
+                onMouseEnter={() => setIsPreviewPaused(true)}
+                onMouseLeave={() => setIsPreviewPaused(false)}
+                onFocus={() => setIsPreviewPaused(true)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setIsPreviewPaused(false);
+                  }
+                }}
+              >
                 <div className="hp-chrome-bar font-mono">
                   <span className="hp-chrome-live">
                     <span className="hp-chrome-dot" aria-hidden="true" />
                     SEE MANNA EDGE IN ACTION
                   </span>
-                  <span className="hp-chrome-sub">Interactive Signal Preview</span>
+                  <span className="hp-chrome-sub">
+                    {isPreviewPaused ? 'Preview Paused' : 'Auto-Cycling Live Preview'}
+                  </span>
                 </div>
 
                 <div className="hp-style-tabs font-mono" role="tablist" aria-label="Home Trading Style Tabs">
@@ -510,7 +554,10 @@ export const HomePage: React.FC = () => {
                     className={`hp-style-tab ${previewTab === 'scalp' ? 'is-active' : ''}`}
                     onClick={() => setPreviewTab('scalp')}
                   >
-                    ⚡ Scalping (15M/5M)
+                    <span>⚡ Scalping (15M/5M)</span>
+                    {previewTab === 'scalp' && !isPreviewPaused && (
+                      <span key="prog-scalp" className="hp-tab-progress" aria-hidden="true" />
+                    )}
                   </button>
                   <button
                     type="button"
@@ -519,7 +566,10 @@ export const HomePage: React.FC = () => {
                     className={`hp-style-tab ${previewTab === 'intraday' ? 'is-active' : ''}`}
                     onClick={() => setPreviewTab('intraday')}
                   >
-                    ⏱️ Intraday (1H/15M)
+                    <span>⏱️ Intraday (1H/15M)</span>
+                    {previewTab === 'intraday' && !isPreviewPaused && (
+                      <span key="prog-intraday" className="hp-tab-progress" aria-hidden="true" />
+                    )}
                   </button>
                   <button
                     type="button"
@@ -528,83 +578,101 @@ export const HomePage: React.FC = () => {
                     className={`hp-style-tab ${previewTab === 'swing' ? 'is-active' : ''}`}
                     onClick={() => setPreviewTab('swing')}
                   >
-                    🏛️ Swing (D1/4H)
+                    <span>🏛️ Swing (D1/4H)</span>
+                    {previewTab === 'swing' && !isPreviewPaused && (
+                      <span key="prog-swing" className="hp-tab-progress" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
 
-                <div className="hp-top-bar font-mono">
-                  <span className="hp-preview-kicker">{activePreviewData.kicker}</span>
-                  <span className="hp-live-pill">{activePreviewData.statusPill}</span>
-                </div>
-
-                <div className="hp-header-row">
-                  <div>
-                    <div className="hp-symbol-line">
-                      <span className="hp-symbol">{activePreviewData.symbol}</span>
-                      <span className="hp-market font-mono">{activePreviewData.market}</span>
-                      <span className="hp-strat font-mono">{activePreviewData.strategy}</span>
-                    </div>
-                    <div className="hp-sub-badges font-mono">
-                      <span className={activePreviewData.isLong ? 'hp-dir-long' : 'hp-dir-short'}>
-                        {activePreviewData.biasText}
-                      </span>
-                      <span className="hp-order">{activePreviewData.orderType}</span>
-                      <span className="hp-tf">{activePreviewData.tfs}</span>
-                    </div>
+                <div key={previewTab} className="hp-slide-body">
+                  <div className="hp-top-bar font-mono">
+                    <span className="hp-preview-kicker">{activePreviewData.kicker}</span>
+                    <span className="hp-live-pill">{activePreviewData.statusPill}</span>
                   </div>
-                  <div className="hp-conv-badge font-mono">{activePreviewData.conviction}% Conviction</div>
-                </div>
 
-                {/* Visual Progress Ladder Preview */}
-                <div className="hp-ladder-box font-mono">
-                  <div className="hp-ladder-track">
-                    <div className="hp-ladder-risk" />
-                    <div className="hp-ladder-profit" />
-                    <span className="hp-node is-stop" style={{ left: '4%' }} title={`Stop Loss: ${activePreviewData.stop}`} />
-                    <span className="hp-entry-band" style={{ left: '34%' }} title={`Entry Zone: ${activePreviewData.entry}`} />
-                    <span className="hp-live-dot" style={{ left: '36%' }} title={`Live Price: ${activePreviewData.livePrice}`} />
-                    <span className="hp-node is-tp1" style={{ left: '72%' }} title={`TP1 (+2R): ${activePreviewData.tp1}`} />
-                    <span className="hp-node is-tp2" style={{ left: '96%' }} title={`TP2 (+3R): ${activePreviewData.tp2}`} />
-                  </div>
-                  <div className="hp-ladder-cols">
-                    <div title={`Stop Loss: ${activePreviewData.stop}`}>
-                      <span className="hp-ll-k">STOP LOSS</span>
-                      <span className="hp-ll-v is-red">{activePreviewData.stop}</span>
-                    </div>
-                    <div
-                      className="hp-ll-col-entry"
-                      style={{ textAlign: 'center' }}
-                      tabIndex={0}
-                      title={`Entry Zone: ${activePreviewData.entry}`}
-                      aria-label={`Entry Zone: ${activePreviewData.entry}`}
-                    >
-                      <span className="hp-ll-k">ENTRY ZONE</span>
-                      <span className="hp-ll-v is-gold">{activePreviewData.entry}</span>
-                      <div className="hp-ll-tooltip font-mono" role="tooltip" aria-hidden="true">
-                        <span className="hp-ll-tooltip-label">ENTRY ZONE</span>
-                        <span className="hp-ll-tooltip-value">{activePreviewData.entry}</span>
+                  <div className="hp-header-row">
+                    <div>
+                      <div className="hp-symbol-line">
+                        <span className="hp-symbol">{activePreviewData.symbol}</span>
+                        <span className="hp-market font-mono">{activePreviewData.market}</span>
+                        <span className="hp-strat font-mono">{activePreviewData.strategy}</span>
+                      </div>
+                      <div className="hp-sub-badges font-mono">
+                        <span className={activePreviewData.isLong ? 'hp-dir-long' : 'hp-dir-short'}>
+                          {activePreviewData.biasText}
+                        </span>
+                        <span className="hp-order">{activePreviewData.orderType}</span>
+                        <span className="hp-tf">{activePreviewData.tfs}</span>
                       </div>
                     </div>
-                    <div style={{ textAlign: 'center' }} title={`TP1 (+2R): ${activePreviewData.tp1}`}>
-                      <span className="hp-ll-k">TP1 (+2R)</span>
-                      <span className="hp-ll-v is-green">{activePreviewData.tp1}</span>
+                    <div className="hp-conv-badge font-mono">{activePreviewData.conviction}% Conviction</div>
+                  </div>
+
+                  {/* Visual Progress Ladder Preview */}
+                  <div className="hp-ladder-box font-mono">
+                    <div className="hp-ladder-track">
+                      <div className="hp-ladder-risk" />
+                      <div className="hp-ladder-profit" />
+                      <span className="hp-node is-stop" style={{ left: '4%' }} title={`Stop Loss: ${activePreviewData.stop}`} />
+                      <span className="hp-entry-band" style={{ left: '34%' }} title={`Entry Zone: ${activePreviewData.entry}`} />
+                      <span className="hp-live-dot" style={{ left: '36%' }} title={`Live Price: ${activePreviewData.livePrice}`} />
+                      <span className="hp-node is-tp1" style={{ left: '72%' }} title={`TP1 (+2R): ${activePreviewData.tp1}`} />
+                      <span className="hp-node is-tp2" style={{ left: '96%' }} title={`TP2 (+3R): ${activePreviewData.tp2}`} />
                     </div>
-                    <div style={{ textAlign: 'right' }} title={`TP2 (+3R): ${activePreviewData.tp2}`}>
-                      <span className="hp-ll-k">TP2 (+3R)</span>
-                      <span className="hp-ll-v is-green">{activePreviewData.tp2}</span>
+                    <div className="hp-ladder-cols">
+                      <div title={`Stop Loss: ${activePreviewData.stop}`}>
+                        <span className="hp-ll-k">STOP LOSS</span>
+                        <span className="hp-ll-v is-red">{activePreviewData.stop}</span>
+                      </div>
+                      <div
+                        className="hp-ll-col-entry"
+                        style={{ textAlign: 'center' }}
+                        tabIndex={0}
+                        title={`Entry Zone: ${activePreviewData.entry}`}
+                        aria-label={`Entry Zone: ${activePreviewData.entry}`}
+                      >
+                        <span className="hp-ll-k">ENTRY ZONE</span>
+                        <span className="hp-ll-v is-gold">{activePreviewData.entry}</span>
+                        <div className="hp-ll-tooltip font-mono" role="tooltip" aria-hidden="true">
+                          <span className="hp-ll-tooltip-label">ENTRY ZONE</span>
+                          <span className="hp-ll-tooltip-value">{activePreviewData.entry}</span>
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'center' }} title={`TP1 (+2R): ${activePreviewData.tp1}`}>
+                        <span className="hp-ll-k">TP1 (+2R)</span>
+                        <span className="hp-ll-v is-green">{activePreviewData.tp1}</span>
+                      </div>
+                      <div style={{ textAlign: 'right' }} title={`TP2 (+3R): ${activePreviewData.tp2}`}>
+                        <span className="hp-ll-k">TP2 (+3R)</span>
+                        <span className="hp-ll-v is-green">{activePreviewData.tp2}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="hp-tel-grid font-mono">
+                    <div className="hp-tel-item">
+                      <span className="hp-tel-k">LIVE FEED</span>
+                      <span className="hp-tel-v">{activePreviewData.livePrice} ▲</span>
+                    </div>
+                    <div className="hp-tel-item">
+                      <span className="hp-tel-k">TIMEFRAMES</span>
+                      <span className="hp-tel-v is-green">{activePreviewData.tfs}</span>
                     </div>
                   </div>
                 </div>
 
-                <div className="hp-tel-grid font-mono">
-                  <div className="hp-tel-item">
-                    <span className="hp-tel-k">LIVE FEED</span>
-                    <span className="hp-tel-v">{activePreviewData.livePrice} ▲</span>
-                  </div>
-                  <div className="hp-tel-item">
-                    <span className="hp-tel-k">TIMEFRAMES</span>
-                    <span className="hp-tel-v is-green">{activePreviewData.tfs}</span>
-                  </div>
+                <div className="hp-carousel-dots" aria-label="Trading style slide indicator">
+                  {PREVIEW_STYLE_ORDER.map((styleKey) => (
+                    <button
+                      key={styleKey}
+                      type="button"
+                      className={`hp-carousel-dot ${previewTab === styleKey ? 'is-active' : ''}`}
+                      aria-label={`Show ${styleKey} setup preview`}
+                      aria-pressed={previewTab === styleKey}
+                      onClick={() => setPreviewTab(styleKey)}
+                    />
+                  ))}
                 </div>
               </div>
             </aside>
@@ -715,7 +783,7 @@ export const HomePage: React.FC = () => {
               <span className="text-gold-gradient">For Good?</span>
             </h2>
             <p className="home-cta-desc">
-              Reserve your free live walkthrough to see <strong>Manna Edge Markets</strong> scan real Futures &amp; Forex sessions with exact entries, stops, and targets.
+              Reserve your free live walkthrough to see <strong>Manna Edge Markets</strong> scan real Futures, Forex &amp; Crypto sessions with exact entries, stops, and targets.
             </p>
             <div className="home-cta-actions">
               {!user ? (
