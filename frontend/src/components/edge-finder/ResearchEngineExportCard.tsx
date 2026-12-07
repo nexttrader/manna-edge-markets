@@ -29,14 +29,37 @@ interface RollupSummary {
   alerts: SelfHealingAlert[];
 }
 
+interface DataQualityReportSummary {
+  reportDate: string;
+  generatedAt: string;
+  totalMonitored: number;
+  expectedOpenCount: number;
+  expectedClosedCount: number;
+  totalRecorded: number;
+  validCount: number;
+  missingInstrumentsCount: number;
+  missingFieldsCount: number;
+  duplicateRecordsCount: number;
+  stalePricesCount: number;
+  missingForwardCount: number;
+  failedCalculationsCount: number;
+  validationReady: boolean;
+  lastSuccessfulUpdate: string | null;
+  discrepancies: string[];
+}
+
 interface ResearchOverview {
   counts: {
     signalVectors: number;
     dailyMatrixRows: number;
+    v2MatrixRows?: number;
+    legacyMatrixRows?: number;
     distinctMatrixDays: number;
+    distinctV2Days?: number;
     rollups: number;
   };
   latestRollups: Record<'daily' | 'weekly' | 'monthly', RollupSummary | null>;
+  latestDataQualityReport?: DataQualityReportSummary | null;
 }
 
 const isoDateOffset = (daysAgo: number): string => {
@@ -48,6 +71,8 @@ export const ResearchEngineExportCard: React.FC = () => {
   const [fromDate, setFromDate] = useState<string>(() => isoDateOffset(30));
   const [untilDate, setUntilDate] = useState<string>(() => isoDateOffset(0));
   const [format, setFormat] = useState<'csv' | 'ndjson'>('csv');
+  const [includeLegacy, setIncludeLegacy] = useState<boolean>(false);
+  const [allHistory, setAllHistory] = useState<boolean>(true);
   const [overview, setOverview] = useState<ResearchOverview | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [snapshotting, setSnapshotting] = useState<boolean>(false);
@@ -61,7 +86,11 @@ export const ResearchEngineExportCard: React.FC = () => {
       });
       const data = await res.json();
       if (data.success) {
-        setOverview({ counts: data.counts, latestRollups: data.latestRollups });
+        setOverview({
+          counts: data.counts,
+          latestRollups: data.latestRollups,
+          latestDataQualityReport: data.latestDataQualityReport ?? null
+        });
       }
     } catch {
       // ignore network error
@@ -84,8 +113,9 @@ export const ResearchEngineExportCard: React.FC = () => {
       });
       const data = await res.json();
       if (data.success) {
+        const sr = data.snapshotResult || {};
         setStatusMsg(
-          `Captured ${data.snapshotResult?.assetsCaptured ?? 0} assets (${data.snapshotResult?.forwardBackfilled ?? 0} forward ATR returns backfilled) & refreshed daily/weekly/monthly rollups.`
+          `Captured ${sr.assetsCaptured ?? 0} new immutable snapshots (${sr.assetsAlreadyImmutable ?? 0} already locked, ${sr.assetsClosedSkipped ?? 0} closed, ${sr.forwardBackfilled ?? 0} trading-day forward returns verified). DQ validation ready: ${data.dataQualityReport?.validationReady ? 'YES' : 'FLAGGED'}.`
         );
         await loadOverview();
       } else {
@@ -99,7 +129,8 @@ export const ResearchEngineExportCard: React.FC = () => {
   };
 
   const signalsExportUrl = `${API_BASE}/api/edge-finder/research/export-signals?role=super_admin&from=${encodeURIComponent(fromDate)}&until=${encodeURIComponent(untilDate)}&format=${format}`;
-  const matrixExportUrl = `${API_BASE}/api/edge-finder/research/export-matrix?role=super_admin&from=${encodeURIComponent(fromDate)}&until=${encodeURIComponent(untilDate)}&format=${format}`;
+  const matrixExportUrl = `${API_BASE}/api/edge-finder/research/export-matrix?role=super_admin&from=${encodeURIComponent(fromDate)}&until=${encodeURIComponent(untilDate)}&format=${format}&all_history=${allHistory ? '1' : '0'}&include_legacy=${includeLegacy ? '1' : '0'}`;
+  const dq = overview?.latestDataQualityReport ?? null;
 
   const activeAlerts: SelfHealingAlert[] =
     overview?.latestRollups?.monthly?.alerts?.length
@@ -177,10 +208,24 @@ export const ResearchEngineExportCard: React.FC = () => {
           <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#00e5ff' }}>{overview?.counts.signalVectors ?? 0}</div>
         </div>
         <div style={{ padding: '10px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
-          <div style={{ fontSize: '0.7rem', color: '#888' }}>56-ASSET MATRIX ROWS</div>
+          <div style={{ fontSize: '0.7rem', color: '#888' }}>V2 MATRIX ROWS (IMMUTABLE)</div>
           <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#69f0ae' }}>
-            {overview?.counts.dailyMatrixRows ?? 0} <span style={{ fontSize: '0.72rem', color: '#888' }}>({overview?.counts.distinctMatrixDays ?? 0}d)</span>
+            {overview?.counts.v2MatrixRows ?? 0}{' '}
+            <span style={{ fontSize: '0.72rem', color: '#888' }}>
+              ({overview?.counts.distinctV2Days ?? 0}d · {overview?.counts.legacyMatrixRows ?? 0} legacy)
+            </span>
           </div>
+        </div>
+        <div style={{ padding: '10px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <div style={{ fontSize: '0.7rem', color: '#888' }}>DATA QUALITY GATE</div>
+          <div style={{ fontSize: '0.95rem', fontWeight: 800, color: dq ? (dq.validationReady ? '#69f0ae' : '#ffab00') : '#888' }}>
+            {dq ? (dq.validationReady ? `READY (${dq.reportDate})` : `FLAGGED (${dq.reportDate})`) : 'PENDING'}
+          </div>
+          {dq && (
+            <div style={{ fontSize: '0.68rem', color: '#aaa', marginTop: '2px' }}>
+              {dq.totalRecorded}/{dq.expectedOpenCount} open · {dq.stalePricesCount} stale · {dq.missingForwardCount} missing fwd
+            </div>
+          )}
         </div>
         <div style={{ padding: '10px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
           <div style={{ fontSize: '0.7rem', color: '#888' }}>30D ROLLUP EXPECTANCY</div>
@@ -247,6 +292,15 @@ export const ResearchEngineExportCard: React.FC = () => {
         >
           📥 Download Signal Vectors
         </a>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', color: '#ccc', paddingBottom: '6px' }}>
+          <input type="checkbox" checked={allHistory} onChange={(e) => setAllHistory(e.target.checked)} />
+          Full Matrix History
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', color: '#aaa', paddingBottom: '6px' }}>
+          <input type="checkbox" checked={includeLegacy} onChange={(e) => setIncludeLegacy(e.target.checked)} />
+          Include v1_legacy (Dec 4–7)
+        </label>
+
         <a
           href={matrixExportUrl}
           target="_blank"

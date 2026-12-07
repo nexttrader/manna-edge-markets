@@ -4469,6 +4469,39 @@ export function getCachedEdgeFinderScorecardSync(instrument: string): AssetEdgeS
   return findEdgeFinderScorecard(instrument, snapshotCache.data.scorecards);
 }
 
+export interface EdgeFinderAssetDataProvenance {
+  dailyCandles: Candle[];
+  dailyFetchedAt: string | null;
+  dailyIsLive: boolean;
+  intradayFetchedAt: string | null;
+  intradayIsLive: boolean;
+  batchQuoteFetchedAt: string | null;
+  cotFetchedAt: string | null;
+  seasonalityHasLiveData: boolean;
+  seasonalityFetchedAt: string | null;
+  macroSource: 'LIVE_BIS_WORLDBANK' | 'BASELINE' | null;
+  macroFetchedAt: string | null;
+}
+
+export function getEdgeFinderAssetDataProvenanceSync(instrument: string): EdgeFinderAssetDataProvenance {
+  const daily = dailyMarketCache[instrument];
+  const intraday = intradayMarketCache[instrument];
+  const seasonal = seasonalityCache[instrument];
+  return {
+    dailyCandles: daily?.candles ? [...daily.candles] : [],
+    dailyFetchedAt: daily?.fetchedAt ? new Date(daily.fetchedAt).toISOString() : null,
+    dailyIsLive: Boolean(daily?.isLive),
+    intradayFetchedAt: intraday?.fetchedAt ? new Date(intraday.fetchedAt).toISOString() : null,
+    intradayIsLive: Boolean(intraday?.isLive),
+    batchQuoteFetchedAt: batchQuoteCache?.fetchedAt ? new Date(batchQuoteCache.fetchedAt).toISOString() : null,
+    cotFetchedAt: cotCache?.fetchedAt ? new Date(cotCache.fetchedAt).toISOString() : null,
+    seasonalityHasLiveData: Boolean(seasonal),
+    seasonalityFetchedAt: seasonal?.fetchedAt ? new Date(seasonal.fetchedAt).toISOString() : null,
+    macroSource: macroExternalCache?.source ?? snapshotCache?.data?.syncStatus?.macroSource ?? null,
+    macroFetchedAt: macroExternalCache?.fetchedAt ? new Date(macroExternalCache.fetchedAt).toISOString() : null
+  };
+}
+
 export async function buildEdgeFinderSnapshot(forceRefresh = false): Promise<EdgeFinderSnapshot> {
   if (!forceRefresh && snapshotCache) {
     const ageMs = Date.now() - snapshotCache.cachedAt;

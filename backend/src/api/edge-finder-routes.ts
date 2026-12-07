@@ -20,7 +20,10 @@ import {
   captureDailyEdgeFinderMatrixSnapshot,
   computeResearchSummaryRollup,
   flushResearchWriteQueue,
+  generateDailyDataQualityReport,
+  getLatestDataQualityReports,
   getResearchSummaryOverview,
+  resolvePendingForwardReturns,
   streamDailyMatrixExport,
   streamResearchVectorsExport
 } from '../edge-finder/research-engine';
@@ -380,14 +383,24 @@ router.get('/research/summary', requireSuperAdminHeader, async (_req: Request, r
   }
 });
 
-router.post('/research/snapshot-now', requireSuperAdminHeader, async (_req: Request, res: Response) => {
+router.post('/research/snapshot-now', requireSuperAdminHeader, async (req: Request, res: Response) => {
   try {
     await flushResearchWriteQueue().catch(() => {});
     const todayStr = new Date().toISOString().slice(0, 10);
     const weekStart = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
     const monthStart = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    const requestedDate = typeof req.body?.snapshotDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.snapshotDate)
+      ? req.body.snapshotDate
+      : undefined;
 
-    const snapshotResult = await captureDailyEdgeFinderMatrixSnapshot({ snapshotDate: todayStr });
+    const snapshotResult = await captureDailyEdgeFinderMatrixSnapshot({
+      snapshotDate: requestedDate,
+      resolveForwardReturns: true
+    });
+    const dataQualityReport = await generateDailyDataQualityReport({
+      reportDate: snapshotResult.snapshotDate,
+      persist: true
+    });
     const [daily, weekly, monthly] = await Promise.all([
       computeResearchSummaryRollup({
         periodType: 'daily',
@@ -405,7 +418,33 @@ router.post('/research/snapshot-now', requireSuperAdminHeader, async (_req: Requ
         periodEnd: `${todayStr}T23:59:59.999Z`
       })
     ]);
-    return res.json({ success: true, snapshotResult, rollups: { daily, weekly, monthly } });
+    return res.json({ success: true, snapshotResult, dataQualityReport, rollups: { daily, weekly, monthly } });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.get('/research/data-quality', requireSuperAdminHeader, async (req: Request, res: Response) => {
+  try {
+    const reportDate = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+      ? req.query.date
+      : undefined;
+    const refresh = req.query.refresh === '1' || req.query.refresh === 'true' || Boolean(reportDate);
+    const report = refresh
+      ? await generateDailyDataQualityReport({ reportDate, persist: true })
+      : (await getLatestDataQualityReports(1))[0] ?? (await generateDailyDataQualityReport({ persist: true }));
+    const history = await getLatestDataQualityReports(14);
+    return res.json({ success: true, report, history });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/research/resolve-forward', requireSuperAdminHeader, async (_req: Request, res: Response) => {
+  try {
+    const result = await resolvePendingForwardReturns();
+    const report = await generateDailyDataQualityReport({ persist: true });
+    return res.json({ success: true, result, dataQualityReport: report });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -433,7 +472,17 @@ router.get('/research/export-matrix', requireSuperAdminHeader, async (req: Reque
     const from = req.query.from ? String(req.query.from) : undefined;
     const until = req.query.until ? String(req.query.until) : undefined;
     const format = req.query.format === 'ndjson' ? 'ndjson' : 'csv';
-    await streamDailyMatrixExport(res, { from, until, format });
+    const includeLegacy = req.query.include_legacy === '1' || req.query.include_legacy === 'true';
+    const onlyValidationEligible = req.query.only_validation_eligible === '1' || req.query.only_validation_eligible === 'true';
+    const allHistory = req.query.all_history === '1' || req.query.all_history === 'true';
+    await streamDailyMatrixExport(res, {
+      from,
+      until,
+      format,
+      includeLegacy,
+      onlyValidationEligible,
+      allHistory
+    });
   } catch (err: any) {
     if (!res.headersSent) {
       return res.status(400).json({ success: false, error: err.message });
