@@ -282,11 +282,18 @@ export function isSpotTimestampFresh(tsMs: number, nowMs = Date.now()): boolean 
     return (nowMs - tsMs) <= SPOT_STALE_MS;
 }
 
+function getClientStateString(client: any): string {
+    if (!client) return 'disconnected';
+    if (typeof client.state === 'string') return client.state;
+    if (client.state && typeof client.state.status === 'string') return client.state.status;
+    return 'unknown';
+}
+
 export function isCtraderStreamStale(nowMs = Date.now()): boolean {
     if (!isConnected || !ctClient) return false;
     if (!isTradingSessionActive('forex', new Date(nowMs))) return false;
 
-    const clientState = typeof ctClient.state === 'string' ? ctClient.state : 'unknown';
+    const clientState = getClientStateString(ctClient);
     if (clientState === 'disconnected' || clientState === 'reconnecting') {
         return true;
     }
@@ -307,7 +314,7 @@ export function getCtraderStatus(): CtraderStatus {
     const nowMs = Date.now();
     const daysRemaining = getDaysRemaining();
     const streamStale = isCtraderStreamStale(nowMs);
-    const clientState = ctClient && typeof ctClient.state === 'string' ? ctClient.state : 'disconnected';
+    const clientState = getClientStateString(ctClient);
     const spotAgeSec = lastSpotTickAtMs > 0 ? Math.max(0, Math.round((nowMs - lastSpotTickAtMs) / 1000)) : null;
 
     return {
