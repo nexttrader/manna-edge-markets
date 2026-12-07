@@ -353,8 +353,12 @@ export function getBidAskData(
   }
 
   const effectiveSpread = quote?.spread && quote.spread > 0 ? quote.spread : spread;
-  let bid = quote?.bid && quote.bid > 0 ? quote.bid : price - effectiveSpread / 2;
-  let ask = quote?.ask && quote.ask > 0 ? quote.ask : price + effectiveSpread / 2;
+  const hasQuoteBidAsk = Boolean(quote?.bid && quote.bid > 0 && quote?.ask && quote.ask > 0 && quote.ask > quote.bid);
+  const quoteMid = hasQuoteBidAsk ? ((quote!.bid! + quote!.ask!) / 2) : 0;
+  // Use raw quote bid/ask only when price still matches the fetched quote; otherwise center live price with live spread
+  const priceMatchesQuote = hasQuoteBidAsk && (price <= 0 || Math.abs(price - quoteMid) <= effectiveSpread * 1.5);
+  let bid = priceMatchesQuote ? quote!.bid! : price - effectiveSpread / 2;
+  let ask = priceMatchesQuote ? quote!.ask! : price + effectiveSpread / 2;
 
   if (bid >= ask) {
     bid = price - effectiveSpread / 2;

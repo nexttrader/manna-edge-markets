@@ -76,22 +76,27 @@ export async function runSystemHealthCheck(): Promise<SystemHealthOverview> {
 
     const isCt = isCtraderConnected();
     const ctStatus = getCtraderStatus();
-    const ctInfo = isCt ? 'IC Markets (cTrader Open API - Unlimited)' : 'Twelve Data / Yahoo (cTrader Offline)';
+    const ctInfo = isCt ? 'IC Markets (cTrader Open API - Unlimited)' : (ctStatus.streamStale ? 'Twelve Data / Yahoo (cTrader Stream Stale — Auto-Reconnecting)' : 'Twelve Data / Yahoo (cTrader Offline)');
     const expiryInfo = ctStatus.daysRemaining !== null ? ` | cTrader Token: ${ctStatus.daysRemaining}d remaining` : '';
+    const tickAgeInfo = ctStatus.spotAgeSec !== null ? ` | Last Tick: ${ctStatus.spotAgeSec}s ago` : '';
 
     if (testPrice > 0) {
-      if (!isCt) {
+      if (ctStatus.streamStale) {
+        feedStatus = 'warning';
+        feedMsg = `cTrader (IC Markets) spot stream went stale (last tick ${ctStatus.spotAgeSec ?? '?'}s ago) — auto-reconnect triggered and fallback active.${creditsInfo}`;
+        feedTech = `Primary: ${ctInfo}. State: ${ctStatus.clientState}. EUR/USD = ${testPrice} in ${feedMs}ms.${tickAgeInfo}${expiryInfo}${creditsInfo}`;
+      } else if (!isCt) {
         feedStatus = 'warning';
         feedMsg = `cTrader (IC Markets) is offline — Forex charts fell back to Twelve Data! Open Super Admin to refresh or paste a new cTrader token.${creditsInfo}`;
-        feedTech = `Primary: ${ctInfo}. Error: ${ctStatus.lastRefreshError || 'Disconnected'}. EUR/USD = ${testPrice} in ${feedMs}ms.${expiryInfo}${creditsInfo}`;
+        feedTech = `Primary: ${ctInfo}. Error: ${ctStatus.lastRefreshError || 'Disconnected'}. EUR/USD = ${testPrice} in ${feedMs}ms.${tickAgeInfo}${expiryInfo}${creditsInfo}`;
       } else if (ctStatus.expiringSoon) {
         feedStatus = 'warning';
         feedMsg = `IC Markets (cTrader) token expires in ${ctStatus.daysRemaining} days. Auto-renewal is scheduled, or click Refresh in Super Admin.`;
-        feedTech = `Primary: ${ctInfo}. EUR/USD = ${testPrice} in ${feedMs}ms.${expiryInfo}${creditsInfo}`;
+        feedTech = `Primary: ${ctInfo}. EUR/USD = ${testPrice} in ${feedMs}ms.${tickAgeInfo}${expiryInfo}${creditsInfo}`;
       } else {
         feedStatus = 'healthy';
         feedMsg = `Market price data is flowing smoothly via IC Markets (cTrader)! Live EUR/USD quote received at ${testPrice} in ${feedMs}ms.`;
-        feedTech = `Primary: ${ctInfo}. EUR/USD = ${testPrice} in ${feedMs}ms.${expiryInfo}${creditsInfo}`;
+        feedTech = `Primary: ${ctInfo}. EUR/USD = ${testPrice} in ${feedMs}ms.${tickAgeInfo}${expiryInfo}${creditsInfo}`;
       }
     } else {
       feedStatus = 'warning';

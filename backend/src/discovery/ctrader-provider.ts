@@ -3,6 +3,7 @@ import path from 'path';
 import { Candle } from './types';
 import { createLogger } from '../telemetry/logger';
 import { queryDb } from '../db/database';
+import { isTradingSessionActive } from '../scheduler/killzone-mapper';
 
 const logger = createLogger('cTraderProvider');
 
@@ -68,6 +69,10 @@ export interface CtraderStatus {
     expired: boolean;
     lastRefreshedAt: string | null;
     lastConnectedAt: string | null;
+    lastSpotTickAt: string | null;
+    spotAgeSec: number | null;
+    streamStale: boolean;
+    clientState: string;
     lastRefreshError: string | null;
     tokenSource: 'database' | 'env' | 'fallback';
     watchedSymbolsCount: number;
@@ -83,12 +88,20 @@ const DEFAULT_SEED_EXPIRES_AT_MS = new Date('2027-01-02T16:00:00.000Z').getTime(
 
 const PROACTIVE_RENEW_THRESHOLD_DAYS = 5;
 const RENEWAL_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // Check every 6 hours
+const SPOT_STALE_MS = 120 * 1000; // 2 minutes without spot ticks during active Forex session = zombie socket
+const CONNECT_GRACE_MS = 90 * 1000; // Allow 90s after connect for first spot ticks to arrive
+const WATCHDOG_INTERVAL_MS = 60 * 1000; // Check stream liveness every 60s
+const ZOMBIE_RECONNECT_COOLDOWN_MS = 60 * 1000; // At most one zombie self-heal reconnect per 60s
+const TRENDBAR_TIMEOUT_MS = 10 * 1000; // Hard timeout on getTrendbars RPC
 
 let ctClient: any = null;
 let isConnected = false;
 let isStarting = false;
+let isReconnectingZombie = false;
+let lastZombieReconnectAt = 0;
 let spotUnsubscribe: (() => Promise<void>) | null = null;
 let renewalTimer: NodeJS.Timeout | null = null;
+let watchdogTimer: NodeJS.Timeout | null = null;
 let dbTableInitialized = false;
 
 // Track active token lifecycle for proactive renewal & Super Admin monitoring
@@ -97,6 +110,9 @@ let currentRefreshToken = '';
 let tokenExpiresAtMs: number | null = DEFAULT_SEED_EXPIRES_AT_MS;
 let lastRefreshedAt: string | null = null;
 let lastConnectedAt: string | null = null;
+let lastConnectedAtMs = 0;
+let lastSpotTickAtMs = 0;
+let consecutiveCandleErrors = 0;
 let lastRefreshError: string | null = null;
 let tokenSource: 'database' | 'env' | 'fallback' = 'fallback';
 
@@ -257,10 +273,45 @@ function getDaysRemaining(): number | null {
     return Number((diffMs / (24 * 60 * 60 * 1000)).toFixed(1));
 }
 
+export function isSpotTimestampFresh(tsMs: number, nowMs = Date.now()): boolean {
+    if (!tsMs || tsMs <= 0) return false;
+    // During weekend/market closure, Friday's closing quote remains valid
+    if (!isTradingSessionActive('forex', new Date(nowMs))) {
+        return true;
+    }
+    return (nowMs - tsMs) <= SPOT_STALE_MS;
+}
+
+export function isCtraderStreamStale(nowMs = Date.now()): boolean {
+    if (!isConnected || !ctClient) return false;
+    if (!isTradingSessionActive('forex', new Date(nowMs))) return false;
+
+    const clientState = typeof ctClient.state === 'string' ? ctClient.state : 'unknown';
+    if (clientState === 'disconnected' || clientState === 'reconnecting') {
+        return true;
+    }
+
+    // Give a freshly connected socket a short grace period to receive initial ticks
+    if (lastConnectedAtMs > 0 && (nowMs - lastConnectedAtMs) < CONNECT_GRACE_MS) {
+        return false;
+    }
+
+    if (!lastSpotTickAtMs || (nowMs - lastSpotTickAtMs) > SPOT_STALE_MS) {
+        return true;
+    }
+
+    return false;
+}
+
 export function getCtraderStatus(): CtraderStatus {
+    const nowMs = Date.now();
     const daysRemaining = getDaysRemaining();
+    const streamStale = isCtraderStreamStale(nowMs);
+    const clientState = ctClient && typeof ctClient.state === 'string' ? ctClient.state : 'disconnected';
+    const spotAgeSec = lastSpotTickAtMs > 0 ? Math.max(0, Math.round((nowMs - lastSpotTickAtMs) / 1000)) : null;
+
     return {
-        connected: isConnected && ctClient !== null,
+        connected: isConnected && ctClient !== null && !streamStale,
         environment: (process.env.CTRADER_ENVIRONMENT as 'demo' | 'live') || 'demo',
         accountId: process.env.CTRADER_ACCOUNT_ID || DEFAULT_ACCOUNT_ID,
         expiresAt: tokenExpiresAtMs ? new Date(tokenExpiresAtMs).toISOString() : null,
@@ -269,10 +320,66 @@ export function getCtraderStatus(): CtraderStatus {
         expired: daysRemaining !== null && daysRemaining <= 0,
         lastRefreshedAt,
         lastConnectedAt,
+        lastSpotTickAt: lastSpotTickAtMs > 0 ? new Date(lastSpotTickAtMs).toISOString() : null,
+        spotAgeSec,
+        streamStale,
+        clientState,
         lastRefreshError,
         tokenSource,
         watchedSymbolsCount: Object.keys(DEFAULT_DIGITS).length,
     };
+}
+
+function triggerZombieReconnect(reason: string): void {
+    const nowMs = Date.now();
+    if (isReconnectingZombie || isStarting) return;
+    if (nowMs - lastZombieReconnectAt < ZOMBIE_RECONNECT_COOLDOWN_MS) return;
+
+    isReconnectingZombie = true;
+    lastZombieReconnectAt = nowMs;
+    logger.warn(
+        { reason, spotAgeSec: lastSpotTickAtMs > 0 ? Math.round((nowMs - lastSpotTickAtMs) / 1000) : null, clientState: ctClient?.state },
+        'cTrader zombie socket / stale stream detected — forcing clean disconnect & reconnect...'
+    );
+
+    (async () => {
+        try {
+            await stopCtraderProvider({ keepTimer: true });
+            nextAllowedConnectAttempt = 0;
+            await startCtraderProvider(true);
+            if (!isConnected) {
+                logger.warn({ reason }, 'cTrader zombie reconnect attempt did not immediately restore connection; watchdog will retry.');
+            } else {
+                logger.info({ reason }, '🟢 cTrader self-healed and restored live IC Markets spot stream!');
+            }
+        } catch (err: any) {
+            logger.error({ reason, err: err?.message }, 'cTrader zombie reconnect threw error');
+        } finally {
+            isReconnectingZombie = false;
+        }
+    })();
+}
+
+function ensureWatchdogTimer(): void {
+    if (watchdogTimer) return;
+    watchdogTimer = setInterval(() => {
+        try {
+            const now = new Date();
+            if (!isTradingSessionActive('forex', now)) return;
+
+            if (isConnected && ctClient && isCtraderStreamStale(now.getTime())) {
+                triggerZombieReconnect('watchdog_stale_spot_stream');
+            } else if (!isConnected && !isStarting && !isReconnectingZombie && Date.now() >= nextAllowedConnectAttempt) {
+                logger.info('cTrader watchdog detected disconnected provider during active Forex session — attempting reconnect...');
+                startCtraderProvider().catch(() => {});
+            }
+        } catch (err: any) {
+            logger.warn({ err: err?.message }, 'Unexpected error in cTrader liveness watchdog');
+        }
+    }, WATCHDOG_INTERVAL_MS);
+    if (watchdogTimer.unref) {
+        watchdogTimer.unref();
+    }
 }
 
 function ensureRenewalTimer(): void {
@@ -301,7 +408,7 @@ function ensureRenewalTimer(): void {
 }
 
 export function isCtraderConnected(): boolean {
-    return isConnected && ctClient !== null;
+    return isConnected && ctClient !== null && !isCtraderStreamStale();
 }
 
 export function resolveCtraderSymbol(instrument: string): string | null {
@@ -345,6 +452,7 @@ export async function startCtraderProvider(force = false): Promise<void> {
         return;
     }
 
+    ensureWatchdogTimer();
     isStarting = true;
     try {
         logger.info({ environment, accountId: accountIdStr, tokenSource }, 'Connecting to cTrader Open API...');
@@ -439,9 +547,12 @@ export async function startCtraderProvider(force = false): Promise<void> {
         isConnected = true;
         isStarting = false;
         nextAllowedConnectAttempt = 0;
-        lastConnectedAt = new Date().toISOString();
+        lastConnectedAtMs = Date.now();
+        lastConnectedAt = new Date(lastConnectedAtMs).toISOString();
+        consecutiveCandleErrors = 0;
         lastRefreshError = null;
         ensureRenewalTimer();
+        ensureWatchdogTimer();
         logger.info({ daysRemaining: getDaysRemaining() }, '🟢 Successfully connected and authorized with cTrader Open API (IC Markets)!');
 
         // Query symbol details to ensure accurate digits
@@ -466,21 +577,16 @@ export async function startCtraderProvider(force = false): Promise<void> {
                     const digits = symbolDigits.get(sym) ?? 5;
                     const close = Number(((b.low + (b.deltaClose || 0)) / 100000).toFixed(digits));
                     const defaultSpread = sym.includes('JPY') ? 0.012 : (sym.includes('XAU') ? 0.15 : 0.00010);
-                    const existing = spotCache.get(sym) || {
-                        symbol: sym,
-                        bid: close,
-                        ask: close,
-                        price: close,
-                        spread: defaultSpread,
-                        timestamp: Date.now(),
-                    };
-                    if (existing.price === 0) {
-                        existing.price = close;
-                        existing.bid = Number((close - defaultSpread / 2).toFixed(digits));
-                        existing.ask = Number((close + defaultSpread / 2).toFixed(digits));
-                        existing.spread = defaultSpread;
-                        existing.timestamp = Date.now();
-                        spotCache.set(sym, existing);
+                    const existing = spotCache.get(sym);
+                    if (!existing || existing.price === 0) {
+                        spotCache.set(sym, {
+                            symbol: sym,
+                            bid: Number((close - defaultSpread / 2).toFixed(digits)),
+                            ask: Number((close + defaultSpread / 2).toFixed(digits)),
+                            price: close,
+                            spread: defaultSpread,
+                            timestamp: Date.now(),
+                        });
                     }
                 }
             }).catch(() => {});
@@ -515,7 +621,9 @@ export async function startCtraderProvider(force = false): Promise<void> {
                     existing.price = existing.ask;
                 }
 
-                existing.timestamp = Date.now();
+                const nowMs = Date.now();
+                existing.timestamp = nowMs;
+                lastSpotTickAtMs = nowMs;
                 spotCache.set(sym, existing);
             });
             logger.info({ watchedSymbols: watchSymbolNames.length }, '📡 Subscribed to real-time spot stream from IC Markets.');
@@ -523,11 +631,40 @@ export async function startCtraderProvider(force = false): Promise<void> {
             logger.error({ err: subErr.message }, 'Failed to subscribe to cTrader spot stream.');
         }
 
-        // Attach disconnect handler
+        // Attach disconnect & transport lifecycle handlers
         ct.onClientDisconnect((e: any) => {
-            logger.warn({ reason: e?.reason }, 'cTrader connection dropped. Auto-reconnect will restore state.');
+            logger.warn({ reason: e?.reason }, 'cTrader server sent CLIENT_DISCONNECT_EVENT — triggering clean reconnect.');
             isConnected = false;
+            triggerZombieReconnect('client_disconnect_event');
         });
+
+        if (typeof ct.onAccountDisconnect === 'function') {
+            ct.onAccountDisconnect((e: any) => {
+                logger.warn({ reason: e?.reason }, 'cTrader account disconnected by server — triggering clean reconnect.');
+                isConnected = false;
+                triggerZombieReconnect('account_disconnect_event');
+            });
+        }
+
+        if (ct.connection && typeof ct.connection.on === 'function') {
+            ct.connection.on('error', (connErr: any) => {
+                const msg = connErr?.message || String(connErr);
+                logger.warn({ err: msg, state: ct.state }, 'cTrader transport/reconnect error emitted.');
+                if (ctClient === ct && isTradingSessionActive('forex')) {
+                    triggerZombieReconnect(`connection_error:${msg.slice(0, 60)}`);
+                }
+            });
+            ct.connection.on('stateChange', (st: any) => {
+                if (ctClient !== ct) return;
+                if (st?.status === 'ready') {
+                    consecutiveCandleErrors = 0;
+                    lastConnectedAtMs = Date.now();
+                    logger.info('cTrader transport restored to ready state.');
+                } else if (st?.status === 'disconnected') {
+                    logger.warn('cTrader transport state changed to disconnected.');
+                }
+            });
+        }
 
         ct.onTokenInvalidated(() => {
             logger.warn('cTrader access token invalidated or expired — triggering immediate auto-refresh.');
@@ -564,17 +701,37 @@ export async function stopCtraderProvider(options?: { keepTimer?: boolean }): Pr
         clearInterval(renewalTimer);
         renewalTimer = null;
     }
-    if (spotUnsubscribe) {
-        try {
-            await spotUnsubscribe();
-        } catch {
-            // ignore
-        }
-        spotUnsubscribe = null;
+    if (!options?.keepTimer && watchdogTimer) {
+        clearInterval(watchdogTimer);
+        watchdogTimer = null;
     }
+    const prevClient = ctClient;
     ctClient = null;
     isConnected = false;
     isStarting = false;
+    lastSpotTickAtMs = 0;
+    consecutiveCandleErrors = 0;
+    spotCache.clear();
+
+    if (spotUnsubscribe) {
+        const unsub = spotUnsubscribe;
+        spotUnsubscribe = null;
+        try {
+            await Promise.race([
+                unsub(),
+                new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+            ]);
+        } catch {
+            // ignore on already-dead socket
+        }
+    }
+    if (prevClient && typeof prevClient.disconnect === 'function') {
+        try {
+            prevClient.disconnect();
+        } catch {
+            // ignore
+        }
+    }
     logger.info('cTrader provider stopped.');
 }
 
@@ -702,6 +859,12 @@ export function getCtraderLivePrice(instrument: string): number {
 
     const cached = spotCache.get(sym);
     if (cached && cached.price > 0) {
+        if (!isSpotTimestampFresh(cached.timestamp)) {
+            if (isConnected) {
+                triggerZombieReconnect(`stale_spot_price:${sym}`);
+            }
+            return 0;
+        }
         return cached.price;
     }
     return 0;
@@ -713,6 +876,12 @@ export function getCtraderQuoteDetails(instrument: string): { price: number; bid
 
     const cached = spotCache.get(sym);
     if (cached && cached.price > 0) {
+        if (!isSpotTimestampFresh(cached.timestamp)) {
+            if (isConnected) {
+                triggerZombieReconnect(`stale_spot_quote:${sym}`);
+            }
+            return null;
+        }
         const digits = symbolDigits.get(sym) ?? 5;
         let bid = cached.bid || cached.price;
         let ask = cached.ask || cached.price;
@@ -751,6 +920,11 @@ export async function getCtraderCandles(
         return [];
     }
 
+    if (isCtraderStreamStale()) {
+        triggerZombieReconnect(`stale_before_candles:${sym}`);
+        return [];
+    }
+
     const period = TIMEFRAME_PERIOD_MAP[timeframe];
     if (period === undefined) return [];
 
@@ -766,20 +940,34 @@ export async function getCtraderCandles(
     }
 
     const fetchPromise = (async () => {
+        let timeoutId: NodeJS.Timeout | undefined;
         try {
             const digits = symbolDigits.get(sym) ?? 5;
             // cTrader Open API standardizes all trendbars to 1e5 (100,000)
             const factor = 100000;
 
             const fetchCount = Math.max(count + 5, 20);
-            const res = await ctClient.getTrendbars(sym, {
-                period,
-                count: fetchCount,
-            });
+            const activeClient = ctClient;
+            if (!activeClient) return [];
+
+            const res: any = await Promise.race([
+                activeClient.getTrendbars(sym, {
+                    period,
+                    count: fetchCount,
+                }),
+                new Promise<never>((_, reject) => {
+                    timeoutId = setTimeout(
+                        () => reject(new Error(`cTrader getTrendbars timed out after ${TRENDBAR_TIMEOUT_MS}ms`)),
+                        TRENDBAR_TIMEOUT_MS
+                    );
+                }),
+            ]);
 
             if (!res || !res.trendbars || res.trendbars.length === 0) {
                 return cached ? cached.data : [];
             }
+
+            consecutiveCandleErrors = 0;
 
             const candles: Candle[] = res.trendbars.map((b: any) => {
                 const low = Number((b.low / factor).toFixed(digits));
@@ -803,12 +991,26 @@ export async function getCtraderCandles(
             candleCache.set(cacheKey, { data: candles, timestamp: Date.now() });
             return candles;
         } catch (err: any) {
-            logger.warn({ instrument, sym, timeframe, err: err.message }, 'Failed to fetch trendbars from cTrader');
-            if (cached && cached.data.length > 0) {
+            consecutiveCandleErrors += 1;
+            const errMsg = err?.message || String(err);
+            logger.warn({ instrument, sym, timeframe, consecutiveCandleErrors, err: errMsg }, 'Failed to fetch trendbars from cTrader');
+            const isFatalSocketErr =
+                consecutiveCandleErrors >= 2 ||
+                errMsg.includes('timed out') ||
+                errMsg.includes('NotConnected') ||
+                errMsg.includes('Connection closed') ||
+                errMsg.includes('CH_ACCESS_TOKEN_INVALID') ||
+                errMsg.includes('OA_AUTH_TOKEN_EXPIRED') ||
+                errMsg.includes('CH_CTID_TRADER_ACCOUNT_NOT_FOUND');
+            if (isFatalSocketErr && isTradingSessionActive('forex')) {
+                triggerZombieReconnect(`trendbar_failure:${errMsg.slice(0, 60)}`);
+            }
+            if (cached && cached.data.length > 0 && Date.now() - cached.timestamp < 5 * 60 * 1000) {
                 return cached.data;
             }
             return [];
         } finally {
+            if (timeoutId) clearTimeout(timeoutId);
             inFlightCandles.delete(cacheKey);
         }
     })();
