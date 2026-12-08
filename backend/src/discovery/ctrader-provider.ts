@@ -953,7 +953,7 @@ export async function getCtraderCandles(
             // cTrader Open API standardizes all trendbars to 1e5 (100,000)
             const factor = 100000;
 
-            const fetchCount = Math.max(count + 5, 20);
+            const fetchCount = count >= 50 ? Math.max(count + 5, 320) : Math.max(count + 5, 20);
             const activeClient = ctClient;
             if (!activeClient) return [];
 

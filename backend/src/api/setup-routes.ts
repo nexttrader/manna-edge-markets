@@ -1,7 +1,7 @@
 import express, { Request, Response } from 'express';
 import * as queries from '../db/queries';
 import { queryDb } from '../db/database';
-import { getCurrentKillzone, getNextKillzoneBoundary } from '../scheduler/killzone-mapper';
+import { getCurrentKillzone, getNextKillzoneBoundary, isTradingSessionActive } from '../scheduler/killzone-mapper';
 import { earlyScanService } from '../scheduler/early-scan-service';
 import { getLiveCurrentPrice, getLiveCandles, getLiveQuoteDetails, prefetchLiveQuotes } from '../discovery/yahoo-provider';
 import { calculateAssetMatrix } from '../analytics/decision-matrix';
@@ -459,15 +459,52 @@ router.get('/candles/:instrument', async (req: Request, res: Response) => {
     const rawParam = Array.isArray(req.params.instrument) ? req.params.instrument[0] : req.params.instrument;
     const instrument = decodeURIComponent(rawParam);
     const timeframe = (req.query.timeframe as any) || '15m';
-    const count = parseInt(req.query.count as string) || 150;
-    const candles = await getLiveCandles(instrument, timeframe, count);
+    const requestedCount = parseInt(req.query.count as string) || 150;
+    const count = Math.max(10, Math.min(requestedCount, 1200));
+    const [candles, quote] = await Promise.all([
+      getLiveCandles(instrument, timeframe, count),
+      getLiveQuoteDetails(instrument).catch(() => null),
+    ]);
+    const isForex = instrument.includes('/');
+    const isCt = isForex && isCtraderConnected();
+    const provider = isForex ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA') : 'FUTURES';
+    const marketOpen = isTradingSessionActive(isForex ? 'forex' : 'futures');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      instrument,
+      timeframe,
+      candles,
+      quote,
+      provider,
+      isCtrader: isCt,
+      serverTimeMs: Date.now(),
+      marketOpen,
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch candles', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/quote/:instrument', async (req: Request, res: Response) => {
+  try {
+    const rawParam = Array.isArray(req.params.instrument) ? req.params.instrument[0] : req.params.instrument;
+    const instrument = decodeURIComponent(rawParam);
     const quote = await getLiveQuoteDetails(instrument).catch(() => null);
     const isForex = instrument.includes('/');
     const isCt = isForex && isCtraderConnected();
     const provider = isForex ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA') : 'FUTURES';
-    res.json({ instrument, timeframe, candles, quote, provider, isCtrader: isCt });
+    const marketOpen = isTradingSessionActive(isForex ? 'forex' : 'futures');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      instrument,
+      quote,
+      provider,
+      isCtrader: isCt,
+      serverTimeMs: Date.now(),
+      marketOpen,
+    });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch candles', details: error instanceof Error ? error.message : String(error) });
+    res.status(500).json({ error: 'Failed to fetch quote', details: error instanceof Error ? error.message : String(error) });
   }
 });
 

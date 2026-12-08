@@ -68,6 +68,27 @@ interface RawCandle {
   close: number | string;
 }
 
+interface QuoteSnapshot {
+  bid?: number;
+  ask?: number;
+  spread?: number;
+  price?: number;
+  timestamp?: string;
+}
+
+interface CachedCandleEntry {
+  candles: CandlestickData<Time>[];
+  quote: QuoteSnapshot | null;
+  provider: string;
+  serverTimeMs: number;
+  marketOpen: boolean;
+  fetchedAt: number;
+}
+
+const CLIENT_CANDLE_CACHE = new Map<string, CachedCandleEntry>();
+const CLIENT_CACHE_FRESH_MS = 20_000;
+const CLIENT_CACHE_STALE_MS = 180_000;
+
 interface SndMetadata {
   htf_curve_proximal?: number | string;
   htf_curve_distal?: number | string;
@@ -249,25 +270,10 @@ function getTimezoneBadge(tz: string): string {
   }
 }
 
-function getCurrentCandleTime(timeframe: ChartTimeframe): UTCTimestamp {
-  const date = new Date(Date.now());
-  const minutes = date.getUTCMinutes();
-
-  if (timeframe === '1m') {
-    date.setUTCSeconds(0, 0);
-  } else if (timeframe === '5m') {
-    date.setUTCMinutes(Math.floor(minutes / 5) * 5, 0, 0);
-  } else if (timeframe === '15m') {
-    date.setUTCMinutes(Math.floor(minutes / 15) * 15, 0, 0);
-  } else if (timeframe === '1h') {
-    date.setUTCMinutes(0, 0, 0);
-  } else if (timeframe === '4h') {
-    date.setUTCHours(Math.floor(date.getUTCHours() / 4) * 4, 0, 0, 0);
-  } else if (timeframe === '1d') {
-    date.setUTCHours(0, 0, 0, 0);
-  }
-
-  return Math.floor(date.getTime() / 1000) as UTCTimestamp;
+function getCandleBucketTime(timeframe: ChartTimeframe, nowMs: number): UTCTimestamp {
+  const tfSec = getTimeframeSeconds(timeframe);
+  const nowSec = Math.floor(nowMs / 1000);
+  return (Math.floor(nowSec / tfSec) * tfSec) as UTCTimestamp;
 }
 
 const parseNum = (val: unknown): number => {
@@ -521,6 +527,11 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
   const lastFittedKeyRef = useRef<string | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCandleRef = useRef<CandlestickData<Time> | null>(null);
+  const activeSeriesKeyRef = useRef<string>('');
+  const serverClockOffsetRef = useRef<number>(0);
+  const marketOpenRef = useRef<boolean>(true);
+  const fitLevelsModeRef = useRef<boolean>(false);
+  const drawZonesRafRef = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
   const levelsRef = useRef<number[]>([]);
   const drawZonesRef = useRef<() => void>(() => {});
@@ -570,8 +581,14 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
       return false;
     }
   });
-  const [serverQuote, setServerQuote] = useState<{ bid?: number; ask?: number; spread?: number; price?: number } | null>(null);
+  const [serverQuote, setServerQuote] = useState<QuoteSnapshot | null>(null);
+  const [liveQuotePrice, setLiveQuotePrice] = useState<number>(0);
   const [feedProvider, setFeedProvider] = useState<string>('');
+
+  useEffect(() => {
+    setLiveQuotePrice(0);
+    setServerQuote(null);
+  }, [setup.instrument]);
   const [copiedTradeId, setCopiedTradeId] = useState(false);
 
   const announce = useCallback((msg: string) => {
@@ -700,11 +717,9 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
   useEffect(() => {
     levelsRef.current = [
       entryLow, entryHigh, entryMid, stopVal, initialStopVal, tp1Val, tp2Val, exitPriceVal,
-      activeDemandProx, activeDemandDist, activeSupplyProx, activeSupplyDist,
     ].filter((p): p is number => typeof p === 'number' && p > 0);
   }, [
     entryLow, entryHigh, entryMid, stopVal, initialStopVal, tp1Val, tp2Val, exitPriceVal,
-    activeDemandProx, activeDemandDist, activeSupplyProx, activeSupplyDist,
   ]);
 
   useEffect(() => {
@@ -715,21 +730,39 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     if (!chartRef.current) return;
     const timeScale = chartRef.current.timeScale();
     const visibleRange = timeScale.getVisibleLogicalRange();
-    if (visibleRange) {
-      const delta = (visibleRange.to - visibleRange.from) * 0.25;
-      const newFrom = zoomIn ? visibleRange.from + delta : visibleRange.from - delta;
-      const newTo = zoomIn ? visibleRange.to - delta : visibleRange.to + delta;
-      timeScale.setVisibleLogicalRange({ from: newFrom, to: newTo });
+    if (!visibleRange) return;
+
+    const totalBars = displayCandlesRef.current.length || 100;
+    const currentSpan = Math.max(1, visibleRange.to - visibleRange.from);
+    const minSpan = 12;
+    const maxSpan = Math.max(totalBars + 18, 60);
+    const factor = zoomIn ? 0.72 : 1.38;
+    const nextSpan = Math.max(minSpan, Math.min(maxSpan, currentSpan * factor));
+
+    // Anchor to right edge when viewing near the live candle so zooming never jumps backward
+    const nearRightEdge = visibleRange.to >= totalBars - 12;
+    let newFrom: number;
+    let newTo: number;
+    if (nearRightEdge) {
+      newTo = Math.min(totalBars + 10, Math.max(visibleRange.to, totalBars - 1 + 6));
+      newFrom = newTo - nextSpan;
+    } else {
+      const center = (visibleRange.from + visibleRange.to) / 2;
+      newFrom = center - nextSpan / 2;
+      newTo = center + nextSpan / 2;
     }
+
+    timeScale.setVisibleLogicalRange({ from: newFrom, to: newTo });
   };
 
   const handleFitAll = () => {
     if (!chartRef.current) return;
+    fitLevelsModeRef.current = true;
     chartRef.current.priceScale('right').applyOptions({ autoScale: true });
     chartRef.current.timeScale().fitContent();
-    setTimeout(() => {
-      chartRef.current?.priceScale('right').applyOptions({ autoScale: false });
-    }, 100);
+    requestAnimationFrame(() => {
+      fitLevelsModeRef.current = false;
+    });
     announce('Chart view fitted to all candles and levels');
   };
 
@@ -765,8 +798,12 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     if (width <= 0 || height <= 0) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
+    const targetW = Math.floor(width * dpr);
+    const targetH = Math.floor(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
@@ -1341,6 +1378,28 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
           labelBackgroundColor: palette.crosshairLabelBg,
         },
       },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: {
+          time: true,
+          price: true,
+        },
+        axisDoubleClickReset: {
+          time: true,
+          price: true,
+        },
+      },
+      kineticScroll: {
+        touch: true,
+        mouse: false,
+      },
       rightPriceScale: {
         borderColor: palette.border,
         scaleMargins: { top: 0.1, bottom: 0.1 },
@@ -1351,6 +1410,8 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 8,
+        barSpacing: 8,
+        minBarSpacing: 2,
         tickMarkFormatter: (time: Time, tickMarkType: number, locale: string) => {
           try {
             const d = new Date((time as number) * 1000);
@@ -1392,6 +1453,9 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
       wickDownColor: palette.downColor,
       autoscaleInfoProvider: (original: () => AutoscaleInfo | null): AutoscaleInfo | null => {
         const res = original();
+        if (!fitLevelsModeRef.current) {
+          return res;
+        }
         let min = res?.priceRange?.minValue;
         let max = res?.priceRange?.maxValue;
 
@@ -1581,33 +1645,403 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     });
   }, [selectedTz]);
 
-  // 2. Fetch candles and draw price lines whenever timeframe, timezone, or levels update
+  const scheduleDrawZones = useCallback(() => {
+    if (drawZonesRafRef.current !== null) return;
+    drawZonesRafRef.current = requestAnimationFrame(() => {
+      drawZonesRafRef.current = null;
+      drawZonesRef.current();
+    });
+  }, []);
+
+  const applyLivePriceToSeries = useCallback(
+    (price: number, tf: ChartTimeframe, expectedSeriesKey: string) => {
+      if (isResolved) return;
+      if (!candleSeriesRef.current) return;
+      if (!Number.isFinite(price) || price <= 0) return;
+      if (activeSeriesKeyRef.current !== expectedSeriesKey) return;
+
+      const histCandles = displayCandlesRef.current;
+      if (!histCandles || histCandles.length === 0) return;
+
+      const lastHist = histCandles[histCandles.length - 1];
+      const lastHistTime = lastHist.time as number;
+      const tfSec = getTimeframeSeconds(tf);
+      const serverNowMs = Date.now() + serverClockOffsetRef.current;
+      const bucketTime = getCandleBucketTime(tf, serverNowMs) as number;
+
+      // Never synthesize a new bar while the market is closed (e.g. weekend)
+      if (!marketOpenRef.current) {
+        return;
+      }
+
+      let candleTime: UTCTimestamp;
+      if (bucketTime <= lastHistTime) {
+        candleTime = lastHistTime as UTCTimestamp;
+      } else if (bucketTime <= lastHistTime + tfSec * 2) {
+        candleTime = bucketTime as UTCTimestamp;
+      } else {
+        // Large gap (session break / delayed futures feed) — update latest candle cleanly instead of floating a phantom bar
+        candleTime = lastHistTime as UTCTimestamp;
+      }
+
+      const targetTimeNum = candleTime as number;
+      if (!liveCandleRef.current || (liveCandleRef.current.time as number) !== targetTimeNum) {
+        const isSameAsLastHist = targetTimeNum === lastHistTime;
+        liveCandleRef.current = {
+          time: candleTime,
+          open: isSameAsLastHist ? lastHist.open : lastHist.close,
+          high: isSameAsLastHist ? Math.max(lastHist.high, price) : Math.max(lastHist.close, price),
+          low: isSameAsLastHist ? Math.min(lastHist.low, price) : Math.min(lastHist.close, price),
+          close: price,
+        };
+      } else {
+        liveCandleRef.current = {
+          ...liveCandleRef.current,
+          high: Math.max(liveCandleRef.current.high, price),
+          low: Math.min(liveCandleRef.current.low, price),
+          close: price,
+        };
+      }
+
+      try {
+        candleSeriesRef.current.update(liveCandleRef.current);
+        if (targetTimeNum === lastHistTime) {
+          histCandles[histCandles.length - 1] = liveCandleRef.current;
+        } else if (targetTimeNum > lastHistTime) {
+          histCandles.push(liveCandleRef.current);
+        }
+        scheduleDrawZones();
+      } catch {
+        // Series may be transitioning or disposed
+      }
+    },
+    [isResolved, scheduleDrawZones]
+  );
+
+  // 2. Fetch candles (with instant client cache + AbortController) and draw price lines
   useEffect(() => {
     if (!chartRef.current || !candleSeriesRef.current) return;
 
     let isMounted = true;
-    setLoading(true);
-    setError(null);
+    const abortController = new AbortController();
+    const seriesKey = `${setup.id}:${setup.instrument}:${timeframe}`;
+    const cacheKey = `${setup.instrument}:${timeframe}:${isResolved ? 'resolved' : 'live'}`;
 
-    const candleSeries = candleSeriesRef.current;
+    // Reset live candle tracking immediately on timeframe/instrument switch so stale ticks never bleed across timeframes
+    liveCandleRef.current = null;
+    activeSeriesKeyRef.current = '';
 
-    priceLinesRef.current.forEach(line => {
-      try { candleSeries.removePriceLine(line); } catch { /* ignored */ }
-    });
-    priceLinesRef.current = [];
+    const renderCandlesAndOverlays = (
+      formattedCandles: CandlestickData<Time>[],
+      quote: QuoteSnapshot | null,
+      provider: string,
+      serverTimeMs: number,
+      marketOpen: boolean,
+      isBackgroundRefresh: boolean
+    ) => {
+      if (!isMounted || !candleSeriesRef.current) return;
+      const series = candleSeriesRef.current;
+
+      if (quote) {
+        setServerQuote(quote);
+        if (quote.price && quote.price > 0) {
+          setLiveQuotePrice(quote.price);
+        }
+      }
+      if (provider) setFeedProvider(provider);
+      if (Number.isFinite(serverTimeMs) && serverTimeMs > 0) {
+        serverClockOffsetRef.current = serverTimeMs - Date.now();
+      }
+      marketOpenRef.current = marketOpen;
+
+      let displayCandles = formattedCandles.slice();
+      if (isResolved && resolvedTimestamp) {
+        try {
+          const exitUnix = Math.floor(new Date(resolvedTimestamp).getTime() / 1000);
+          const filtered = displayCandles.filter((c) => (c.time as number) <= exitUnix);
+          if (filtered.length > 0) {
+            displayCandles = filtered;
+          }
+        } catch (e) {
+          console.warn('Failed to filter post-exit candles for review chart:', e);
+        }
+      }
+
+      // Preserve user's current zoom/scroll range during silent background refreshes
+      const savedRange = isBackgroundRefresh ? chartRef.current?.timeScale().getVisibleLogicalRange() : null;
+
+      displayCandlesRef.current = displayCandles;
+      liveCandleRef.current = null;
+      series.setData(displayCandles);
+      activeSeriesKeyRef.current = seriesKey;
+
+      // Immediately reconcile the live forming candle so it never disappears on timeframe switch
+      if (!isResolved) {
+        const bestLivePrice =
+          (quote?.price && quote.price > 0 ? quote.price : 0) ||
+          (setup.current_price && Number(setup.current_price) > 0 ? Number(setup.current_price) : 0);
+        if (bestLivePrice > 0) {
+          applyLivePriceToSeries(bestLivePrice, timeframe, seriesKey);
+        }
+      }
+
+      priceLinesRef.current.forEach(line => {
+        try { series.removePriceLine(line); } catch { /* ignored */ }
+      });
+      priceLinesRef.current = [];
+
+      const lines: IPriceLine[] = [];
+      const primaryEntry = execPrice > 0 ? execPrice : (entryMid > 0 ? entryMid : ((entryLow + entryHigh) / 2));
+      const isBeStopAtEntry = primaryEntry > 0 && stopVal > 0 && Math.abs(stopVal - primaryEntry) <= priceEps;
+
+      // 1. Entry Line
+      if (!isPending && primaryEntry > 0) {
+        lines.push(series.createPriceLine({
+          price: primaryEntry,
+          color: '#f59e0b',
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: isBeStopAtEntry ? 'ENTRY / BE' : 'ENTRY',
+        }));
+      } else if (isPending && entryMid > 0) {
+        lines.push(series.createPriceLine({
+          price: entryMid,
+          color: '#f59e0b',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'PENDING',
+        }));
+      }
+
+      // 2. Initial Stop Line
+      const effectiveInitialStop = initialStopVal > 0 ? initialStopVal : stopVal;
+      const exitMatchesStop = exitPriceVal > 0 && Math.abs(exitPriceVal - effectiveInitialStop) <= priceEps;
+      if (effectiveInitialStop > 0 && !exitMatchesStop && !(isBeStopAtEntry && Math.abs(effectiveInitialStop - primaryEntry) <= priceEps)) {
+        lines.push(series.createPriceLine({
+          price: effectiveInitialStop,
+          color: '#ef4444',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: isResolved ? 'INIT SL' : 'SL',
+        }));
+      }
+
+      // 3. Trailed / Break-Even Stop Line
+      if (stopVal > 0 && Math.abs(stopVal - effectiveInitialStop) > priceEps && !isBeStopAtEntry) {
+        const exitMatchesTrailedStop = exitPriceVal > 0 && Math.abs(exitPriceVal - stopVal) <= priceEps;
+        if (!exitMatchesTrailedStop) {
+          lines.push(series.createPriceLine({
+            price: stopVal,
+            color: '#eab308',
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: isRunner ? 'BE SL' : 'TRAIL SL',
+          }));
+        }
+      }
+
+      // 4. Target 1 (TP1) Line
+      const exitMatchesTp1 = isResolved && exitPriceVal > 0 && Math.abs(exitPriceVal - tp1Val) <= priceEps;
+      if (tp1Val > 0) {
+        lines.push(series.createPriceLine({
+          price: tp1Val,
+          color: '#10b981',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: exitMatchesTp1
+            ? `EXIT TP1 +${setup.r_multiple_1 || 2.0}R`
+            : (isRunner ? `TP1 ✓ +${setup.r_multiple_1 || 2.0}R` : `TP1 +${setup.r_multiple_1 || 2.0}R`),
+        }));
+      }
+
+      // 5. Target 2 (TP2) Line
+      const exitMatchesTp2 = isResolved && exitPriceVal > 0 && tp2Val && Math.abs(exitPriceVal - tp2Val) <= priceEps;
+      if (tp2Val && tp2Val > 0) {
+        lines.push(series.createPriceLine({
+          price: tp2Val,
+          color: '#10b981',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: exitMatchesTp2
+            ? `EXIT TP2 +${setup.r_multiple_2 || 3.0}R`
+            : `TP2 +${setup.r_multiple_2 || 3.0}R`,
+        }));
+      }
+
+      // 6. Exit Price Line
+      if (exitPriceVal > 0 && isResolved && !exitMatchesTp1 && !exitMatchesTp2 && !exitMatchesStop) {
+        lines.push(series.createPriceLine({
+          price: exitPriceVal,
+          color: '#38bdf8',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'EXIT',
+        }));
+      }
+
+      priceLinesRef.current = lines;
+
+      // Candlestick Markers for Exit Point
+      const markers: SeriesMarker<Time>[] = [];
+      if (resolvedTimestamp && isResolved) {
+        try {
+          const resUnix = Math.floor(new Date(resolvedTimestamp).getTime() / 1000);
+          const closestRes =
+            findContainingCandle(displayCandles, resUnix, timeframe) ||
+            displayCandles[displayCandles.length - 1];
+          if (closestRes) {
+            const reason = (setup.outcome_type || setup.invalidation_reason || 'resolved').toUpperCase();
+            const isWin = reason.includes('TP');
+            const cleanReason = reason.replace('_HIT', '').replace('_STOP', '');
+            let exitPriceLabel = '';
+            if (exitPriceVal > 0) {
+              if (showBidAskRef.current) {
+                const { bid: exitBid, ask: exitAsk, filledSide: exitSide } = getDirectionalBidAsk(
+                  setup.instrument, exitPriceVal, isLong, false, quote || null
+                );
+                exitPriceLabel = exitSide === 'bid'
+                  ? `BID ${exitBid.toFixed(decimals)} · ASK ${exitAsk.toFixed(decimals)}`
+                  : `ASK ${exitAsk.toFixed(decimals)} · BID ${exitBid.toFixed(decimals)}`;
+              } else {
+                exitPriceLabel = formatPrice(exitPriceVal, decimals);
+              }
+            }
+            markers.push({
+              time: closestRes.time,
+              position: isWin ? 'aboveBar' : 'belowBar',
+              color: isWin ? '#10b981' : '#ef4444',
+              shape: 'circle',
+              text: exitPriceLabel ? `${cleanReason} · ${exitPriceLabel}` : cleanReason,
+              size: 2,
+            });
+          }
+        } catch {
+          // Skip malformed marker timestamps
+        }
+      }
+
+      if (markers.length > 0) {
+        markers.sort((a, b) => (a.time as number) - (b.time as number));
+        try {
+          if (!seriesMarkersRef.current) {
+            seriesMarkersRef.current = createSeriesMarkers(series, markers);
+          } else {
+            seriesMarkersRef.current.setMarkers(markers);
+          }
+        } catch (mErr) {
+          console.warn('Unable to set candle markers:', mErr);
+        }
+      } else if (seriesMarkersRef.current) {
+        try {
+          seriesMarkersRef.current.setMarkers([]);
+        } catch {
+          // Series may already be disposed
+        }
+      }
+
+      if (savedRange) {
+        try {
+          chartRef.current?.timeScale().setVisibleLogicalRange(savedRange);
+        } catch {
+          // ignore
+        }
+      } else if (lastFittedKeyRef.current !== seriesKey) {
+        chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+
+        if (isResolved && (entryTimestamp || resolvedTimestamp)) {
+          try {
+            const entryUnix = entryTimestamp ? Math.floor(new Date(entryTimestamp).getTime() / 1000) : null;
+            const exitUnix = resolvedTimestamp ? Math.floor(new Date(resolvedTimestamp).getTime() / 1000) : null;
+
+            let minIdx = -1;
+            displayCandles.forEach((c, idx) => {
+              const t = c.time as number;
+              if (entryUnix && Math.abs(t - entryUnix) < 86400) {
+                if (minIdx === -1 || idx < minIdx) minIdx = idx;
+              }
+              if (exitUnix && Math.abs(t - exitUnix) < 86400) {
+                if (minIdx === -1 || idx < minIdx) minIdx = idx;
+              }
+            });
+
+            if (minIdx !== -1) {
+              const pad = 15;
+              chartRef.current?.timeScale().setVisibleLogicalRange({
+                from: Math.max(0, minIdx - pad),
+                to: displayCandles.length - 1 + 4,
+              });
+            } else {
+              chartRef.current?.timeScale().fitContent();
+            }
+          } catch {
+            chartRef.current?.timeScale().fitContent();
+          }
+        } else {
+          // Focus live charts cleanly on the most recent ~95 bars anchored to live price action
+          const total = displayCandles.length;
+          const visibleBars = Math.min(total, 95);
+          chartRef.current?.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, total - visibleBars),
+            to: total - 1 + 6,
+          });
+        }
+
+        lastFittedKeyRef.current = seriesKey;
+      }
+
+      setLoading(false);
+      scheduleDrawZones();
+      setTimeout(() => scheduleDrawZones(), 80);
+    };
+
+    // Fast path: render immediately from client cache if available (< 3 min old)
+    const cached = CLIENT_CANDLE_CACHE.get(cacheKey);
+    const cacheAgeMs = cached ? Date.now() - cached.fetchedAt : Infinity;
+    let renderedFromCache = false;
+    if (cached && cacheAgeMs < CLIENT_CACHE_STALE_MS && cached.candles.length > 0) {
+      renderedFromCache = true;
+      setError(null);
+      renderCandlesAndOverlays(
+        cached.candles,
+        cached.quote,
+        cached.provider,
+        cached.serverTimeMs,
+        cached.marketOpen,
+        false
+      );
+      // If cache is still fresh (< 20s), skip redundant network roundtrip
+      if (cacheAgeMs < CLIENT_CACHE_FRESH_MS) {
+        return () => {
+          isMounted = false;
+          abortController.abort();
+        };
+      }
+    } else {
+      setLoading(true);
+      setError(null);
+    }
 
     let count =
-      timeframe === '1m' ? 1000 :
-      timeframe === '5m' ? 1000 :
-      timeframe === '15m' ? 800 :
-      timeframe === '1h' ? 720 :
-      timeframe === '4h' ? 500 : 365;
+      timeframe === '1m' ? 300 :
+      timeframe === '5m' ? 300 :
+      timeframe === '15m' ? 300 :
+      timeframe === '1h' ? 260 :
+      timeframe === '4h' ? 200 : 180;
     if (isResolved) {
-      count = Math.max(count, 2000);
+      count = timeframe === '1m' || timeframe === '5m' ? 800 : 600;
     }
 
     const encodedInst = encodeURIComponent(setup.instrument);
-    fetch(`${API_BASE}/api/candles/${encodedInst}?timeframe=${timeframe}&count=${count}`)
+    fetch(`${API_BASE}/api/candles/${encodedInst}?timeframe=${timeframe}&count=${count}`, {
+      signal: abortController.signal,
+    })
       .then(res => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
@@ -1618,9 +2052,6 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
           throw new Error('No candle data available for ' + setup.instrument);
         }
 
-        if (data.quote) setServerQuote(data.quote);
-        if (data.provider) setFeedProvider(data.provider);
-
         const formattedCandles: CandlestickData<Time>[] = (data.candles as RawCandle[]).map((c) => ({
           time: Math.floor(new Date(c.timestamp).getTime() / 1000) as UTCTimestamp,
           open: Number(c.open),
@@ -1629,275 +2060,120 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
           close: Number(c.close),
         }));
 
-        let displayCandles = formattedCandles;
-        if (isResolved && resolvedTimestamp) {
-          try {
-            const exitUnix = Math.floor(new Date(resolvedTimestamp).getTime() / 1000);
-            const filtered = formattedCandles.filter((c) => (c.time as number) <= exitUnix);
-            if (filtered.length > 0) {
-              displayCandles = filtered;
-            }
-          } catch (e) {
-            console.warn('Failed to filter post-exit candles for review chart:', e);
-          }
-        }
+        const serverTimeMs = typeof data.serverTimeMs === 'number' ? data.serverTimeMs : Date.now();
+        const marketOpen = data.marketOpen !== false;
+        const entry: CachedCandleEntry = {
+          candles: formattedCandles,
+          quote: data.quote || null,
+          provider: data.provider || '',
+          serverTimeMs,
+          marketOpen,
+          fetchedAt: Date.now(),
+        };
+        CLIENT_CANDLE_CACHE.set(cacheKey, entry);
 
-        displayCandlesRef.current = displayCandles;
-        candleSeries.setData(displayCandles);
-
-        const lines: IPriceLine[] = [];
-        const primaryEntry = execPrice > 0 ? execPrice : (entryMid > 0 ? entryMid : ((entryLow + entryHigh) / 2));
-        const isBeStopAtEntry = primaryEntry > 0 && stopVal > 0 && Math.abs(stopVal - primaryEntry) <= priceEps;
-
-        // 1. Entry Line
-        if (!isPending && primaryEntry > 0) {
-          lines.push(candleSeries.createPriceLine({
-            price: primaryEntry,
-            color: '#f59e0b',
-            lineWidth: 2,
-            lineStyle: LineStyle.Solid,
-            axisLabelVisible: true,
-            title: isBeStopAtEntry ? 'ENTRY / BE' : 'ENTRY',
-          }));
-        } else if (isPending && entryMid > 0) {
-          lines.push(candleSeries.createPriceLine({
-            price: entryMid,
-            color: '#f59e0b',
-            lineWidth: 2,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: 'PENDING',
-          }));
-        }
-
-        // 2. Initial Stop Line
-        const effectiveInitialStop = initialStopVal > 0 ? initialStopVal : stopVal;
-        const exitMatchesStop = exitPriceVal > 0 && Math.abs(exitPriceVal - effectiveInitialStop) <= priceEps;
-        if (effectiveInitialStop > 0 && !exitMatchesStop && !(isBeStopAtEntry && Math.abs(effectiveInitialStop - primaryEntry) <= priceEps)) {
-          lines.push(candleSeries.createPriceLine({
-            price: effectiveInitialStop,
-            color: '#ef4444',
-            lineWidth: 2,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: isResolved ? 'INIT SL' : 'SL',
-          }));
-        }
-
-        // 3. Trailed / Break-Even Stop Line
-        if (stopVal > 0 && Math.abs(stopVal - effectiveInitialStop) > priceEps && !isBeStopAtEntry) {
-          const exitMatchesTrailedStop = exitPriceVal > 0 && Math.abs(exitPriceVal - stopVal) <= priceEps;
-          if (!exitMatchesTrailedStop) {
-            lines.push(candleSeries.createPriceLine({
-              price: stopVal,
-              color: '#eab308',
-              lineWidth: 2,
-              lineStyle: LineStyle.Dashed,
-              axisLabelVisible: true,
-              title: isRunner ? 'BE SL' : 'TRAIL SL',
-            }));
-          }
-        }
-
-        // 4. Target 1 (TP1) Line
-        const exitMatchesTp1 = isResolved && exitPriceVal > 0 && Math.abs(exitPriceVal - tp1Val) <= priceEps;
-        if (tp1Val > 0) {
-          lines.push(candleSeries.createPriceLine({
-            price: tp1Val,
-            color: '#10b981',
-            lineWidth: 2,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: exitMatchesTp1
-              ? `EXIT TP1 +${setup.r_multiple_1 || 2.0}R`
-              : (isRunner ? `TP1 ✓ +${setup.r_multiple_1 || 2.0}R` : `TP1 +${setup.r_multiple_1 || 2.0}R`),
-          }));
-        }
-
-        // 5. Target 2 (TP2) Line
-        const exitMatchesTp2 = isResolved && exitPriceVal > 0 && tp2Val && Math.abs(exitPriceVal - tp2Val) <= priceEps;
-        if (tp2Val && tp2Val > 0) {
-          lines.push(candleSeries.createPriceLine({
-            price: tp2Val,
-            color: '#10b981',
-            lineWidth: 2,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: exitMatchesTp2
-              ? `EXIT TP2 +${setup.r_multiple_2 || 3.0}R`
-              : `TP2 +${setup.r_multiple_2 || 3.0}R`,
-          }));
-        }
-
-        // 6. Exit Price Line
-        if (exitPriceVal > 0 && isResolved && !exitMatchesTp1 && !exitMatchesTp2 && !exitMatchesStop) {
-          lines.push(candleSeries.createPriceLine({
-            price: exitPriceVal,
-            color: '#38bdf8',
-            lineWidth: 2,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: 'EXIT',
-          }));
-        }
-
-        priceLinesRef.current = lines;
-
-        // Candlestick Markers for Exit Point (and Entry Point if available)
-        const markers: SeriesMarker<Time>[] = [];
-        if (resolvedTimestamp && isResolved) {
-          try {
-            const resUnix = Math.floor(new Date(resolvedTimestamp).getTime() / 1000);
-            const closestRes =
-              findContainingCandle(displayCandles, resUnix, timeframe) ||
-              displayCandles[displayCandles.length - 1];
-            if (closestRes) {
-              const reason = (setup.outcome_type || setup.invalidation_reason || 'resolved').toUpperCase();
-              const isWin = reason.includes('TP');
-              const cleanReason = reason.replace('_HIT', '').replace('_STOP', '');
-              let exitPriceLabel = '';
-              if (exitPriceVal > 0) {
-                if (showBidAskRef.current) {
-                  const { bid: exitBid, ask: exitAsk, filledSide: exitSide } = getDirectionalBidAsk(
-                    setup.instrument, exitPriceVal, isLong, false, data.quote || null
-                  );
-                  exitPriceLabel = exitSide === 'bid'
-                    ? `BID ${exitBid.toFixed(decimals)} · ASK ${exitAsk.toFixed(decimals)}`
-                    : `ASK ${exitAsk.toFixed(decimals)} · BID ${exitBid.toFixed(decimals)}`;
-                } else {
-                  exitPriceLabel = formatPrice(exitPriceVal, decimals);
-                }
-              }
-              markers.push({
-                time: closestRes.time,
-                position: isWin ? 'aboveBar' : 'belowBar',
-                color: isWin ? '#10b981' : '#ef4444',
-                shape: 'circle',
-                text: exitPriceLabel ? `${cleanReason} · ${exitPriceLabel}` : cleanReason,
-                size: 2,
-              });
-            }
-          } catch {
-            // Skip malformed marker timestamps
-          }
-        }
-
-        if (markers.length > 0) {
-          markers.sort((a, b) => (a.time as number) - (b.time as number));
-          try {
-            if (!seriesMarkersRef.current) {
-              seriesMarkersRef.current = createSeriesMarkers(candleSeries, markers);
-            } else {
-              seriesMarkersRef.current.setMarkers(markers);
-            }
-          } catch (mErr) {
-            console.warn('Unable to set candle markers:', mErr);
-          }
-        } else if (seriesMarkersRef.current) {
-          try {
-            seriesMarkersRef.current.setMarkers([]);
-          } catch {
-            // Series may already be disposed
-          }
-        }
-
-        // Auto Scale to fit candles ONCE per setup + timeframe selection
-        const fitKey = `${setup.id}:${setup.instrument}:${timeframe}`;
-        if (lastFittedKeyRef.current !== fitKey) {
-          chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
-
-          if (isResolved && (entryTimestamp || resolvedTimestamp)) {
-            try {
-              const entryUnix = entryTimestamp ? Math.floor(new Date(entryTimestamp).getTime() / 1000) : null;
-              const exitUnix = resolvedTimestamp ? Math.floor(new Date(resolvedTimestamp).getTime() / 1000) : null;
-
-              let minIdx = -1;
-              displayCandles.forEach((c, idx) => {
-                const t = c.time as number;
-                if (entryUnix && Math.abs(t - entryUnix) < 86400) {
-                  if (minIdx === -1 || idx < minIdx) minIdx = idx;
-                }
-                if (exitUnix && Math.abs(t - exitUnix) < 86400) {
-                  if (minIdx === -1 || idx < minIdx) minIdx = idx;
-                }
-              });
-
-              if (minIdx !== -1) {
-                const pad = 15;
-                chartRef.current?.timeScale().setVisibleLogicalRange({
-                  from: Math.max(0, minIdx - pad),
-                  to: displayCandles.length - 1,
-                });
-              } else {
-                chartRef.current?.timeScale().fitContent();
-              }
-            } catch {
-              chartRef.current?.timeScale().fitContent();
-            }
-          } else {
-            chartRef.current?.timeScale().fitContent();
-          }
-
-          lastFittedKeyRef.current = fitKey;
-        }
-
-        setLoading(false);
-        requestAnimationFrame(() => drawZonesRef.current());
-        setTimeout(() => drawZonesRef.current(), 60);
-        setTimeout(() => drawZonesRef.current(), 250);
+        renderCandlesAndOverlays(
+          formattedCandles,
+          entry.quote,
+          entry.provider,
+          serverTimeMs,
+          marketOpen,
+          renderedFromCache
+        );
       })
       .catch(err => {
         if (!isMounted) return;
-        setError(err instanceof Error ? err.message : 'Failed to load chart data');
-        setLoading(false);
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!renderedFromCache) {
+          setError(err instanceof Error ? err.message : 'Failed to load chart data');
+          setLoading(false);
+        }
       });
 
     return () => {
       isMounted = false;
+      abortController.abort();
     };
   }, [
     setup.id, setup.instrument, setup.r_multiple_1, setup.r_multiple_2,
     setup.outcome_type, setup.invalidation_reason,
     entryLow, entryHigh, entryMid, execPrice, stopVal, initialStopVal,
     exitPriceVal, tp1Val, tp2Val, timeframe, isLong, isPending, isActive,
-    isRunner, isResolved, resolvedTimestamp, entryTimestamp, selectedTz,
-    decimals, priceEps,
+    isRunner, isResolved, resolvedTimestamp, entryTimestamp,
+    decimals, priceEps, applyLivePriceToSeries, scheduleDrawZones,
   ]);
 
-  // 3. Dynamic Real-Time Candle Drawing (Live Signals ONLY)
+  // 3a. Sync parent-pushed setup.current_price onto the active live candle
   useEffect(() => {
     if (isResolved) return;
-    if (!candleSeriesRef.current || !setup.current_price) return;
-    const histCandles = displayCandlesRef.current;
-    if (!histCandles || histCandles.length === 0) return;
-
     const curPrice = Number(setup.current_price);
-    const lastHistTime = histCandles[histCandles.length - 1].time as number;
-    const computedTime = getCurrentCandleTime(timeframe) as number;
-    const candleTime = Math.max(computedTime, lastHistTime) as UTCTimestamp;
+    if (!Number.isFinite(curPrice) || curPrice <= 0) return;
+    const seriesKey = `${setup.id}:${setup.instrument}:${timeframe}`;
+    applyLivePriceToSeries(curPrice, timeframe, seriesKey);
+  }, [setup.id, setup.instrument, setup.current_price, timeframe, isResolved, applyLivePriceToSeries]);
 
-    if (!liveCandleRef.current || (liveCandleRef.current.time as number) !== (candleTime as number)) {
-      const lastHist = histCandles[histCandles.length - 1];
-      const useHistOpen = (candleTime as number) === lastHistTime;
-      liveCandleRef.current = {
-        time: candleTime,
-        open: useHistOpen ? lastHist.open : curPrice,
-        high: useHistOpen ? Math.max(lastHist.high, curPrice) : curPrice,
-        low: useHistOpen ? Math.min(lastHist.low, curPrice) : curPrice,
-        close: curPrice,
-      };
-    } else {
-      liveCandleRef.current.high = Math.max(liveCandleRef.current.high, curPrice);
-      liveCandleRef.current.low = Math.min(liveCandleRef.current.low, curPrice);
-      liveCandleRef.current.close = curPrice;
-    }
+  // 3b. Dedicated Real-Time Live Quote Stream (1.5s Forex IC Markets ECN / 5s Futures)
+  useEffect(() => {
+    if (isResolved) return;
 
-    try {
-      candleSeriesRef.current.update(liveCandleRef.current);
-    } catch (err) {
-      console.warn('Failed to update live candle on chart:', err);
-    }
-  }, [setup.current_price, timeframe, isResolved]);
+    let isMounted = true;
+    let inFlight = false;
+    let abortCtrl: AbortController | null = null;
+    const isForex = setup.instrument.includes('/');
+    const pollIntervalMs = isForex ? 1500 : 5000;
+    const encodedInst = encodeURIComponent(setup.instrument);
+    const seriesKey = `${setup.id}:${setup.instrument}:${timeframe}`;
+
+    const fetchLiveQuote = async () => {
+      if (!isMounted || inFlight || document.hidden) return;
+      if (activeSeriesKeyRef.current !== seriesKey) return;
+
+      inFlight = true;
+      abortCtrl = new AbortController();
+      try {
+        const res = await fetch(`${API_BASE}/api/quote/${encodedInst}`, {
+          signal: abortCtrl.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!isMounted) return;
+
+        if (typeof data.serverTimeMs === 'number' && data.serverTimeMs > 0) {
+          serverClockOffsetRef.current = data.serverTimeMs - Date.now();
+        }
+        if (typeof data.marketOpen === 'boolean') {
+          marketOpenRef.current = data.marketOpen;
+        }
+        if (data.provider) {
+          setFeedProvider(data.provider);
+        }
+        if (data.quote && typeof data.quote.price === 'number' && data.quote.price > 0) {
+          setServerQuote(data.quote);
+          setLiveQuotePrice(data.quote.price);
+          applyLivePriceToSeries(data.quote.price, timeframe, seriesKey);
+        }
+      } catch {
+        // Ignore transient network / abort errors during polling
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = window.setInterval(fetchLiveQuote, pollIntervalMs);
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        fetchLiveQuote();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      isMounted = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      abortCtrl?.abort();
+    };
+  }, [setup.id, setup.instrument, timeframe, isResolved, applyLivePriceToSeries]);
 
   // 4. Dynamic Real-Time Bid & Ask Price Lines (Live Signals ONLY)
   useEffect(() => {
@@ -1915,9 +2191,11 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
 
     if (isResolved) return;
 
-    const price = currentPrice && currentPrice > 0
-      ? currentPrice
-      : (serverQuote?.price && serverQuote.price > 0 ? serverQuote.price : 0);
+    const price = liveQuotePrice > 0
+      ? liveQuotePrice
+      : (currentPrice && currentPrice > 0
+        ? currentPrice
+        : (serverQuote?.price && serverQuote.price > 0 ? serverQuote.price : 0));
 
     if (!showBidAsk || price <= 0) return;
 
@@ -1955,7 +2233,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
         askLineRef.current = null;
       }
     };
-  }, [showBidAsk, currentPrice, serverQuote, setup.instrument, timeframe, isResolved]);
+  }, [showBidAsk, liveQuotePrice, currentPrice, serverQuote, setup.instrument, timeframe, isResolved]);
 
   // 4b. Refresh exit marker label when Bid/Ask toggle changes
   useEffect(() => {
@@ -2002,35 +2280,41 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     }
   }, [showBidAsk, serverQuote, isResolved, resolvedTimestamp, exitPriceVal, isLong, decimals, timeframe, setup.instrument, setup.outcome_type, setup.invalidation_reason]);
 
-  // Sync canvas zone overlay on scroll & resize
+  // Sync canvas zone overlay on scroll & resize (rAF-throttled for 60fps zoom/pan)
   useEffect(() => {
     if (!chartRef.current) return;
     const timeScale = chartRef.current.timeScale();
 
-    drawZones();
-    timeScale.subscribeVisibleLogicalRangeChange(drawZones);
+    scheduleDrawZones();
+    timeScale.subscribeVisibleLogicalRangeChange(scheduleDrawZones);
 
-    window.addEventListener('resize', drawZones);
+    window.addEventListener('resize', scheduleDrawZones);
     let resizeObserver: ResizeObserver | null = null;
     if (chartContainerRef.current && typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        drawZones();
+        scheduleDrawZones();
       });
       resizeObserver.observe(chartContainerRef.current);
     }
 
     return () => {
-      try { timeScale.unsubscribeVisibleLogicalRangeChange(drawZones); } catch { /* ignored */ }
-      window.removeEventListener('resize', drawZones);
+      try { timeScale.unsubscribeVisibleLogicalRangeChange(scheduleDrawZones); } catch { /* ignored */ }
+      window.removeEventListener('resize', scheduleDrawZones);
       if (resizeObserver) {
         resizeObserver.disconnect();
       }
+      if (drawZonesRafRef.current !== null) {
+        cancelAnimationFrame(drawZonesRafRef.current);
+        drawZonesRafRef.current = null;
+      }
     };
-  }, [drawZones]);
+  }, [drawZones, scheduleDrawZones]);
 
-  const effectivePrice = currentPrice && currentPrice > 0
-    ? currentPrice
-    : (serverQuote?.price && serverQuote.price > 0 ? serverQuote.price : 0);
+  const effectivePrice = liveQuotePrice > 0
+    ? liveQuotePrice
+    : (currentPrice && currentPrice > 0
+      ? currentPrice
+      : (serverQuote?.price && serverQuote.price > 0 ? serverQuote.price : 0));
   const liveBidAsk = getBidAskData(setup.instrument, effectivePrice, serverQuote);
 
   const primaryEntryPrice = execPrice > 0 ? execPrice : (entryMid > 0 ? entryMid : (entryLow + entryHigh) / 2);
