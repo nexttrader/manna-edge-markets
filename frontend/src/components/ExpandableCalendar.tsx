@@ -13,6 +13,7 @@ import {
 } from '../data/macroCalendarDates';
 import {
   getAccurateRealizedR,
+  getTradeMfeR,
   estimateTradeFeeR,
   getEffectiveRealizedR,
   getTradeStyleCategory,
@@ -57,6 +58,10 @@ interface Outcome {
   tp2?: number;
   r_multiple_1?: number;
   r_multiple_2?: number;
+  mae?: number | null;
+  mfe?: number | null;
+  mae_r?: number | null;
+  mfe_r?: number | null;
   execution_price?: number;
   execution_time?: string;
   time_signaled?: string;
@@ -129,6 +134,16 @@ const CONFLUENCE_DEGREE_OPTIONS: Array<{
 ];
 
 const EXIT_PROFILE_OPTIONS: Array<{ id: ExitProfile; label: string; title: string }> = [
+  {
+    id: 'all_0_5r',
+    label: '⚡ All 0.5R',
+    title: 'Negative R:R (1:0.5) — Risk 1R to make 0.5R; wins when trade hit TP or reached >= 0.5R MFE before SL',
+  },
+  {
+    id: 'all_1_5r',
+    label: '🎯 All 1.5R',
+    title: 'Simulate closing 100% at 1.5R; wins when trade hit TP or reached >= 1.5R MFE before SL',
+  },
   {
     id: 'all_2r',
     label: '🎯 All 2R',
@@ -212,6 +227,10 @@ interface ExpandableCalendarProps {
   enableStyleToggle?: boolean;
   includeFees?: boolean;
   onToggleFees?: () => void;
+  defaultExitProfile?: ExitProfile;
+  defaultSelectedDegrees?: ConfluenceDegreeKey[];
+  defaultApplyScalpRules?: boolean;
+  defaultIncludeFees?: boolean;
 }
 
 function getOutcomeMarket(trade: Outcome): 'forex' | 'futures' {
@@ -247,21 +266,32 @@ export function ExpandableCalendar({
   enableStyleToggle = true,
   includeFees: propsIncludeFees,
   onToggleFees: propsOnToggleFees,
+  defaultExitProfile = 'all_2r',
+  defaultSelectedDegrees = ['STRONG_CONFLUENCE', 'EDGEFINDER_AGREES'],
+  defaultApplyScalpRules = true,
+  defaultIncludeFees,
 }: ExpandableCalendarProps) {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [internalMarketFilter, setInternalMarketFilter] = useState<'all' | 'forex' | 'futures'>(propsMarketFilter || 'all');
   const [styleFilter, setStyleFilter] = useState<TradingStyleFilter>('all');
-  const [exitProfile, setExitProfile] = useState<ExitProfile>('80_20');
-  const [selectedDegrees, setSelectedDegrees] = useState<ConfluenceDegreeKey[]>([
-    'STRONG_CONFLUENCE',
-    'EDGEFINDER_AGREES',
-  ]);
-  const [applyNewScalpRules, setApplyNewScalpRules] = useState<boolean>(true);
+  const [exitProfile, setExitProfile] = useState<ExitProfile>(defaultExitProfile);
+  const [selectedDegrees, setSelectedDegrees] = useState<ConfluenceDegreeKey[]>(defaultSelectedDegrees);
+  const [applyNewScalpRules, setApplyNewScalpRules] = useState<boolean>(defaultApplyScalpRules);
   const [confluenceLookup, setConfluenceLookup] = useState<Record<string, ConfluenceDegreeKey>>({});
   const [confluenceLoaded, setConfluenceLoaded] = useState<boolean>(false);
   const [internalIncludeFees, toggleInternalFees] = useFeesToggle();
-  const activeIncludeFees = propsIncludeFees !== undefined ? propsIncludeFees : internalIncludeFees;
-  const handleToggleFees = propsOnToggleFees || toggleInternalFees;
+  const [localFeesOverride, setLocalFeesOverride] = useState<boolean | undefined>(defaultIncludeFees);
+  const activeIncludeFees =
+    propsIncludeFees !== undefined
+      ? propsIncludeFees
+      : localFeesOverride !== undefined
+      ? localFeesOverride
+      : internalIncludeFees;
+  const handleToggleFees =
+    propsOnToggleFees ||
+    (localFeesOverride !== undefined
+      ? () => setLocalFeesOverride((prev) => !prev)
+      : toggleInternalFees);
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   const [selectedDayStr, setSelectedDayStr] = useState<string | null>(null);
   const [selectedReviewSetup, setSelectedReviewSetup] = useState<EdgeSetup | null>(null);
@@ -496,6 +526,9 @@ export function ExpandableCalendar({
     totalFeesR,
     forexCount,
     futuresCount,
+    activeWinsCount,
+    activeLossesCount,
+    activeWinRate,
   } = useMemo(() => {
     let fut = 0;
     let fx = 0;
@@ -506,9 +539,12 @@ export function ExpandableCalendar({
     let feesSum = 0;
     let fCount = 0;
     let futCount = 0;
+    let wins = 0;
+    let losses = 0;
     combinedOutcomes.forEach(o => {
       if (!matchesActiveStyleAndStrategy(o)) return;
       const feeR = estimateTradeFeeR(o);
+      const grossR = getAccurateRealizedR(o, exitProfile);
       const r = getEffectiveRealizedR(o, activeIncludeFees, exitProfile);
       const baseR = getEffectiveRealizedR(o, activeIncludeFees, '80_20');
       const mkt = getOutcomeMarket(o);
@@ -529,6 +565,8 @@ export function ExpandableCalendar({
       }
       if (currentMarketFilter === 'all' || mkt === currentMarketFilter) {
         feesSum += feeR;
+        if (grossR > 0.001) wins++;
+        else if (grossR < -0.001) losses++;
       }
     });
     const activeTotal =
@@ -545,6 +583,8 @@ export function ExpandableCalendar({
         : currentMarketFilter === 'futures'
         ? baseFut
         : baseFut + baseFx;
+    const evaluated = wins + losses;
+    const wr = evaluated > 0 ? Number(((wins / evaluated) * 100).toFixed(1)) : null;
 
     return {
       totalFuturesR: fut,
@@ -555,7 +595,10 @@ export function ExpandableCalendar({
       baselineDeltaR: Number((activeTotal - baseTotal).toFixed(2)),
       totalFeesR: feesSum,
       forexCount: fCount,
-      futuresCount: futCount
+      futuresCount: futCount,
+      activeWinsCount: wins,
+      activeLossesCount: losses,
+      activeWinRate: wr,
     };
   }, [combinedOutcomes, strategyFilter, activeStyleFilter, activeIncludeFees, currentMarketFilter, exitProfile, selectedDegrees, applyNewScalpRules, confluenceLookup, confluenceLoaded, hasAnyConfluenceData]);
 
@@ -932,7 +975,14 @@ export function ExpandableCalendar({
 
   const renderBaselineDelta = () => {
     if (exitProfile === '80_20') return null;
-    const modeLabel = exitProfile === 'all_2r' ? 'All 2R' : 'All 3R';
+    const modeLabel =
+      exitProfile === 'all_0_5r'
+        ? 'All 0.5R'
+        : exitProfile === 'all_1_5r'
+        ? 'All 1.5R'
+        : exitProfile === 'all_2r'
+        ? 'All 2R'
+        : 'All 3R';
     return (
       <>
         <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
@@ -1044,6 +1094,15 @@ export function ExpandableCalendar({
                     <span style={{ color: '#ccc' }}><strong className={getPnlClass(totalFuturesR)}>{formatPNLString(totalFuturesR)} ({formatCurrency(totalFuturesR)})</strong> across {futuresCount} trades</span>
                   </>
                 )}
+                {activeWinRate !== null && (
+                  <>
+                    <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
+                    <span style={{ color: '#ccc' }}>
+                      WR: <strong style={{ color: '#fbbf24' }}>{activeWinRate.toFixed(1)}%</strong>{' '}
+                      <span style={{ color: '#94a3b8', fontSize: '0.72rem' }}>({activeWinsCount}W/{activeLossesCount}L)</span>
+                    </span>
+                  </>
+                )}
                 {renderConfluenceDelta()}
                 {renderBaselineDelta()}
                 {activeIncludeFees && totalFeesR > 0 && (
@@ -1111,6 +1170,15 @@ export function ExpandableCalendar({
                 <>
                   <span className="market-split-label" style={{ color: '#fbbf24' }}>FUTURES CUMULATIVE:</span>
                   <span style={{ color: '#ccc' }}><strong className={getPnlClass(totalFuturesR)}>{formatPNLString(totalFuturesR)} ({formatCurrency(totalFuturesR)})</strong> across {futuresCount} trades</span>
+                </>
+              )}
+              {activeWinRate !== null && (
+                <>
+                  <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
+                  <span style={{ color: '#ccc' }}>
+                    WR: <strong style={{ color: '#fbbf24' }}>{activeWinRate.toFixed(1)}%</strong>{' '}
+                    <span style={{ color: '#94a3b8', fontSize: '0.72rem' }}>({activeWinsCount}W/{activeLossesCount}L)</span>
+                  </span>
                 </>
               )}
               {renderConfluenceDelta()}
@@ -1651,17 +1719,29 @@ export function ExpandableCalendar({
                               </span>
                             </div>
 
-                            {isWin && (
+                            {(isWin || grossR > 0) && (
                               <div style={{ fontSize: '0.67rem', color: '#a78bfa', background: 'rgba(167,139,250,0.1)', padding: '3px 8px', borderRadius: '4px', border: '1px solid rgba(167,139,250,0.25)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
                                 <span>
-                                  {exitProfile === 'all_2r'
+                                  {exitProfile === 'all_0_5r'
+                                    ? '⚡ All 0.5R Sim:'
+                                    : exitProfile === 'all_1_5r'
+                                    ? '🎯 All 1.5R Sim:'
+                                    : exitProfile === 'all_2r'
                                     ? '🎯 All 2R Sim:'
                                     : exitProfile === 'all_3r'
                                     ? '🚀 All 3R Sim:'
                                     : '⚡ 80/20 Scale-Out:'}
                                 </span>
                                 <strong>
-                                  {exitProfile === 'all_2r'
+                                  {exitProfile === 'all_0_5r'
+                                    ? isWin
+                                      ? `100% @ 0.50R (+0.50R)`
+                                      : `100% @ 0.50R (+0.50R) — MFE reached ${(getTradeMfeR(trade) ?? 0.5).toFixed(2)}R before SL`
+                                    : exitProfile === 'all_1_5r'
+                                    ? isWin
+                                      ? `100% @ 1.50R (+1.50R)`
+                                      : `100% @ 1.50R (+1.50R) — MFE reached ${(getTradeMfeR(trade) ?? 1.5).toFixed(2)}R before SL`
+                                    : exitProfile === 'all_2r'
                                     ? `100% @ ${r1Val}R (+${r1Val.toFixed(2)}R)`
                                     : exitProfile === 'all_3r'
                                     ? isTp2

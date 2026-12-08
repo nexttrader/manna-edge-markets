@@ -690,7 +690,15 @@ export function AssetPerformanceModal({
               </span>
               <span className="context-pill">{marketLabel}</span>
               <span className="context-pill">
-                {exitProfile === '80_20' ? '80/20 Scale' : exitProfile === 'all_2r' ? 'All @ 2R' : 'All @ 3R'}
+                {exitProfile === 'all_0_5r'
+                  ? 'All @ 0.5R'
+                  : exitProfile === 'all_1_5r'
+                  ? 'All @ 1.5R'
+                  : exitProfile === 'all_2r'
+                  ? 'All @ 2R'
+                  : exitProfile === '80_20'
+                  ? '80/20 Scale'
+                  : 'All @ 3R'}
               </span>
               <span className={`context-pill ${includeFees ? 'is-fees-on' : ''}`}>
                 {includeFees ? 'Net of Fees' : 'Gross R'}

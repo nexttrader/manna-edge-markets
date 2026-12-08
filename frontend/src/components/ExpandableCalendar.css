@@ -1075,6 +1075,20 @@ html[data-theme="light"] .asset-perf-trigger-btn:hover {
   font-weight: 800;
 }
 
+.calendar-exit-btn[data-profile="all_0_5r"][aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.3) 0%, rgba(2, 132, 199, 0.3) 100%);
+  border-color: rgba(56, 189, 248, 0.7);
+  color: #7dd3fc;
+  box-shadow: 0 0 10px rgba(14, 165, 233, 0.25);
+}
+
+.calendar-exit-btn[data-profile="all_1_5r"][aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.3) 0%, rgba(13, 148, 136, 0.3) 100%);
+  border-color: rgba(45, 212, 191, 0.7);
+  color: #5eead4;
+  box-shadow: 0 0 10px rgba(20, 184, 166, 0.25);
+}
+
 .calendar-exit-btn[data-profile="80_20"][aria-pressed="true"] {
   background: linear-gradient(135deg, rgba(139, 92, 246, 0.35) 0%, rgba(99, 102, 241, 0.35) 100%);
   border-color: rgba(167, 139, 250, 0.65);
@@ -1147,6 +1161,18 @@ html[data-theme="light"] .calendar-exit-btn {
     color: #0f172a;
     background: rgba(15, 23, 42, 0.06);
   }
+}
+
+html[data-theme="light"] .calendar-exit-btn[data-profile="all_0_5r"][aria-pressed="true"] {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(2, 132, 199, 0.55);
+  color: #075985;
+}
+
+html[data-theme="light"] .calendar-exit-btn[data-profile="all_1_5r"][aria-pressed="true"] {
+  background: rgba(20, 184, 166, 0.16);
+  border-color: rgba(13, 148, 136, 0.55);
+  color: #115e59;
 }
 
 html[data-theme="light"] .calendar-exit-btn[data-profile="80_20"][aria-pressed="true"] {

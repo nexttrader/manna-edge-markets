@@ -75,6 +75,10 @@ export interface ExclusiveAnalytics {
   resetAt: string | null;
   scope: 'since_reset' | 'all_time';
   strategyId: string;
+  dateRange?: {
+    start: string | null;
+    end: string | null;
+  };
 }
 
 export interface PhaseCount {

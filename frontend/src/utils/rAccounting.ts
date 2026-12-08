@@ -23,6 +23,37 @@ export interface TradeLike {
   stopLoss?: number;
   r_multiple_1?: number;
   r_multiple_2?: number;
+  mfe?: number | null;
+  mfe_r?: number | null;
+  mae?: number | null;
+  mae_r?: number | null;
+  metadata?: string | Record<string, unknown> | null;
+}
+
+export function getTradeMfeR(trade: TradeLike): number | null {
+  const direct = trade.mfe ?? trade.mfe_r;
+  if (direct !== undefined && direct !== null && Number.isFinite(Number(direct))) {
+    return Number(direct);
+  }
+  if (trade.metadata) {
+    let meta: Record<string, unknown> | null = null;
+    if (typeof trade.metadata === 'string' && trade.metadata.trim()) {
+      try {
+        meta = JSON.parse(trade.metadata);
+      } catch {
+        meta = null;
+      }
+    } else if (typeof trade.metadata === 'object') {
+      meta = trade.metadata;
+    }
+    if (meta) {
+      const m = meta.mfe_r ?? meta.mfe;
+      if (m !== undefined && m !== null && Number.isFinite(Number(m))) {
+        return Number(m);
+      }
+    }
+  }
+  return null;
 }
 
 export type TradingStyleFilter = 'all' | 'intraday' | 'scalp' | 'swing';
@@ -42,9 +73,14 @@ export function getTradeMarketCategory(trade: TradeLike): 'forex' | 'futures' {
   return trade.instrument && trade.instrument.includes('/') ? 'forex' : 'futures';
 }
 
-export type ExitProfile = '80_20' | 'all_2r' | 'all_3r';
+export type ExitProfile = 'all_0_5r' | 'all_1_5r' | 'all_2r' | '80_20' | 'all_3r';
 
-const EXIT_PROFILE_WEIGHTS: Record<ExitProfile, { w1: number; w2: number }> = {
+const FIXED_TARGET_PROFILES: Partial<Record<ExitProfile, number>> = {
+  all_0_5r: 0.5,
+  all_1_5r: 1.5,
+};
+
+const EXIT_PROFILE_WEIGHTS: Record<'80_20' | 'all_2r' | 'all_3r', { w1: number; w2: number }> = {
   '80_20': { w1: 0.8, w2: 0.2 },
   all_2r: { w1: 1.0, w2: 0.0 },
   all_3r: { w1: 0.0, w2: 1.0 },
@@ -52,15 +88,46 @@ const EXIT_PROFILE_WEIGHTS: Record<ExitProfile, { w1: number; w2: number }> = {
 
 /**
  * Computes realized R under the selected exit profile:
- * - '80_20' (canonical): 80% closed at r1 (2R), 20% runner closed at r2 (3R) or BE (0R)
+ * - 'all_0_5r': Risk 1R to make 0.5R (negative R:R). Wins if trade hit TP1/TP2 or recorded MFE >= 0.5R prior to exit.
+ * - 'all_1_5r': Risk 1R to make 1.5R. Wins if trade hit TP1/TP2 or recorded MFE >= 1.5R prior to exit.
  * - 'all_2r': 100% closed at r1 (2R) on any TP1/TP2 win
+ * - '80_20' (canonical): 80% closed at r1 (2R), 20% runner closed at r2 (3R) or BE (0R)
  * - 'all_3r': 100% held for r2 (3R); TP1-only trades close at BE (0R)
  */
 export function getAccurateRealizedR(trade: TradeLike, exitProfile: ExitProfile = '80_20'): number {
   const ot = String(trade.outcome_type || trade.outcomeType || trade.invalidation_reason || '').toLowerCase();
   const r1 = trade.r_multiple_1 && Number(trade.r_multiple_1) > 0 ? Number(trade.r_multiple_1) : 2.0;
   const r2 = trade.r_multiple_2 && Number(trade.r_multiple_2) > 0 ? Number(trade.r_multiple_2) : 3.0;
-  const { w1, w2 } = EXIT_PROFILE_WEIGHTS[exitProfile];
+
+  const fixedTarget = FIXED_TARGET_PROFILES[exitProfile];
+  if (fixedTarget !== undefined) {
+    const hitTp =
+      ot.includes('tp2') ||
+      ot.includes('tp1') ||
+      ot === 'tp' ||
+      ot.includes('tp_hit') ||
+      ((ot.includes('be') || ot.includes('breakeven')) && Boolean(trade.was_runner));
+    if (hitTp) {
+      return Number(fixedTarget.toFixed(2));
+    }
+    const mfeR = getTradeMfeR(trade);
+    if (mfeR !== null && mfeR >= fixedTarget) {
+      return Number(fixedTarget.toFixed(2));
+    }
+    if (ot.includes('sl') || ot.includes('stop')) {
+      return -1.0;
+    }
+    if (ot.includes('be') || ot.includes('breakeven')) {
+      return 0.0;
+    }
+    const rawFallback = trade.realized_r ?? trade.realizedR ?? trade.realized_pl;
+    if (rawFallback !== undefined && rawFallback !== null && Number.isFinite(Number(rawFallback))) {
+      return Math.max(-1.0, Math.min(fixedTarget, Number(Number(rawFallback).toFixed(2))));
+    }
+    return 0.0;
+  }
+
+  const { w1, w2 } = EXIT_PROFILE_WEIGHTS[exitProfile as '80_20' | 'all_2r' | 'all_3r'];
 
   if (ot.includes('tp2')) {
     return Number((w1 * r1 + w2 * r2).toFixed(2));

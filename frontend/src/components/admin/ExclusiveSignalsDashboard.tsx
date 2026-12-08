@@ -797,25 +797,99 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
       </div>
 
       {/* EXECUTIVE ANALYTICS BANNER */}
-      {analytics && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px', marginBottom: '20px' }}>
-          {[
-            { label: 'Active Signals',  value: analytics.activeSignals,                                color: '#34d399', icon: '⚡' },
-            { label: 'Total Generated', value: analytics.totalSignals,                                 color: '#a78bfa', icon: '📊' },
-            { label: 'Win Rate',        value: analytics.winRate        ? `${analytics.winRate}%`        : '—', color: '#fbbf24', icon: '🎯' },
-            { label: 'Net Banked R',    value: analytics.totalRMultiple ? `${analytics.totalRMultiple}R` : '0.00R', color: '#34d399', icon: '💰' },
-            { label: 'Avg MAE',         value: analytics.avgMAE         ? `${analytics.avgMAE}R`         : '—', color: '#f87171', icon: '🔻' },
-            { label: 'Avg MFE',         value: analytics.avgMFE         ? `${analytics.avgMFE}R`         : '—', color: '#10b981', icon: '🚀' },
-            { label: 'Profit Factor',   value: analytics.profitFactor   ? analytics.profitFactor         : '—', color: '#60a5fa', icon: '📈' },
-            { label: 'Avg Conviction',  value: analytics.avgConviction  ? `${analytics.avgConviction}%`  : '—', color: '#f472b6', icon: '🧠' },
-          ].map(item => (
-            <div key={item.label} style={{ background: 'rgba(15,20,40,0.8)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '14px 16px' }}>
-              <div style={{ fontSize: '0.65rem', color: '#718096', textTransform: 'uppercase', marginBottom: '6px' }}>{item.icon} {item.label}</div>
-              <div style={{ fontSize: '1.4rem', fontWeight: 900, color: item.color, fontFamily: 'monospace' }}>{item.value}</div>
+      {analytics && (() => {
+        const timestamps: number[] = [];
+        const addTs = (v?: string | null) => {
+          if (!v) return;
+          const ms = new Date(v).getTime();
+          if (Number.isFinite(ms)) timestamps.push(ms);
+        };
+        if (analytics.dateRange?.start) addTs(analytics.dateRange.start);
+        if (analytics.dateRange?.end) addTs(analytics.dateRange.end);
+        if (timestamps.length === 0) {
+          outcomes.forEach(o => { addTs(o.time_signaled || o.created_at); addTs(o.time_exited || o.execution_time); });
+          signals.forEach(s => addTs(s.created_at));
+        }
+        const minMs = timestamps.length > 0 ? Math.min(...timestamps) : null;
+        const maxMs = timestamps.length > 0 ? Math.max(...timestamps) : null;
+        const fmtShortDate = (ms: number) =>
+          new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        const spanDays = minMs !== null && maxMs !== null ? Math.max(1, Math.round((maxMs - minMs) / 86_400_000) + 1) : null;
+        const scopeTitle = analytics.scope === 'since_reset' && analytics.resetAt
+          ? `Since Reset (${fmtShortDate(new Date(analytics.resetAt).getTime())})`
+          : 'All-Time History';
+        const windowDateText = minMs !== null && maxMs !== null
+          ? `${fmtShortDate(minMs)} – ${fmtShortDate(maxMs)}${spanDays ? ` (${spanDays}d)` : ''}`
+          : 'No closed history yet';
+        const cardWindowTag = analytics.scope === 'since_reset'
+          ? `Since reset${spanDays ? ` · ${spanDays}d` : ''}`
+          : `All time${spanDays ? ` · ${spanDays}d` : ''}`;
+        const marketLabel = marketFilter === 'forex' ? 'Forex Only' : marketFilter === 'futures' ? 'Futures Only' : 'All Markets';
+
+        return (
+          <div style={{ marginBottom: '20px' }}>
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '8px',
+              marginBottom: '10px',
+              padding: '8px 14px',
+              background: 'rgba(139,92,246,0.08)',
+              border: '1px solid rgba(139,92,246,0.28)',
+              borderRadius: '10px',
+              fontSize: '0.72rem'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{
+                  background: 'rgba(139,92,246,0.22)',
+                  border: '1px solid rgba(167,139,250,0.45)',
+                  color: '#ddd6fe',
+                  borderRadius: '6px',
+                  padding: '2px 8px',
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  fontSize: '0.65rem'
+                }}>
+                  🕒 {scopeTitle}
+                </span>
+                <span style={{ color: '#e2e8f0', fontWeight: 700, fontFamily: 'monospace' }}>
+                  {windowDateText}
+                </span>
+                <span style={{ color: '#64748b' }}>•</span>
+                <span style={{ color: '#94a3b8' }}>
+                  {analytics.closedSignals} closed ({analytics.winsCount}W / {analytics.lossesCount}L) · {analytics.activeSignals} live
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#94a3b8', fontSize: '0.68rem', fontWeight: 600 }}>
+                <span>Scope: <strong style={{ color: '#c4b5fd' }}>{marketLabel}</strong></span>
+                <span style={{ color: '#475569' }}>|</span>
+                <span>Accounting: <strong style={{ color: '#cbd5e1' }}>80/20 Gross R</strong></span>
+              </div>
             </div>
-          ))}
-        </div>
-      )}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px' }}>
+              {[
+                { label: 'Active Signals',  value: analytics.activeSignals,                                color: '#34d399', icon: '⚡', window: 'Live now' },
+                { label: 'Total Generated', value: analytics.totalSignals,                                 color: '#a78bfa', icon: '📊', window: cardWindowTag },
+                { label: 'Win Rate',        value: analytics.winRate        ? `${analytics.winRate}%`        : '—', color: '#fbbf24', icon: '🎯', window: cardWindowTag },
+                { label: 'Net Banked R',    value: analytics.totalRMultiple ? `${analytics.totalRMultiple}R` : '0.00R', color: '#34d399', icon: '💰', window: cardWindowTag },
+                { label: 'Avg MAE',         value: analytics.avgMAE         ? `${analytics.avgMAE}R`         : '—', color: '#f87171', icon: '🔻', window: cardWindowTag },
+                { label: 'Avg MFE',         value: analytics.avgMFE         ? `${analytics.avgMFE}R`         : '—', color: '#10b981', icon: '🚀', window: cardWindowTag },
+                { label: 'Profit Factor',   value: analytics.profitFactor   ? analytics.profitFactor         : '—', color: '#60a5fa', icon: '📈', window: cardWindowTag },
+                { label: 'Avg Conviction',  value: analytics.avgConviction  ? `${analytics.avgConviction}%`  : '—', color: '#f472b6', icon: '🧠', window: cardWindowTag },
+              ].map(item => (
+                <div key={item.label} style={{ background: 'rgba(15,20,40,0.8)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '14px 16px' }}>
+                  <div style={{ fontSize: '0.65rem', color: '#718096', textTransform: 'uppercase', marginBottom: '6px' }}>{item.icon} {item.label}</div>
+                  <div style={{ fontSize: '1.4rem', fontWeight: 900, color: item.color, fontFamily: 'monospace' }}>{item.value}</div>
+                  <div style={{ fontSize: '0.6rem', color: '#64748b', marginTop: '4px', fontWeight: 600 }}>{item.window}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* PHASE PIPELINE */}
       <div style={{ marginBottom: '20px' }}>
@@ -1023,6 +1097,10 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
             marketFilter={marketFilter}
             onMarketFilterChange={setMarketFilter}
             enableStyleToggle={false}
+            defaultExitProfile="all_2r"
+            defaultSelectedDegrees={[]}
+            defaultApplyScalpRules={true}
+            defaultIncludeFees={true}
           />
         </div>
       )}

@@ -2412,6 +2412,8 @@ router.get('/exclusive-signals/outcomes', verifySuperAdmin, async (req: Request,
         tp2: s.tp2,
         r_multiple_1: r1,
         r_multiple_2: r2,
+        mae: s.mae !== null && s.mae !== undefined ? Number(s.mae) : (meta.mae_r !== undefined ? Number(meta.mae_r) : null),
+        mfe: s.mfe !== null && s.mfe !== undefined ? Number(s.mfe) : (meta.mfe_r !== undefined ? Number(meta.mfe_r) : null),
         execution_price: s.exit_price || meta.exit_price || (realizedR > 0 ? s.tp1 : s.stop),
         execution_time: s.resolved_at || s.created_at,
         time_signaled: s.created_at,
@@ -2759,6 +2761,15 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
       return acc;
     }, {});
 
+    const signalTimestamps = targetSignals
+      .map((s: any) => s.created_at)
+      .filter((t: any): t is string => Boolean(t))
+      .sort();
+    const dateRange = {
+      start: signalTimestamps.length > 0 ? signalTimestamps[0] : null,
+      end: signalTimestamps.length > 0 ? signalTimestamps[signalTimestamps.length - 1] : null
+    };
+
     return res.json({
       success: true,
       analytics: {
@@ -2769,6 +2780,7 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
           futures: futuresMetrics
         },
         byKillzone,
+        dateRange,
         resetAt,
         scope: resetAt && scope !== 'all_time' ? 'since_reset' : 'all_time',
         strategyId: 'elite_fractal'
