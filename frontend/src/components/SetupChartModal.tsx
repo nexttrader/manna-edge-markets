@@ -5,6 +5,7 @@ import {
   ColorType,
   LineStyle,
   CrosshairMode,
+  PriceScaleMode,
   CandlestickSeries,
   createSeriesMarkers,
   type AutoscaleInfo,
@@ -21,6 +22,7 @@ import {
 import type { EdgeSetup } from '../types';
 import { API_BASE } from '../config';
 import { formatTelegramTradeId } from '../utils/tradeId';
+import { CandleCountdownPrimitive, formatCandleCountdown } from './chart/CandleCountdownPrimitive';
 import './SetupChartModal.css';
 
 interface SetupChartModalProps {
@@ -486,18 +488,65 @@ const IconCopy = ({ copied }: { copied: boolean }) => (
   </svg>
 );
 
+const IconMagnet = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M4 2.5V8a4 4 0 0 0 8 0V2.5M4 5.5H6.5M9.5 5.5H12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const IconMeasure = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M2.5 10.5L10.5 2.5L13.5 5.5L5.5 13.5L2.5 10.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    <path d="M8.5 4.5L10 6M6.5 6.5L8 8M4.5 8.5L6 10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+  </svg>
+);
+
+const IconJumpLatest = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M4.5 4L8.5 8L4.5 12M9 4L13 8L9 12" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const TV_UP_COLOR = '#089981';
+const TV_DOWN_COLOR = '#F23645';
+
 function getChartThemePalette(theme: 'dark' | 'light') {
   const isLight = theme === 'light';
   return {
-    bg: isLight ? '#ffffff' : '#0b0f17',
-    text: isLight ? '#475569' : '#94a3b8',
-    grid: isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(148, 163, 184, 0.06)',
-    border: isLight ? '#e2e8f0' : 'rgba(148, 163, 184, 0.16)',
-    crosshair: isLight ? 'rgba(71, 85, 105, 0.5)' : 'rgba(148, 163, 184, 0.45)',
-    crosshairLabelBg: isLight ? '#1e293b' : '#334155',
-    upColor: isLight ? '#059669' : '#10b981',
-    downColor: isLight ? '#dc2626' : '#ef4444',
+    bg: isLight ? '#ffffff' : '#131722',
+    text: isLight ? '#131722' : '#b2b5be',
+    grid: isLight ? '#f0f3fa' : 'rgba(42, 46, 57, 0.55)',
+    border: isLight ? '#e0e3eb' : '#2a2e39',
+    crosshair: isLight ? '#9598a1' : '#758696',
+    crosshairLabelBg: isLight ? '#131722' : '#363a45',
+    upColor: TV_UP_COLOR,
+    downColor: TV_DOWN_COLOR,
   };
+}
+
+function formatDurationShort(sec: number): string {
+  const abs = Math.abs(Math.round(sec));
+  if (abs < 60) return `${abs}s`;
+  const mins = Math.floor(abs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hrs < 24) return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  const remHrs = hrs % 24;
+  return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`;
+}
+
+interface MeasurePoint {
+  time: number;
+  price: number;
+  barIndex: number;
+}
+
+interface MeasureRange {
+  start: MeasurePoint;
+  end: MeasurePoint;
+  locked: boolean;
 }
 
 interface CrosshairOhlc {
@@ -505,6 +554,8 @@ interface CrosshairOhlc {
   high: number;
   low: number;
   close: number;
+  change: number;
+  changePct: number;
   timeStr: string;
   isUp: boolean;
 }
@@ -527,6 +578,9 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
   const lastFittedKeyRef = useRef<string | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCandleRef = useRef<CandlestickData<Time> | null>(null);
+  const countdownPrimitiveRef = useRef<CandleCountdownPrimitive | null>(null);
+  const measureRangeRef = useRef<MeasureRange | null>(null);
+  const measureModeRef = useRef<boolean>(false);
   const activeSeriesKeyRef = useRef<string>('');
   const serverClockOffsetRef = useRef<number>(0);
   const marketOpenRef = useRef<boolean>(true);
@@ -566,6 +620,20 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
   const [error, setError] = useState<string | null>(null);
   const [liveStatusMsg, setLiveStatusMsg] = useState('');
   const [crosshairOhlc, setCrosshairOhlc] = useState<CrosshairOhlc | null>(null);
+  const [latestBarOhlc, setLatestBarOhlc] = useState<CrosshairOhlc | null>(null);
+  const [magnetMode, setMagnetMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('manna_chart_magnet') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [measureMode, setMeasureMode] = useState<boolean>(false);
+  const [scaleMode, setScaleMode] = useState<'normal' | 'log' | 'percent'>('normal');
+  const [autoScaleEnabled, setAutoScaleEnabled] = useState<boolean>(true);
+  const [isScrolledBack, setIsScrolledBack] = useState<boolean>(false);
+  const [countdownText, setCountdownText] = useState<string>('');
+  const [clockText, setClockText] = useState<string>('');
 
   const [selectedTz, setSelectedTz] = useState<string>(() => {
     return localStorage.getItem('manna_chart_timezone') || 'America/New_York';
@@ -725,6 +793,85 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
   useEffect(() => {
     showBidAskRef.current = showBidAsk;
   }, [showBidAsk]);
+
+  useEffect(() => {
+    measureModeRef.current = measureMode;
+    if (!measureMode) {
+      measureRangeRef.current = null;
+      drawZonesRef.current();
+    }
+  }, [measureMode]);
+
+  const toggleMagnet = useCallback(() => {
+    setMagnetMode(prev => {
+      const next = !prev;
+      safeStorageSet('manna_chart_magnet', String(next));
+      announce(next ? 'Magnet crosshair enabled' : 'Magnet crosshair disabled');
+      return next;
+    });
+  }, [announce]);
+
+  const toggleMeasure = useCallback(() => {
+    setMeasureMode(prev => {
+      const next = !prev;
+      if (!next) {
+        measureRangeRef.current = null;
+      }
+      announce(next ? 'Measure tool active — click two points on chart' : 'Measure tool cleared');
+      return next;
+    });
+  }, [announce]);
+
+  const handleScrollToRealTime = useCallback(() => {
+    if (!chartRef.current) return;
+    chartRef.current.timeScale().scrollToRealTime();
+    setIsScrolledBack(false);
+  }, []);
+
+  const handleResetView = useCallback(() => {
+    if (!chartRef.current) return;
+    const total = displayCandlesRef.current.length;
+    setAutoScaleEnabled(true);
+    setScaleMode('normal');
+    chartRef.current.priceScale('right').applyOptions({
+      autoScale: true,
+      mode: PriceScaleMode.Normal,
+    });
+    if (total > 0) {
+      const visibleBars = Math.min(total, 95);
+      chartRef.current.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, total - visibleBars),
+        to: total - 1 + 8,
+      });
+    } else {
+      chartRef.current.timeScale().fitContent();
+    }
+    setIsScrolledBack(false);
+    announce('Chart reset to default view');
+  }, [announce]);
+
+  const toggleScaleMode = useCallback((mode: 'log' | 'percent') => {
+    setScaleMode(prev => {
+      const next = prev === mode ? 'normal' : mode;
+      chartRef.current?.priceScale('right').applyOptions({
+        mode:
+          next === 'log'
+            ? PriceScaleMode.Logarithmic
+            : next === 'percent'
+              ? PriceScaleMode.Percentage
+              : PriceScaleMode.Normal,
+      });
+      return next;
+    });
+  }, []);
+
+  const toggleAutoScale = useCallback(() => {
+    setAutoScaleEnabled(prev => {
+      const next = !prev;
+      chartRef.current?.priceScale('right').applyOptions({ autoScale: next });
+      return next;
+    });
+  }, []);
 
   const handleZoom = (zoomIn: boolean) => {
     if (!chartRef.current) return;
@@ -1254,6 +1401,88 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
         // Ignore unparseable resolved timestamp
       }
     }
+
+    // 4. Draw TradingView-style Price & Date Range Measure Overlay
+    const mRange = measureRangeRef.current;
+    if (mRange) {
+      const x1 = getCandleX(mRange.start.time);
+      const x2 = getCandleX(mRange.end.time);
+      const y1 = getY(mRange.start.price);
+      const y2 = getY(mRange.end.price);
+
+      if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) {
+        const priceDelta = mRange.end.price - mRange.start.price;
+        const pctDelta = mRange.start.price > 0 ? (priceDelta / mRange.start.price) * 100 : 0;
+        const isPos = priceDelta >= 0;
+        const accent = isPos ? '#2962ff' : '#f23645';
+        const fill = isPos ? 'rgba(41, 98, 255, 0.16)' : 'rgba(242, 54, 69, 0.16)';
+
+        const boxLeft = Math.min(x1, x2);
+        const boxTop = Math.min(y1, y2);
+        const boxW = Math.max(2, Math.abs(x2 - x1));
+        const boxH = Math.max(2, Math.abs(y2 - y1));
+
+        ctx.save();
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1;
+        ctx.fillRect(boxLeft, boxTop, boxW, boxH);
+        ctx.strokeRect(boxLeft, boxTop, boxW, boxH);
+
+        // Center directional guides (TradingView style)
+        const midX = boxLeft + boxW / 2;
+        const midY = boxTop + boxH / 2;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(boxLeft, midY);
+        ctx.lineTo(boxLeft + boxW, midY);
+        ctx.moveTo(midX, boxTop);
+        ctx.lineTo(midX, boxTop + boxH);
+        ctx.stroke();
+        ctx.restore();
+
+        // Compute TradingView pips / points + bar count + duration
+        const isFx = setup.instrument.includes('/');
+        const isJpy = setup.instrument.toUpperCase().includes('JPY');
+        const pipSize = isFx ? (isJpy ? 0.01 : 0.0001) : 1;
+        const unitsDelta = priceDelta / pipSize;
+        const unitLabel = isFx ? 'pips' : 'pts';
+        const sign = priceDelta >= 0 ? '+' : '';
+        const barsCount = Math.abs(mRange.end.barIndex - mRange.start.barIndex);
+        const durationStr = formatDurationShort(mRange.end.time - mRange.start.time);
+
+        const line1 = `${sign}${priceDelta.toFixed(decimals)} (${sign}${pctDelta.toFixed(2)}%)  ${sign}${unitsDelta.toFixed(isFx ? 1 : decimals)} ${unitLabel}`;
+        const line2 = `${barsCount} ${barsCount === 1 ? 'bar' : 'bars'}, ${durationStr}`;
+
+        ctx.save();
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        const w1 = ctx.measureText(line1).width;
+        const w2 = ctx.measureText(line2).width;
+        const cardW = Math.max(w1, w2) + 20;
+        const cardH = 38;
+        const cardX = Math.max(8, Math.min(plotRightEdge - cardW - 8, midX - cardW / 2));
+        const preferTop = isPos ? boxTop - cardH - 8 : boxTop + boxH + 8;
+        const cardY = Math.max(8, Math.min(height - cardH - 28, preferTop));
+
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(cardX, cardY, cardW, cardH, 4);
+        } else {
+          ctx.rect(cardX, cardY, cardW, cardH);
+        }
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(line1, cardX + cardW / 2, cardY + 13);
+        ctx.font = '500 10px "JetBrains Mono", monospace';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.fillText(line2, cardX + cardW / 2, cardY + 27);
+        ctx.restore();
+      }
+    }
   }, [
     isMannaSnd, entryLow, entryHigh, entryMid, entryTfLabel, contextTfLabel, timeframe,
     isLong, isResolved, isPending, metadata, actualEntryTimestamp, signalCreatedTimestamp,
@@ -1279,10 +1508,20 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     const handleClose = () => {
       onCloseRef.current();
     };
+    const handleCancel = (e: Event) => {
+      if (measureModeRef.current || measureRangeRef.current) {
+        e.preventDefault();
+        measureRangeRef.current = null;
+        setMeasureMode(false);
+        drawZonesRef.current();
+      }
+    };
     dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('cancel', handleCancel);
 
     return () => {
       dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
       if (dialog.open) {
         dialog.close();
       }
@@ -1451,6 +1690,10 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
       borderDownColor: palette.downColor,
       wickUpColor: palette.upColor,
       wickDownColor: palette.downColor,
+      lastValueVisible: true,
+      priceLineVisible: true,
+      priceLineStyle: LineStyle.Dotted,
+      priceLineWidth: 1,
       autoscaleInfoProvider: (original: () => AutoscaleInfo | null): AutoscaleInfo | null => {
         const res = original();
         if (!fitLevelsModeRef.current) {
@@ -1476,7 +1719,33 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
       },
     });
 
+    const countdownPrimitive = new CandleCountdownPrimitive();
+    candleSeries.attachPrimitive(countdownPrimitive);
+    countdownPrimitiveRef.current = countdownPrimitive;
+
+    const resolveMeasurePoint = (param: MouseEventParams<Time>): MeasurePoint | null => {
+      if (!param.point || !param.time) return null;
+      const price = candleSeries.coordinateToPrice(param.point.y);
+      if (price === null || !Number.isFinite(price)) return null;
+      const t = param.time as number;
+      const candles = displayCandlesRef.current;
+      let barIndex = candles.findIndex((c) => (c.time as number) === t);
+      if (barIndex === -1 && candles.length > 0) {
+        barIndex = candles.length - 1;
+      }
+      return { time: t, price: Number(price), barIndex: Math.max(0, barIndex) };
+    };
+
     const handleCrosshairMove = (param: MouseEventParams<Time>) => {
+      // Live preview update for TradingView Measure tool
+      if (measureModeRef.current && measureRangeRef.current && !measureRangeRef.current.locked) {
+        const pt = resolveMeasurePoint(param);
+        if (pt) {
+          measureRangeRef.current = { ...measureRangeRef.current, end: pt };
+          drawZonesRef.current();
+        }
+      }
+
       if (!param || !param.time || !param.seriesData) {
         setCrosshairOhlc(null);
         return;
@@ -1501,17 +1770,35 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
       } catch {
         timeStr = '';
       }
+      const change = bar.close - bar.open;
+      const changePct = bar.open > 0 ? (change / bar.open) * 100 : 0;
       setCrosshairOhlc({
         open: bar.open,
         high: bar.high,
         low: bar.low,
         close: bar.close,
+        change,
+        changePct,
         timeStr,
         isUp: bar.close >= bar.open,
       });
     };
 
+    const handleChartClick = (param: MouseEventParams<Time>) => {
+      if (!measureModeRef.current) return;
+      const pt = resolveMeasurePoint(param);
+      if (!pt) return;
+
+      if (!measureRangeRef.current || measureRangeRef.current.locked) {
+        measureRangeRef.current = { start: pt, end: pt, locked: false };
+      } else {
+        measureRangeRef.current = { ...measureRangeRef.current, end: pt, locked: true };
+      }
+      drawZonesRef.current();
+    };
+
     chart.subscribeCrosshairMove(handleCrosshairMove);
+    chart.subscribeClick(handleChartClick);
 
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
@@ -1537,6 +1824,9 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
 
     return () => {
       try { chart.unsubscribeCrosshairMove(handleCrosshairMove); } catch { /* ignored */ }
+      try { chart.unsubscribeClick(handleChartClick); } catch { /* ignored */ }
+      try { candleSeries.detachPrimitive(countdownPrimitive); } catch { /* ignored */ }
+      countdownPrimitiveRef.current = null;
       window.removeEventListener('resize', handleResize);
       if (resizeObserver) {
         resizeObserver.disconnect();
@@ -1645,6 +1935,141 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     });
   }, [selectedTz]);
 
+  // Dynamically toggle TradingView Magnet Crosshair mode
+  useEffect(() => {
+    if (!chartRef.current) return;
+    chartRef.current.applyOptions({
+      crosshair: {
+        mode: magnetMode ? CrosshairMode.Magnet : CrosshairMode.Normal,
+      },
+    });
+  }, [magnetMode]);
+
+  const syncCountdownAndLatestBar = useCallback(
+    (tf: ChartTimeframe) => {
+      const candles = displayCandlesRef.current;
+      const latest = liveCandleRef.current || (candles.length > 0 ? candles[candles.length - 1] : null);
+
+      if (latest) {
+        const change = latest.close - latest.open;
+        const changePct = latest.open > 0 ? (change / latest.open) * 100 : 0;
+        const tz = getEffectiveTimezone(selectedTz);
+        let timeStr = '';
+        try {
+          const d = new Date((latest.time as number) * 1000);
+          timeStr = d.toLocaleString('en-US', {
+            timeZone: tz,
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          });
+        } catch {
+          timeStr = '';
+        }
+        setLatestBarOhlc({
+          open: latest.open,
+          high: latest.high,
+          low: latest.low,
+          close: latest.close,
+          change,
+          changePct,
+          timeStr,
+          isUp: latest.close >= latest.open,
+        });
+      }
+
+      if (isResolved || !latest || !countdownPrimitiveRef.current) {
+        countdownPrimitiveRef.current?.setState({ visible: false });
+        setCountdownText('');
+        return;
+      }
+
+      const tfSec = getTimeframeSeconds(tf);
+      const serverNowMs = Date.now() + serverClockOffsetRef.current;
+      const nowSec = Math.floor(serverNowMs / 1000);
+      const nextCloseSec = (Math.floor(nowSec / tfSec) + 1) * tfSec;
+      const remainingSec = Math.max(0, nextCloseSec - nowSec);
+      const text = marketOpenRef.current ? formatCandleCountdown(remainingSec) : 'CLOSED';
+      const isUp = latest.close >= latest.open;
+      const backColor = marketOpenRef.current
+        ? (isUp ? TV_UP_COLOR : TV_DOWN_COLOR)
+        : '#434651';
+
+      setCountdownText(text);
+      countdownPrimitiveRef.current.setState({
+        visible: true,
+        price: latest.close,
+        text,
+        backColor,
+        textColor: '#ffffff',
+      });
+    },
+    [isResolved, selectedTz]
+  );
+
+  // 1-second TradingView Bar-Close Countdown & Live Status Clock ticker
+  useEffect(() => {
+    const tickClock = () => {
+      const serverNowMs = Date.now() + serverClockOffsetRef.current;
+      setClockText(formatTzTime(Math.floor(serverNowMs / 1000), selectedTz, true));
+      syncCountdownAndLatestBar(timeframe);
+    };
+
+    tickClock();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        tickClock();
+      }
+    }, 1000);
+
+    const handleVis = () => {
+      if (!document.hidden) tickClock();
+    };
+    document.addEventListener('visibilitychange', handleVis);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVis);
+    };
+  }, [timeframe, selectedTz, syncCountdownAndLatestBar]);
+
+  // TradingView-style keyboard shortcuts (+ / - zoom, M magnet, B bid/ask, Shift+M measure, Alt+R reset)
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey) return;
+
+      if (e.altKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        handleResetView();
+      } else if (e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        toggleMeasure();
+      } else if (!e.shiftKey && !e.altKey) {
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          handleZoom(true);
+        } else if (e.key === '-') {
+          e.preventDefault();
+          handleZoom(false);
+        } else if (e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          toggleMagnet();
+        } else if (e.key.toLowerCase() === 'b') {
+          e.preventDefault();
+          toggleBidAsk();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [handleResetView, toggleMagnet, toggleMeasure]);
+
   const scheduleDrawZones = useCallback(() => {
     if (drawZonesRafRef.current !== null) return;
     drawZonesRafRef.current = requestAnimationFrame(() => {
@@ -1710,12 +2135,13 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
         } else if (targetTimeNum > lastHistTime) {
           histCandles.push(liveCandleRef.current);
         }
+        syncCountdownAndLatestBar(tf);
         scheduleDrawZones();
       } catch {
         // Series may be transitioning or disposed
       }
     },
-    [isResolved, scheduleDrawZones]
+    [isResolved, scheduleDrawZones, syncCountdownAndLatestBar]
   );
 
   // 2. Fetch candles (with instant client cache + AbortController) and draw price lines
@@ -1784,6 +2210,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
           applyLivePriceToSeries(bestLivePrice, timeframe, seriesKey);
         }
       }
+      syncCountdownAndLatestBar(timeframe);
 
       priceLinesRef.current.forEach(line => {
         try { series.removePriceLine(line); } catch { /* ignored */ }
@@ -2100,7 +2527,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     entryLow, entryHigh, entryMid, execPrice, stopVal, initialStopVal,
     exitPriceVal, tp1Val, tp2Val, timeframe, isLong, isPending, isActive,
     isRunner, isResolved, resolvedTimestamp, entryTimestamp,
-    decimals, priceEps, applyLivePriceToSeries, scheduleDrawZones,
+    decimals, priceEps, applyLivePriceToSeries, scheduleDrawZones, syncCountdownAndLatestBar,
   ]);
 
   // 3a. Sync parent-pushed setup.current_price onto the active live candle
@@ -2280,13 +2707,23 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     }
   }, [showBidAsk, serverQuote, isResolved, resolvedTimestamp, exitPriceVal, isLong, decimals, timeframe, setup.instrument, setup.outcome_type, setup.invalidation_reason]);
 
-  // Sync canvas zone overlay on scroll & resize (rAF-throttled for 60fps zoom/pan)
+  // Sync canvas zone overlay & Jump-to-Latest indicator on scroll & resize (rAF-throttled for 60fps zoom/pan)
   useEffect(() => {
     if (!chartRef.current) return;
     const timeScale = chartRef.current.timeScale();
 
+    const handleLogicalRangeChange = () => {
+      scheduleDrawZones();
+      const range = timeScale.getVisibleLogicalRange();
+      const total = displayCandlesRef.current.length;
+      if (range && total > 0) {
+        const scrolledAway = range.to < total - 5;
+        setIsScrolledBack(prev => (prev === scrolledAway ? prev : scrolledAway));
+      }
+    };
+
     scheduleDrawZones();
-    timeScale.subscribeVisibleLogicalRangeChange(scheduleDrawZones);
+    timeScale.subscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
 
     window.addEventListener('resize', scheduleDrawZones);
     let resizeObserver: ResizeObserver | null = null;
@@ -2298,7 +2735,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
     }
 
     return () => {
-      try { timeScale.unsubscribeVisibleLogicalRangeChange(scheduleDrawZones); } catch { /* ignored */ }
+      try { timeScale.unsubscribeVisibleLogicalRangeChange(handleLogicalRangeChange); } catch { /* ignored */ }
       window.removeEventListener('resize', scheduleDrawZones);
       if (resizeObserver) {
         resizeObserver.disconnect();
@@ -2484,17 +2921,39 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
 
             <span role="separator" aria-orientation="vertical" className="toolbar-sep" />
 
-            <button
-              type="button"
-              className="bid-ask-toggle-btn"
-              aria-pressed={showBidAsk}
-              onClick={toggleBidAsk}
-              title={showBidAsk ? 'Hide Bid & Ask lines' : 'Show Bid & Ask lines on chart'}
-            >
-              <IconBidAsk />
-              <span>Bid / Ask</span>
-              <span className="toggle-pill">{showBidAsk ? 'ON' : 'OFF'}</span>
-            </button>
+            <div role="group" aria-label="TradingView chart tools" className="tv-tools-group">
+              <button
+                type="button"
+                className="tv-tool-btn"
+                aria-pressed={magnetMode}
+                onClick={toggleMagnet}
+                title={magnetMode ? 'Magnet Crosshair ON (M)' : 'Snap crosshair to OHLC (M)'}
+              >
+                <IconMagnet />
+                <span>Magnet</span>
+              </button>
+              <button
+                type="button"
+                className="tv-tool-btn"
+                aria-pressed={measureMode}
+                onClick={toggleMeasure}
+                title={measureMode ? 'Measure Active — Click two points (ESC to clear)' : 'Measure price & bar range (Shift+M)'}
+              >
+                <IconMeasure />
+                <span>Measure</span>
+              </button>
+              <button
+                type="button"
+                className="bid-ask-toggle-btn"
+                aria-pressed={showBidAsk}
+                onClick={toggleBidAsk}
+                title={showBidAsk ? 'Hide Bid & Ask lines (B)' : 'Show Bid & Ask lines on chart (B)'}
+              >
+                <IconBidAsk />
+                <span>Bid / Ask</span>
+                <span className="toggle-pill">{showBidAsk ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="toolbar-right">
@@ -2517,7 +2976,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
               </div>
             )}
             <span className="chart-shortcuts-hint">
-              Scroll zoom · Drag pan · ESC close
+              Scroll zoom · M magnet · Shift+M measure · Alt+R reset
             </span>
           </div>
         </div>
@@ -2657,11 +3116,11 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
               </div>
             )}
 
-            {currentPrice > 0 && (
+            {effectivePrice > 0 && (
               <div className="level-metric live">
                 <span className="metric-dot" aria-hidden="true" />
                 <span className="metric-label">LIVE PRICE</span>
-                <span className="metric-value">{formatPrice(currentPrice, decimals)}</span>
+                <span className="metric-value">{formatPrice(effectivePrice, decimals)}</span>
               </div>
             )}
           </div>
@@ -2702,25 +3161,45 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
         )}
 
         {/* Chart Canvas Viewport */}
-        <div id={chartContainerId} className="chart-container-wrapper">
-          {/* Non-blocking OHLC Crosshair HUD (TradingView style) */}
-          {crosshairOhlc && !loading && !error && (
-            <div className="chart-ohlc-hud" aria-hidden="true">
-              <span className="ohlc-time">{crosshairOhlc.timeStr}</span>
-              <span className="ohlc-pair">
-                <span>O</span><strong className={crosshairOhlc.isUp ? 'up' : 'down'}>{crosshairOhlc.open.toFixed(decimals)}</strong>
-              </span>
-              <span className="ohlc-pair">
-                <span>H</span><strong className={crosshairOhlc.isUp ? 'up' : 'down'}>{crosshairOhlc.high.toFixed(decimals)}</strong>
-              </span>
-              <span className="ohlc-pair">
-                <span>L</span><strong className={crosshairOhlc.isUp ? 'up' : 'down'}>{crosshairOhlc.low.toFixed(decimals)}</strong>
-              </span>
-              <span className="ohlc-pair">
-                <span>C</span><strong className={crosshairOhlc.isUp ? 'up' : 'down'}>{crosshairOhlc.close.toFixed(decimals)}</strong>
-              </span>
-            </div>
-          )}
+        <div
+          id={chartContainerId}
+          className={`chart-container-wrapper${measureMode ? ' is-measuring' : ''}`}
+        >
+          {/* Always-On TradingView Top-Left Status Legend (live bar by default, hover bar on crosshair) */}
+          {!loading && !error && (crosshairOhlc || latestBarOhlc) && (() => {
+            const hud = (crosshairOhlc || latestBarOhlc)!;
+            const sign = hud.change >= 0 ? '+' : '';
+            return (
+              <div className="chart-ohlc-hud tv-legend-hud" aria-hidden="true">
+                <span className="tv-legend-symbol">
+                  <strong>{setup.instrument}</strong>
+                  <span className="tv-legend-sep">·</span>
+                  <span>{timeframe.toUpperCase()}</span>
+                  <span className="tv-legend-sep">·</span>
+                  <span className="tv-legend-feed">{feedProvider || (setup.instrument.includes('/') ? 'IC MARKETS' : 'FUTURES')}</span>
+                </span>
+                {!isResolved && (
+                  <span className={`tv-market-dot ${marketOpenRef.current ? 'open' : 'closed'}`} />
+                )}
+                {crosshairOhlc && <span className="ohlc-time">{hud.timeStr}</span>}
+                <span className="ohlc-pair">
+                  <span>O</span><strong className={hud.isUp ? 'up' : 'down'}>{hud.open.toFixed(decimals)}</strong>
+                </span>
+                <span className="ohlc-pair">
+                  <span>H</span><strong className={hud.isUp ? 'up' : 'down'}>{hud.high.toFixed(decimals)}</strong>
+                </span>
+                <span className="ohlc-pair">
+                  <span>L</span><strong className={hud.isUp ? 'up' : 'down'}>{hud.low.toFixed(decimals)}</strong>
+                </span>
+                <span className="ohlc-pair">
+                  <span>C</span><strong className={hud.isUp ? 'up' : 'down'}>{hud.close.toFixed(decimals)}</strong>
+                </span>
+                <span className={`tv-legend-delta ${hud.isUp ? 'up' : 'down'}`}>
+                  {sign}{hud.change.toFixed(decimals)} ({sign}{hud.changePct.toFixed(2)}%)
+                </span>
+              </div>
+            );
+          })()}
 
           {loading && (
             <div className="chart-overlay-loader" role="status">
@@ -2733,9 +3212,94 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({ setup, onClose
               Unable to load live candles: {error}
             </div>
           )}
+
+          {/* Floating TradingView "Jump to Realtime" button when panned into history */}
+          {isScrolledBack && !loading && !error && (
+            <button
+              type="button"
+              className="tv-jump-latest-btn"
+              onClick={handleScrollToRealTime}
+              title="Jump to latest candle"
+              aria-label="Jump to latest candle"
+            >
+              <IconJumpLatest />
+            </button>
+          )}
+
           <div ref={chartContainerRef} className="chart-canvas-container" />
           <canvas ref={overlayCanvasRef} className="zone-overlay-canvas" />
         </div>
+
+        {/* TradingView-style Bottom Status & Price-Scale Footer */}
+        <footer className="tv-chart-footer" aria-label="Chart status and scale controls">
+          <div className="tv-footer-left">
+            {measureMode ? (
+              <span className="tv-measure-hint">
+                MEASURE ACTIVE — Click start &amp; end points on chart · Press ESC to clear
+              </span>
+            ) : (
+              <span className="tv-footer-meta">
+                {setup.instrument} · {timeframe.toUpperCase()} · {feedProvider || (setup.instrument.includes('/') ? 'IC MARKETS RAW ECN' : 'FUTURES')}
+              </span>
+            )}
+          </div>
+
+          <div className="tv-footer-right">
+            {!isResolved && countdownText && (
+              <span
+                className={`tv-footer-countdown ${latestBarOhlc?.isUp === false ? 'down' : 'up'}`}
+                title="Time remaining until current candle closes"
+              >
+                <span className="tv-countdown-label">BAR CLOSE</span>
+                <strong>{countdownText}</strong>
+              </span>
+            )}
+
+            <span className="tv-footer-clock" title="Live chart clock in selected timezone">
+              {clockText || '--:--:--'} ({getTimezoneBadge(selectedTz)})
+            </span>
+
+            <span className="tv-footer-sep" aria-hidden="true" />
+
+            <div className="tv-scale-modes" role="group" aria-label="Price scale modes">
+              <button
+                type="button"
+                className="tv-scale-btn"
+                aria-pressed={scaleMode === 'percent'}
+                onClick={() => toggleScaleMode('percent')}
+                title="Toggle Percentage Price Scale"
+              >
+                %
+              </button>
+              <button
+                type="button"
+                className="tv-scale-btn"
+                aria-pressed={scaleMode === 'log'}
+                onClick={() => toggleScaleMode('log')}
+                title="Toggle Logarithmic Price Scale"
+              >
+                log
+              </button>
+              <button
+                type="button"
+                className="tv-scale-btn"
+                aria-pressed={autoScaleEnabled}
+                onClick={toggleAutoScale}
+                title="Toggle Auto-Fit Price Axis"
+              >
+                auto
+              </button>
+              <button
+                type="button"
+                className="tv-scale-btn"
+                onClick={handleResetView}
+                title="Reset Chart View (Alt+R)"
+              >
+                reset
+              </button>
+            </div>
+          </div>
+        </footer>
       </div>
     </dialog>,
     document.body
