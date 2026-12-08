@@ -1,7 +1,9 @@
 import type {
   ISeriesApi,
   ISeriesPrimitive,
-  ISeriesPrimitiveAxisView,
+  IPrimitivePaneRenderer,
+  IPrimitivePaneView,
+  PrimitivePaneViewZOrder,
   SeriesAttachedParameter,
   Time,
 } from 'lightweight-charts';
@@ -9,102 +11,163 @@ import type {
 export interface CandleCountdownState {
   visible: boolean;
   price: number;
-  text: string;
+  priceText: string;
+  countdownText: string;
+  showCountdown: boolean;
   backColor: string;
   textColor: string;
 }
 
 /**
- * Formats seconds remaining until candle close in TradingView style:
- * - < 1 hour:  MM:SS (e.g. 04:32)
- * - >= 1 hour: HH:MM:SS (e.g. 03:12:45)
+ * Formats seconds remaining until candle close in TradingView / TradersLab style:
+ * - >= 1 day:  Xd HH:MM
+ * - >= 1 hour: H:MM:SS
+ * - < 1 hour:  MM:SS
  */
 export function formatCandleCountdown(remainingSec: number): string {
-  const clamped = Math.max(0, Math.floor(remainingSec));
-  const hours = Math.floor(clamped / 3600);
-  const minutes = Math.floor((clamped % 3600) / 60);
-  const seconds = clamped % 60;
+  const s = Math.max(0, Math.floor(remainingSec));
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const seconds = s % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
+
+  if (days > 0) {
+    return `${days}d ${pad(hours)}:${pad(minutes)}`;
+  }
   if (hours > 0) {
-    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+    return `${hours}:${pad(minutes)}:${pad(seconds)}`;
   }
   return `${pad(minutes)}:${pad(seconds)}`;
 }
 
-class CountdownPriceAxisView implements ISeriesPrimitiveAxisView {
-  private _source: CandleCountdownPrimitive;
+class PriceAxisCountdownPaneRenderer implements IPrimitivePaneRenderer {
+  private readonly _source: CandleCountdownPrimitive;
 
   constructor(source: CandleCountdownPrimitive) {
     this._source = source;
   }
 
-  coordinate(): number {
-    // Return a large negative value so automatic placement of unfixed axis labels
-    // does not leave blank gaps, while fixedCoordinate positions our badge directly
-    // underneath the native live-price pill.
-    return -10000;
+  draw(target: {
+    useMediaCoordinateSpace: (
+      callback: (scope: {
+        context: CanvasRenderingContext2D;
+        mediaSize: { width: number; height: number };
+      }) => void
+    ) => void;
+  }): void {
+    if (typeof target?.useMediaCoordinateSpace !== 'function') return;
+
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const state = this._source.state;
+      const series = this._source.getSeries();
+      if (!state.visible || !series) return;
+      if (!Number.isFinite(state.price) || state.price <= 0) return;
+
+      const y = series.priceToCoordinate(state.price);
+      if (y === null || !Number.isFinite(y)) return;
+      if (y < -30 || y > mediaSize.height + 30) return;
+
+      const showCountdown = state.showCountdown && state.countdownText.length > 0;
+      const badgeHeight = showCountdown ? 30 : 18;
+      const badgeWidth = mediaSize.width;
+      const by = Math.max(1, Math.min(mediaSize.height - badgeHeight - 1, y - badgeHeight / 2));
+
+      ctx.save();
+      ctx.fillStyle = state.backColor;
+
+      // TradingView / TradersLab rounded-left pill on the right price axis
+      const r = 3;
+      ctx.beginPath();
+      ctx.moveTo(badgeWidth, by);
+      ctx.lineTo(r, by);
+      ctx.quadraticCurveTo(0, by, 0, by + r);
+      ctx.lineTo(0, by + badgeHeight - r);
+      ctx.quadraticCurveTo(0, by + badgeHeight, r, by + badgeHeight);
+      ctx.lineTo(badgeWidth, by + badgeHeight);
+      ctx.closePath();
+      ctx.fill();
+
+      const centerX = badgeWidth / 2;
+      ctx.fillStyle = state.textColor;
+      ctx.textAlign = 'center';
+
+      if (showCountdown) {
+        // Line 1: Live Price
+        ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(state.priceText, centerX, by + 12);
+
+        // Line 2: Countdown to Bar Close
+        ctx.font = '10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+        ctx.fillText(state.countdownText, centerX, by + 24.5);
+      } else {
+        ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(state.priceText, centerX, by + badgeHeight / 2);
+      }
+
+      ctx.restore();
+    });
+  }
+}
+
+class PriceAxisCountdownPaneView implements IPrimitivePaneView {
+  private readonly _renderer: PriceAxisCountdownPaneRenderer;
+
+  constructor(source: CandleCountdownPrimitive) {
+    this._renderer = new PriceAxisCountdownPaneRenderer(source);
   }
 
-  fixedCoordinate(): number | undefined {
-    return this._source.getFixedY();
+  zOrder(): PrimitivePaneViewZOrder {
+    return 'top';
   }
 
-  text(): string {
-    return this._source.state.text;
-  }
-
-  textColor(): string {
-    return this._source.state.textColor;
-  }
-
-  backColor(): string {
-    return this._source.state.backColor;
-  }
-
-  visible(): boolean {
-    return this._source.state.visible && this._source.getFixedY() !== undefined;
-  }
-
-  tickVisible(): boolean {
-    return false;
+  renderer(): IPrimitivePaneRenderer {
+    return this._renderer;
   }
 }
 
 /**
- * Native Lightweight Charts v5 Series Primitive that docks the TradingView-style
- * "Time to Candle Close" countdown badge directly underneath the live price tag
- * on the right price axis.
+ * TradingView / TradersLab unified 2-row right price-axis badge primitive:
+ * renders the live price on line 1 and ticking countdown-to-bar-close on line 2
+ * inside one crisp rounded pill via priceAxisPaneViews().
  */
 export class CandleCountdownPrimitive implements ISeriesPrimitive<Time> {
   public state: CandleCountdownState = {
     visible: false,
     price: 0,
-    text: '',
+    priceText: '',
+    countdownText: '',
+    showCountdown: true,
     backColor: '#089981',
     textColor: '#ffffff',
   };
 
   private _series: ISeriesApi<'Candlestick', Time> | null = null;
   private _requestUpdate: (() => void) | null = null;
-  private _axisView: CountdownPriceAxisView;
-  private _axisViews: readonly ISeriesPrimitiveAxisView[];
-  private _cachedY: number | undefined = undefined;
+  private readonly _paneView: PriceAxisCountdownPaneView;
+  private readonly _paneViews: readonly IPrimitivePaneView[];
 
   constructor() {
-    this._axisView = new CountdownPriceAxisView(this);
-    this._axisViews = [this._axisView];
+    this._paneView = new PriceAxisCountdownPaneView(this);
+    this._paneViews = [this._paneView];
   }
 
   attached(param: SeriesAttachedParameter<Time>): void {
     this._series = param.series as ISeriesApi<'Candlestick', Time>;
     this._requestUpdate = param.requestUpdate;
-    this.updateAllViews();
+    this._requestUpdate?.();
   }
 
   detached(): void {
     this._series = null;
     this._requestUpdate = null;
-    this._cachedY = undefined;
+  }
+
+  getSeries(): ISeriesApi<'Candlestick', Time> | null {
+    return this._series;
   }
 
   setState(next: Partial<CandleCountdownState>): void {
@@ -112,36 +175,18 @@ export class CandleCountdownPrimitive implements ISeriesPrimitive<Time> {
     const changed =
       (next.visible !== undefined && next.visible !== prev.visible) ||
       (next.price !== undefined && next.price !== prev.price) ||
-      (next.text !== undefined && next.text !== prev.text) ||
+      (next.priceText !== undefined && next.priceText !== prev.priceText) ||
+      (next.countdownText !== undefined && next.countdownText !== prev.countdownText) ||
+      (next.showCountdown !== undefined && next.showCountdown !== prev.showCountdown) ||
       (next.backColor !== undefined && next.backColor !== prev.backColor) ||
       (next.textColor !== undefined && next.textColor !== prev.textColor);
 
     if (!changed) return;
-
     this.state = { ...prev, ...next };
-    this.updateAllViews();
     this._requestUpdate?.();
   }
 
-  updateAllViews(): void {
-    if (!this._series || !this.state.visible || !Number.isFinite(this.state.price) || this.state.price <= 0) {
-      this._cachedY = undefined;
-      return;
-    }
-    const y = this._series.priceToCoordinate(this.state.price);
-    if (y === null || !Number.isFinite(y)) {
-      this._cachedY = undefined;
-      return;
-    }
-    // Dock directly underneath the native last-price badge (which is ~19px tall)
-    this._cachedY = y + 19;
-  }
-
-  getFixedY(): number | undefined {
-    return this._cachedY;
-  }
-
-  priceAxisViews(): readonly ISeriesPrimitiveAxisView[] {
-    return this._axisViews;
+  priceAxisPaneViews(): readonly IPrimitivePaneView[] {
+    return this._paneViews;
   }
 }
