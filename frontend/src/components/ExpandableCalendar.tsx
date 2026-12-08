@@ -231,6 +231,7 @@ interface ExpandableCalendarProps {
   defaultSelectedDegrees?: ConfluenceDegreeKey[];
   defaultApplyScalpRules?: boolean;
   defaultIncludeFees?: boolean;
+  showDailyTradeCount?: boolean;
 }
 
 function getOutcomeMarket(trade: Outcome): 'forex' | 'futures' {
@@ -252,6 +253,9 @@ interface DayData {
   totalR: number;
   futuresR: number;
   forexR: number;
+  tradeCount: number;
+  futuresCount: number;
+  forexCount: number;
   sessions: Record<SessionType, DaySessionData>;
   hasActivity: boolean;
   macroEvents: MacroCalendarEvent[];
@@ -270,6 +274,7 @@ export function ExpandableCalendar({
   defaultSelectedDegrees = ['STRONG_CONFLUENCE', 'EDGEFINDER_AGREES'],
   defaultApplyScalpRules = true,
   defaultIncludeFees,
+  showDailyTradeCount = false,
 }: ExpandableCalendarProps) {
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [internalMarketFilter, setInternalMarketFilter] = useState<'all' | 'forex' | 'futures'>(propsMarketFilter || 'all');
@@ -715,6 +720,9 @@ export function ExpandableCalendar({
         totalR: 0,
         futuresR: 0,
         forexR: 0,
+        tradeCount: 0,
+        futuresCount: 0,
+        forexCount: 0,
         sessions: {
           asia: { trades: [], totalR: 0 },
           london: { trades: [], totalR: 0 },
@@ -742,6 +750,8 @@ export function ExpandableCalendar({
       let dayFuturesR = 0;
       let dayForexR = 0;
       let dayTradesCount = 0;
+      let dayFuturesCount = 0;
+      let dayForexCount = 0;
       let hasActivity = false;
 
       if (dayTradingData) {
@@ -760,8 +770,10 @@ export function ExpandableCalendar({
             const mkt = getOutcomeMarket(t);
             if (mkt === 'forex') {
               dayForexR += r;
+              dayForexCount++;
             } else {
               dayFuturesR += r;
+              dayFuturesCount++;
             }
           });
         });
@@ -781,6 +793,9 @@ export function ExpandableCalendar({
         totalR: activeDayTotalR,
         futuresR: dayFuturesR,
         forexR: dayForexR,
+        tradeCount: dayTradesCount,
+        futuresCount: dayFuturesCount,
+        forexCount: dayForexCount,
         sessions: sessionsData,
         hasActivity,
         macroEvents: macroEventsByDate[dateStr] || []
@@ -799,6 +814,9 @@ export function ExpandableCalendar({
         totalR: 0,
         futuresR: 0,
         forexR: 0,
+        tradeCount: 0,
+        futuresCount: 0,
+        forexCount: 0,
         sessions: {
           asia: { trades: [], totalR: 0 },
           london: { trades: [], totalR: 0 },
@@ -1468,6 +1486,19 @@ export function ExpandableCalendar({
                     </span>
                   </div>
 
+                  {showDailyTradeCount && (
+                    <div
+                      className="day-trade-count"
+                      title={
+                        currentMarketFilter === 'all'
+                          ? `${cell.tradeCount} ${cell.tradeCount === 1 ? 'trade' : 'trades'} taken (FUT: ${cell.futuresCount} · FX: ${cell.forexCount})`
+                          : `${cell.tradeCount} ${cell.tradeCount === 1 ? 'trade' : 'trades'} taken`
+                      }
+                    >
+                      {cell.tradeCount} {cell.tradeCount === 1 ? 'trade' : 'trades'}
+                    </div>
+                  )}
+
                   <div className="day-market-splits">
                     <span className="day-split-tag" title="Futures Realized R">
                       <span className="day-split-label">FUT</span>
@@ -1506,6 +1537,11 @@ export function ExpandableCalendar({
               🔍 PERFORMANCE DETAILS: {formatPlainDateHeading(selectedDayData.dateStr)}
             </span>
             <div className="drawer-summary-stats" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              {showDailyTradeCount && (
+                <span className="drawer-stat-pill">
+                  Trades: <strong>{selectedDayData.tradeCount}</strong>
+                </span>
+              )}
               <span className="drawer-stat-pill">
                 Net Result: <strong className={getPnlClass(selectedDayData.totalR)}>{formatPNLString(selectedDayData.totalR)} ({formatCurrency(selectedDayData.totalR)})</strong>
               </span>
@@ -1557,6 +1593,11 @@ export function ExpandableCalendar({
                     <span className="session-card-title">
                       <span className={`session-dot ${sessionKey}`} style={{ width: '8px', height: '8px' }}></span>
                       {sessionNameFormatted} SESSION
+                      {showDailyTradeCount && hasActivity && (
+                        <span className="session-trade-count-badge">
+                          {sessionData.trades.length}
+                        </span>
+                      )}
                     </span>
                     {hasActivity && (
                       <span className={`session-card-pnl ${getPnlClass(sessionData.totalR)}`}>

@@ -1101,6 +1101,7 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
             defaultSelectedDegrees={[]}
             defaultApplyScalpRules={true}
             defaultIncludeFees={true}
+            showDailyTradeCount={true}
           />
         </div>
       )}
