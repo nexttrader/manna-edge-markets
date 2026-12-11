@@ -488,33 +488,33 @@ export const AdminLandingTiles: React.FC<AdminLandingTilesProps> = ({
             </div>
           </div>
 
-          {/* Tile: Notification Governance */}
+          {/* Tile: Signal Center */}
           <div
             className="console-tile vault-card"
-            style={{ '--tile-accent': '#29b6f6', '--tile-glow': 'rgba(41, 182, 246, 0.15)' } as React.CSSProperties}
+            style={{ '--tile-accent': '#38bdf8', '--tile-glow': 'rgba(56, 189, 248, 0.16)' } as React.CSSProperties}
             onClick={() => onNavigateTab('notifications')}
           >
             <div>
               <div className="console-tile-top font-mono">
-                <div className="console-tile-icon-wrap" style={{ borderColor: '#29b6f6' }}>📡</div>
+                <div className="console-tile-icon-wrap" style={{ borderColor: '#38bdf8' }}>📡</div>
                 <div className="console-tile-tag-wrap">
                   <span className="console-tile-category">TELEGRAM</span>
-                  <span className="console-tile-stat-badge">Multi-Channel</span>
+                  <span className="console-tile-stat-badge">Signal Center</span>
                 </div>
               </div>
               <div className="console-tile-body" style={{ marginTop: '14px' }}>
                 <h3 className="console-tile-title">
-                  <span>Notification Governance</span>
+                  <span>Signal Center</span>
                   <span>→</span>
                 </h3>
                 <p className="console-tile-desc">
-                  Manage multi-market Telegram broadcast triggers, toggle notification categories, and compile instant SND signal audit PDFs.
+                  Switch Telegram between SND &amp; EFractal signals, control Futures/Forex &amp; asset restrictions, set 100% @ 2R exit rules, spread/Friday cutoffs, and preview live alerts.
                 </p>
               </div>
             </div>
             <div className="console-tile-footer font-mono">
-              <button type="button" className="console-tile-launch-btn" style={{ color: '#29b6f6' }}>
-                Manage Alerts →
+              <button type="button" className="console-tile-launch-btn" style={{ color: '#38bdf8' }}>
+                Open Signal Center →
               </button>
               {onDownloadAuditPdf && (
                 <button

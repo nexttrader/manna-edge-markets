@@ -511,9 +511,11 @@ export async function ensureStrategySettingsSeeded(): Promise<void> {
 
     for (const d of defaults) {
       const snap = snapshot[d.id] || {};
-      const enabledVal = snap.enabled !== undefined ? (snap.enabled ? 1 : 0) : 1;
-      const adminVal = snap.visibleToAdmins !== undefined ? (snap.visibleToAdmins ? 1 : 0) : 1;
-      const traderVal = snap.visibleToTraders !== undefined ? (snap.visibleToTraders ? 1 : 0) : 1;
+      const defaultEnabled = d.id === 'sentinel_v2' ? 0 : 1;
+      const defaultVisible = d.id === 'sentinel_v2' ? 0 : 1;
+      const enabledVal = snap.enabled !== undefined ? (snap.enabled ? 1 : 0) : defaultEnabled;
+      const adminVal = snap.visibleToAdmins !== undefined ? (snap.visibleToAdmins ? 1 : 0) : defaultVisible;
+      const traderVal = snap.visibleToTraders !== undefined ? (snap.visibleToTraders ? 1 : 0) : defaultVisible;
       const halvedVal = snap.halvedFloorTp1Be !== undefined 
         ? (snap.halvedFloorTp1Be ? 1 : 0) 
         : 0;
@@ -610,7 +612,7 @@ export async function getStrategySettings(role?: string, userEmail?: string): Pr
     } catch {
         return [
             { id: 'manna_snd', name: 'Manna SnD', enabled: true, visibleToAdmins: true, visibleToTraders: true, halvedFloorTp1Be: false, dailySignalCapEnabled: false, dailySignalCapMax: 2, preLondonFilterEnabled: true, signalCapMarketScope: 'forex_only', consecutiveLossHaltEnabled: true },
-            { id: 'sentinel_v2', name: 'Manna Elite v1.2', enabled: true, visibleToAdmins: true, visibleToTraders: true, halvedFloorTp1Be: false, dailySignalCapEnabled: false, dailySignalCapMax: 2, preLondonFilterEnabled: true, signalCapMarketScope: 'forex_only', consecutiveLossHaltEnabled: true }
+            { id: 'sentinel_v2', name: 'Manna Elite v1.2', enabled: false, visibleToAdmins: false, visibleToTraders: false, halvedFloorTp1Be: false, dailySignalCapEnabled: false, dailySignalCapMax: 2, preLondonFilterEnabled: true, signalCapMarketScope: 'forex_only', consecutiveLossHaltEnabled: true }
         ];
     }
     });

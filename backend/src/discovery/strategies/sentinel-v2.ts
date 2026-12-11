@@ -57,7 +57,7 @@ export class SentinelV2Strategy implements IStrategyEngine {
     name: 'Manna Elite v1.2',
     tier: 'elite',
     description: 'Manna Elite v1.2 (Trade Sentinel Elite Framework): Strictly deterministic 4-stage state machine across 1H/15M/5M for institutional expansion, POI discovery & mitigation, 15M swing reversal confirmation, and closed structural entry.',
-    enabled: true
+    enabled: false
   };
 
   private getExplanation(poiType: POI['type'], bias: Bias): string {

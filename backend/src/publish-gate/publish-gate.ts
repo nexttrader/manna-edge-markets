@@ -1,4 +1,4 @@
-import { EventEmitter } from 'events';
+import { publishEvents } from '../notifications/signal-events';
 import * as queries from '../db/queries';
 import { KillzoneInfo, CandidateSetup, EdgeSetup, RunMode, InvalidationReason } from '../discovery/types';
 import { getLiveCurrentPrice, getLiveCandles } from '../discovery/yahoo-provider';
@@ -13,8 +13,7 @@ import { saveSignalsSnapshot } from '../db/signal-snapshot-restore';
 import { v4 as uuidv4 } from 'uuid';
 
 const logger = createLogger('PublishGate');
-export const publishEvents = new EventEmitter();
-publishEvents.setMaxListeners(100);
+export { publishEvents };
 
 export interface PublishGateResult {
   success: boolean;

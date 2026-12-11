@@ -1,7 +1,23 @@
-import { publishEvents } from '../publish-gate/publish-gate';
+import { publishEvents, eliteFractalEvents } from './signal-events';
 import { EdgeSetup } from '../discovery/types';
 import { createLogger } from '../telemetry/logger';
-import { getNotificationSettingsMap, getDisabledDisplayAssets } from '../db/queries';
+import {
+  DispatchSource,
+  SignalCenterConfig,
+  TakeProfitMode,
+  getSignalCenterConfig,
+  logDispatchAudit,
+  markDispatchedSignalEvent,
+  recordDispatchedSignal
+} from './signal-center-store';
+import {
+  SignalCenterEventKey,
+  SignalEventCategory,
+  evaluateSignalCenterGate,
+  resolveEffectiveOrderType,
+  resolveSetupMarket,
+  resolveSetupSource
+} from './signal-center-filter';
 
 const logger = createLogger('TelegramBotService');
 
@@ -9,6 +25,13 @@ export interface TelegramConfig {
   enabled: boolean;
   botToken: string;
   chatId: string;
+}
+
+export interface FormatMessageOptions {
+  brandPrefix?: string;
+  includeMarketInHeader?: boolean;
+  effectiveOrderType?: 'MARKET' | 'LIMIT';
+  effectiveTpMode?: TakeProfitMode;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -25,29 +48,45 @@ function fmtTs(dateStr?: string): string {
 }
 
 /** Derives short Trade ID: #GBPUSD-06C7 */
-function fmtId(setup: EdgeSetup): string {
+export function fmtTradeId(setup: EdgeSetup): string {
   if (!setup || !setup.id) return '#SND-0001';
   const sym = cleanSymbol(setup.instrument);
   const rawId = setup.id.replace(/^test_/, '');
   const parts = rawId.split('-');
   const suffix = parts.length > 1
     ? parts[0].substring(0, 4).toUpperCase()
-    : rawId.substring(rawId.length - 4).toUpperCase();
+    : rawId.substring(Math.max(0, rawId.length - 4)).toUpperCase();
   return `#${sym}-${suffix}`;
 }
 
 /** "🔴 SELL LIMIT" | "🟢 BUY LIMIT" | "🔴 SELL MARKET" | "🟢 BUY MARKET" */
-function orderBadge(setup: EdgeSetup): string {
+function orderBadge(setup: EdgeSetup, overrideType?: 'MARKET' | 'LIMIT'): string {
   const isLong = (setup.bias || 'long').toLowerCase() === 'long';
-  const meta: any = (() => { try { return JSON.parse(setup.metadata || '{}'); } catch { return {}; } })();
-  const isMarket = meta.order_type === 'MARKET';
+  let isMarket = overrideType === 'MARKET';
+  if (!overrideType) {
+    const meta: any = (() => {
+      try {
+        return typeof setup.metadata === 'string' ? JSON.parse(setup.metadata || '{}') : (setup.metadata || {});
+      } catch {
+        return {};
+      }
+    })();
+    isMarket = String(meta.order_type || '').toUpperCase().includes('MARKET') || resolveSetupSource(setup) === 'elite_fractal';
+  }
   if (isLong) return isMarket ? '🟢 BUY MARKET' : '🟢 BUY LIMIT';
   return isMarket ? '🔴 SELL MARKET' : '🔴 SELL LIMIT';
 }
 
-/** "SND FOREX" | "SND FUTURES" */
-function mktPrefix(setup: EdgeSetup): string {
-  return (setup.market || '').toLowerCase() === 'forex' ? 'SND FOREX' : 'SND FUTURES';
+/** "SND FOREX" | "SND FUTURES" | "EFractal FOREX" | "EFractal FUTURES" (NEVER mentions Manna) */
+function mktPrefix(setup: EdgeSetup, options?: FormatMessageOptions): string {
+  const source = resolveSetupSource(setup);
+  const defaultBrand = source === 'elite_fractal' ? 'EFractal' : 'SND';
+  const rawBrand = options?.brandPrefix || defaultBrand;
+  const safeBrand = /manna/i.test(rawBrand) ? defaultBrand : rawBrand;
+  const includeMarket = options?.includeMarketInHeader !== false;
+  if (!includeMarket) return safeBrand;
+  const mkt = resolveSetupMarket(setup) === 'forex' ? 'FOREX' : 'FUTURES';
+  return `${safeBrand} ${mkt}`;
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -85,9 +124,10 @@ class TelegramBotService {
     if (!enabled || !botToken || !chatId) {
       logger.info('Telegram Bot Service initialized (DISABLED — waiting for TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID)');
     } else {
-      logger.info({ chatId }, '🚀 Telegram Bot Service initialized & active');
+      logger.info({ chatId }, '🚀 Telegram Bot Service initialized & active (routed through Signal Center)');
     }
 
+    // 1. SND Pipeline Events
     publishEvents.on('setup_created',        (setup: EdgeSetup) => this.handleSetupCreated(setup));
     publishEvents.on('setup_entered',        (setup: EdgeSetup) => this.handleSetupEntered(setup));
     publishEvents.on('setup_breakeven',      (setup: EdgeSetup) => this.handleBreakevenReached(setup));
@@ -98,6 +138,12 @@ class TelegramBotService {
     publishEvents.on('setup_resolved',       (payload: any)     => this.handleSetupResolved(payload));
     publishEvents.on('setup_invalidated',    (payload: any)     => this.handleSetupInvalidated(payload));
     publishEvents.on('setup_superseded',     (payload: any)     => this.handleSetupSuperseded(payload));
+
+    // 2. Isolated EFractal Pipeline Events (never exposed to public/client/broker streams)
+    eliteFractalEvents.on('ef_setup_created',   (setup: EdgeSetup) => this.handleSetupCreated(setup, 'elite_fractal'));
+    eliteFractalEvents.on('ef_setup_breakeven', (setup: EdgeSetup) => this.handleBreakevenReached(setup, 'elite_fractal'));
+    eliteFractalEvents.on('ef_setup_tp1_hit',   (setup: EdgeSetup) => this.handleTarget1Hit(setup, 'elite_fractal'));
+    eliteFractalEvents.on('ef_setup_resolved',  (payload: any)     => this.handleEFractalResolved(payload));
   }
 
   public getConfig(): TelegramConfig { return this.config; }
@@ -159,7 +205,6 @@ class TelegramBotService {
             logger.info({ description: item.description }, 'Telegram message dispatched successfully');
             item.resolve(true);
           } else if (res.status === 429) {
-            // Telegram Rate Limit (Too Many Requests)
             let retryAfter = 3;
             try {
               const data: any = await res.json();
@@ -180,11 +225,9 @@ class TelegramBotService {
               this.queue.shift();
               item.resolve(false);
             } else {
-              // Wait requested backoff duration before retrying this item
               await new Promise(r => setTimeout(r, pauseMs));
             }
           } else if (res.status >= 500 && res.status <= 599) {
-            // Temporary Telegram server error
             item.retries++;
             if (item.retries > 3) {
               logger.error({ status: res.status, description: item.description }, 'Telegram server error: dropped after 3 retries');
@@ -196,14 +239,12 @@ class TelegramBotService {
               await new Promise(r => setTimeout(r, backoffMs));
             }
           } else {
-            // Permanent client error (e.g. 400 Bad Request / parse error)
             const errorText = await res.text().catch(() => '');
             logger.error({ status: res.status, error: errorText, description: item.description }, 'Failed to send Telegram message (permanent error)');
             this.queue.shift();
             item.resolve(false);
           }
         } catch (err: any) {
-          // Network fetch failure
           item.retries++;
           if (item.retries > 3) {
             logger.error({ err: err.message, description: item.description }, 'Network error during Telegram dispatch: dropped after 3 retries');
@@ -283,13 +324,14 @@ class TelegramBotService {
   ): Promise<boolean> {
     if (!force) {
       try {
-        const map = await getNotificationSettingsMap();
-        if ('notify_all_report' in map && !map['notify_all_report']) {
-          logger.debug('Signal audit report suppressed by notify_all_report master toggle');
-          return false;
-        }
-        if ('notify_signal_audit_report' in map && !map['notify_signal_audit_report']) {
-          logger.debug('Signal audit report suppressed by notify_signal_audit_report toggle');
+        const scConfig = await getSignalCenterConfig();
+        const decision = await evaluateSignalCenterGate({
+          config: scConfig,
+          category: 'report',
+          eventKey: 'notify_signal_audit_report'
+        });
+        if (!decision.allowed) {
+          logger.debug({ reason: decision.reason }, 'Signal audit report suppressed by Signal Center');
           return false;
         }
       } catch {}
@@ -310,142 +352,303 @@ class TelegramBotService {
     return await this.sendDocument(pdfBuffer, filename, caption);
   }
 
-  /** Checks DB feature toggle hierarchy before sending. Defaults to enabled on cold start. */
-  private async sendIfEnabled(
-    key: string,
-    text: string,
-    setup?: EdgeSetup | null,
-    category?: 'signal' | 'manage' | 'status' | 'report'
-  ): Promise<void> {
-    try {
-      const map = await getNotificationSettingsMap();
+  /**
+   * Central Signal Center gate + dispatch + audit logger.
+   */
+  public async dispatchThroughSignalCenter(params: {
+    key: SignalCenterEventKey;
+    category: SignalEventCategory;
+    setup: EdgeSetup;
+    explicitSource?: DispatchSource;
+    formatMessage: (opts: FormatMessageOptions, convertToRunnerBeExit?: boolean) => string;
+    now?: Date;
+  }): Promise<{ sent: boolean; reason: string; text?: string }> {
+    const { key, category, setup, explicitSource, formatMessage, now } = params;
+    const scConfig = await getSignalCenterConfig();
 
-      // Check if asset display is turned off for clients & admins
-      if (setup?.instrument) {
-        const setupKz = (setup as any).killzone_origin;
-        const disabledAssets = await getDisabledDisplayAssets(setupKz);
-        if (disabledAssets.includes(setup.instrument)) {
-          logger.debug({ key, instrument: setup.instrument, session: setupKz }, 'Telegram notification suppressed: Asset display is turned OFF for public/clients in this session');
-          return;
+    const gate = await evaluateSignalCenterGate({
+      config: scConfig,
+      category,
+      eventKey: key,
+      setup,
+      explicitSource,
+      now
+    });
+
+    const tradeId = fmtTradeId(setup);
+    const market = resolveSetupMarket(setup);
+    const eventTypeUpper = (gate.convertToRunnerBeExit ? 'STATUS' : category.toUpperCase()) as 'SIGNAL' | 'MANAGE' | 'STATUS' | 'REPORT';
+
+    if (!gate.allowed) {
+      logger.debug({ key, instrument: setup.instrument, source: gate.source, reason: gate.reason }, 'Telegram message suppressed by Signal Center');
+      await logDispatchAudit({
+        setup_id: setup.id || null,
+        trade_id: tradeId,
+        source: gate.source,
+        event_type: eventTypeUpper,
+        event_key: key,
+        instrument: setup.instrument || null,
+        market,
+        bias: setup.bias || null,
+        decision: 'SUPPRESSED',
+        reason: gate.reason,
+        message_preview: null
+      });
+      return { sent: false, reason: gate.reason };
+    }
+
+    const fmtOpts: FormatMessageOptions = {
+      brandPrefix: gate.brandPrefix,
+      includeMarketInHeader: scConfig.branding.includeMarketInHeader,
+      effectiveOrderType: gate.effectiveOrderType,
+      effectiveTpMode: gate.effectiveTpMode
+    };
+
+    const text = formatMessage(fmtOpts, gate.convertToRunnerBeExit);
+    const sent = await this.sendMessage(text);
+
+    if (sent) {
+      if (category === 'signal' && key === 'notify_new_signal') {
+        await recordDispatchedSignal({
+          setupId: setup.id,
+          source: gate.source,
+          brandPrefix: gate.brandPrefix,
+          tradeId,
+          instrument: setup.instrument,
+          market,
+          bias: setup.bias || 'long',
+          orderType: gate.effectiveOrderType,
+          tpMode: gate.effectiveTpMode
+        });
+      } else if (key === 'notify_move_to_breakeven') {
+        await markDispatchedSignalEvent(setup.id, { beSent: true });
+      } else if (key === 'notify_tp1_hit') {
+        if (gate.convertToRunnerBeExit) {
+          await markDispatchedSignalEvent(setup.id, { closed: true, closeReason: 'runner_be_hit' });
+        } else if (gate.effectiveTpMode === 'full_close_2r') {
+          await markDispatchedSignalEvent(setup.id, { tp1Sent: true, closed: true, closeReason: 'tp1_hit' });
+        } else {
+          await markDispatchedSignalEvent(setup.id, { tp1Sent: true });
         }
+      } else if (key === 'notify_tp2_hit') {
+        await markDispatchedSignalEvent(setup.id, { tp2Sent: true, closed: true, closeReason: 'tp2_hit' });
+      } else if (key === 'notify_sl_hit') {
+        await markDispatchedSignalEvent(setup.id, { closed: true, closeReason: 'sl_hit' });
+      } else if (key === 'notify_be_hit') {
+        await markDispatchedSignalEvent(setup.id, { closed: true, closeReason: 'be_hit' });
+      } else if (key === 'notify_invalidation' || key === 'notify_superseded_cancel') {
+        await markDispatchedSignalEvent(setup.id, { closed: true, closeReason: key });
       }
+    }
 
-      // 1. Global Master category check (e.g. notify_all_signal, notify_all_manage, notify_all_status)
-      if (category) {
-        const globalCatKey = `notify_all_${category}`;
-        if (globalCatKey in map && !map[globalCatKey]) {
-          logger.debug({ key, category, globalCatKey }, 'Notification suppressed by global category master toggle');
-          return;
-        }
-      }
+    await logDispatchAudit({
+      setup_id: setup.id || null,
+      trade_id: tradeId,
+      source: gate.source,
+      event_type: eventTypeUpper,
+      event_key: gate.convertToRunnerBeExit ? 'notify_be_hit' : key,
+      instrument: setup.instrument || null,
+      market,
+      bias: setup.bias || null,
+      decision: sent ? 'SENT' : 'FAILED',
+      reason: sent ? gate.reason : `${gate.reason} (Telegram credentials disabled or send failed)`,
+      message_preview: text
+    });
 
-      // 2. Market-specific checks if setup has a market
-      if (setup?.market) {
-        const market = setup.market.toLowerCase().trim();
-
-        // Market Master (e.g. market_futures_all, market_forex_all, market_crypto_all)
-        const marketMasterKey = `market_${market}_all`;
-        if (marketMasterKey in map && !map[marketMasterKey]) {
-          logger.debug({ key, market, marketMasterKey }, 'Notification suppressed by market master toggle');
-          return;
-        }
-
-        // Market Category (e.g. futures_signals, futures_manage, futures_status)
-        if (category) {
-          const catSuffix = category === 'signal' ? 'signals' : category; // normalize 'signal' -> 'signals'
-          const marketCategoryKey = `${market}_${catSuffix}`;
-          if (marketCategoryKey in map && !map[marketCategoryKey]) {
-            logger.debug({ key, market, marketCategoryKey }, 'Notification suppressed by market category toggle');
-            return;
-          }
-        }
-      }
-
-      // 3. Granular Specific Feature Key (e.g. notify_invalidation, notify_tp1_hit, etc.)
-      if (key in map && !map[key]) {
-        logger.debug({ key }, 'Notification suppressed by granular feature toggle');
-        return;
-      }
-    } catch { /* DB not ready yet — send anyway */ }
-
-    await this.sendMessage(text);
+    return { sent, reason: gate.reason, text };
   }
 
   // ── Event Handlers ─────────────────────────────────────────────────────────
 
-  private async handleSetupCreated(setup: EdgeSetup) {
+  private async handleSetupCreated(setup: EdgeSetup, explicitSource?: DispatchSource) {
     if (!setup) return;
-    await this.sendIfEnabled('notify_new_signal', this.formatSignal(setup), setup, 'signal');
+    await this.dispatchThroughSignalCenter({
+      key: 'notify_new_signal',
+      category: 'signal',
+      setup,
+      explicitSource,
+      formatMessage: (opts) => this.formatSignal(setup, opts)
+    });
   }
 
-  private async handleSetupEntered(setup: EdgeSetup) {
+  private async handleSetupEntered(setup: EdgeSetup, explicitSource?: DispatchSource) {
     if (!setup) return;
-    await this.sendIfEnabled('notify_entry_triggered', this.formatEntryTriggeredStatus(setup), setup, 'status');
+    await this.dispatchThroughSignalCenter({
+      key: 'notify_entry_triggered',
+      category: 'status',
+      setup,
+      explicitSource,
+      formatMessage: (opts) => this.formatEntryTriggeredStatus(setup, opts)
+    });
   }
 
-  private async handleBreakevenReached(setup: EdgeSetup) {
+  private async handleBreakevenReached(setup: EdgeSetup, explicitSource?: DispatchSource) {
     if (!setup) return;
-    await this.sendIfEnabled('notify_move_to_breakeven', this.formatBreakevenManage(setup), setup, 'manage');
+    await this.dispatchThroughSignalCenter({
+      key: 'notify_move_to_breakeven',
+      category: 'manage',
+      setup,
+      explicitSource,
+      formatMessage: (opts) => this.formatBreakevenManage(setup, opts)
+    });
   }
 
-  private async handleRunnerStarted(payload: any) {
+  private async handleRunnerStarted(payload: any, explicitSource?: DispatchSource) {
     const setup = payload?.setup || payload;
     if (!setup) return;
-    await this.sendIfEnabled('notify_tp1_hit', this.formatTp1Manage(setup), setup, 'manage');
+    await this.dispatchThroughSignalCenter({
+      key: 'notify_tp1_hit',
+      category: 'manage',
+      setup,
+      explicitSource,
+      formatMessage: (opts, asRunnerBe) =>
+        asRunnerBe ? this.formatBeExitStatus(setup, opts) : this.formatTp1Manage(setup, opts)
+    });
   }
 
-  private async handleTarget1Hit(setup: EdgeSetup) {
+  private async handleTarget1Hit(setup: EdgeSetup, explicitSource?: DispatchSource) {
     if (!setup) return;
-    await this.sendIfEnabled('notify_tp1_hit', this.formatTp1Manage(setup), setup, 'manage');
+    await this.dispatchThroughSignalCenter({
+      key: 'notify_tp1_hit',
+      category: 'manage',
+      setup,
+      explicitSource,
+      formatMessage: (opts, asRunnerBe) =>
+        asRunnerBe ? this.formatBeExitStatus(setup, opts) : this.formatTp1Manage(setup, opts)
+    });
   }
 
-  private async handleTarget2Hit(setup: EdgeSetup) {
+  private async handleTarget2Hit(setup: EdgeSetup, explicitSource?: DispatchSource) {
     if (!setup) return;
-    await this.sendIfEnabled('notify_tp2_hit', this.formatTp2Manage(setup), setup, 'manage');
+    await this.dispatchThroughSignalCenter({
+      key: 'notify_tp2_hit',
+      category: 'manage',
+      setup,
+      explicitSource,
+      formatMessage: (opts) => this.formatTp2Manage(setup, opts)
+    });
   }
 
-  private async handleSetupResolved(payload: any) {
+  private async handleSetupResolved(payload: any, explicitSource?: DispatchSource) {
     const setup = payload?.setup || payload;
     const outcomeType: string = payload?.outcome?.outcome_type || payload?.outcome || '';
     if (!setup) return;
-    if      (outcomeType === 'tp1_hit') await this.sendIfEnabled('notify_tp1_hit', this.formatTp1Manage(setup), setup, 'manage');
-    else if (outcomeType === 'tp2_hit') await this.sendIfEnabled('notify_tp2_hit', this.formatTp2Manage(setup), setup, 'manage');
-    else if (outcomeType === 'sl_hit')  await this.sendIfEnabled('notify_sl_hit',  this.formatSlHitStatus(setup), setup, 'status');
-    else if (outcomeType === 'be_hit')  await this.sendIfEnabled('notify_be_hit',  this.formatBeExitStatus(setup), setup, 'status');
+    if (outcomeType === 'tp1_hit') {
+      await this.dispatchThroughSignalCenter({
+        key: 'notify_tp1_hit',
+        category: 'manage',
+        setup,
+        explicitSource,
+        formatMessage: (opts, asRunnerBe) =>
+          asRunnerBe ? this.formatBeExitStatus(setup, opts) : this.formatTp1Manage(setup, opts)
+      });
+    } else if (outcomeType === 'tp2_hit') {
+      await this.dispatchThroughSignalCenter({
+        key: 'notify_tp2_hit',
+        category: 'manage',
+        setup,
+        explicitSource,
+        formatMessage: (opts) => this.formatTp2Manage(setup, opts)
+      });
+    } else if (outcomeType === 'sl_hit') {
+      await this.dispatchThroughSignalCenter({
+        key: 'notify_sl_hit',
+        category: 'status',
+        setup,
+        explicitSource,
+        formatMessage: (opts) => this.formatSlHitStatus(setup, opts)
+      });
+    } else if (outcomeType === 'be_hit') {
+      await this.dispatchThroughSignalCenter({
+        key: 'notify_be_hit',
+        category: 'status',
+        setup,
+        explicitSource,
+        formatMessage: (opts) => this.formatBeExitStatus(setup, opts)
+      });
+    }
+  }
+
+  private async handleEFractalResolved(payload: {
+    setup: EdgeSetup;
+    outcomeType: string;
+    wasRunner?: boolean;
+  }) {
+    if (!payload?.setup) return;
+    const { setup, outcomeType, wasRunner } = payload;
+
+    // Runner retraced to BE after TP1 already hit -> route as BE exit (not duplicate TP1!)
+    if (wasRunner && outcomeType === 'tp1_hit') {
+      await this.dispatchThroughSignalCenter({
+        key: 'notify_be_hit',
+        category: 'status',
+        setup,
+        explicitSource: 'elite_fractal',
+        formatMessage: (opts) => this.formatBeExitStatus(setup, opts)
+      });
+      return;
+    }
+
+    await this.handleSetupResolved({ setup, outcome: { outcome_type: outcomeType } }, 'elite_fractal');
   }
 
   private async handleSetupInvalidated(payload: { setupId: string; reason: string; setup?: EdgeSetup; superseded?: boolean }) {
     if (!payload.setup) return;
     if (payload.superseded) {
-      await this.sendIfEnabled('notify_superseded_cancel', this.formatSupersededManage(payload.setup, payload.reason), payload.setup, 'manage');
+      await this.dispatchThroughSignalCenter({
+        key: 'notify_superseded_cancel',
+        category: 'manage',
+        setup: payload.setup,
+        formatMessage: (opts) => this.formatSupersededManage(payload.setup!, payload.reason, opts)
+      });
     } else {
-      await this.sendIfEnabled('notify_invalidation', this.formatInvalidatedManage(payload.setup, payload.reason), payload.setup, 'manage');
+      await this.dispatchThroughSignalCenter({
+        key: 'notify_invalidation',
+        category: 'manage',
+        setup: payload.setup,
+        formatMessage: (opts) => this.formatInvalidatedManage(payload.setup!, payload.reason, opts)
+      });
     }
   }
 
   private async handleSetupSuperseded(payload: { setup: EdgeSetup; reason?: string }) {
     if (!payload?.setup) return;
-    await this.sendIfEnabled('notify_superseded_cancel', this.formatSupersededManage(payload.setup, payload.reason), payload.setup, 'manage');
+    await this.dispatchThroughSignalCenter({
+      key: 'notify_superseded_cancel',
+      category: 'manage',
+      setup: payload.setup,
+      formatMessage: (opts) => this.formatSupersededManage(payload.setup, payload.reason, opts)
+    });
   }
 
-  // ── Message Formatters ─────────────────────────────────────────────────────
+  // ── Message Formatters (Zero mention of "Manna") ───────────────────────────
 
   // ── SIGNAL ────────────────────────────────────────────────────────────────
 
-  public formatSignal(setup: EdgeSetup): string {
-    const p    = mktPrefix(setup);
-    const id   = fmtId(setup);
+  public formatSignal(setup: EdgeSetup, options?: FormatMessageOptions): string {
+    const p    = mktPrefix(setup, options);
+    const id   = fmtTradeId(setup);
     const sym  = cleanSymbol(setup.instrument);
     const conv = setup.conviction_score ? `${setup.conviction_score}%` : 'N/A';
+    const tpMode: TakeProfitMode = options?.effectiveTpMode || 'full_close_2r';
+
+    let targetBlock: string;
+    if (tpMode === 'full_close_2r') {
+      targetBlock = `🎯 <b>TP1 (+2R):</b> <code>${setup.tp1}</code>`;
+    } else if (tpMode === 'full_close_3r') {
+      targetBlock = `🏆 <b>TP1 (+3R):</b> <code>${setup.tp2 ?? setup.tp1}</code>`;
+    } else {
+      targetBlock = `🎯 <b>TP1 (+2R):</b> <code>${setup.tp1}</code>\n🏆 <b>TP2 (+3R):</b> <code>${setup.tp2 ?? 'Open Runner'}</code>`;
+    }
+
     return `<b>🟡 ${p} SIGNAL ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
 🆔 <b>Trade ID:</b> <code>${id}</code>
 📊 <b>Asset:</b> ${sym}
-🎯 <b>Order:</b> ${orderBadge(setup)}
+🎯 <b>Order:</b> ${orderBadge(setup, options?.effectiveOrderType)}
 📍 <b>Entry Zone:</b> <code>${setup.entry_zone_low} – ${setup.entry_zone_high}</code>
 🛑 <b>Stop Loss:</b> <code>${setup.stop}</code>
-🎯 <b>TP1 (+2R):</b> <code>${setup.tp1}</code>
-🏆 <b>TP2 (+3R):</b> <code>${setup.tp2 ?? 'Open Runner'}</code>
+${targetBlock}
 🔥 <b>Conviction:</b> <b>${conv}</b>
 📅 <b>Date &amp; Time:</b> <code>${fmtTs(setup.created_at)}</code>
 ━━━━━━━━━━━━━━━━━━━━━
@@ -454,28 +657,38 @@ class TelegramBotService {
 
   // ── STATUS ────────────────────────────────────────────────────────────────
 
-  public formatEntryTriggeredStatus(setup: EdgeSetup): string {
-    const p      = mktPrefix(setup);
-    const id     = fmtId(setup);
+  public formatEntryTriggeredStatus(setup: EdgeSetup, options?: FormatMessageOptions): string {
+    const p      = mktPrefix(setup, options);
+    const id     = fmtTradeId(setup);
     const sym    = cleanSymbol(setup.instrument);
-    const fillPx = setup.entry_zone_mid || setup.entry_zone_low;
+    const fillPx = setup.entry_price_recorded || setup.entry_zone_mid || setup.entry_zone_low;
+    const tpMode: TakeProfitMode = options?.effectiveTpMode || 'full_close_2r';
+
+    let targetBlock: string;
+    if (tpMode === 'full_close_2r') {
+      targetBlock = `🎯 <b>TP1 (+2R):</b> <code>${setup.tp1}</code>`;
+    } else if (tpMode === 'full_close_3r') {
+      targetBlock = `🏆 <b>TP1 (+3R):</b> <code>${setup.tp2 ?? setup.tp1}</code>`;
+    } else {
+      targetBlock = `🎯 <b>TP1 (+2R):</b> <code>${setup.tp1}</code>\n🏆 <b>TP2 (+3R):</b> <code>${setup.tp2 ?? 'Open Runner'}</code>`;
+    }
+
     return `<b>⚡ ${p} STATUS ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
 🆔 <b>Trade ID:</b> <code>${id}</code>
 📊 <b>Asset:</b> ${sym}
-🎯 <b>Order:</b> ${orderBadge(setup)} (FILLED)
+🎯 <b>Order:</b> ${orderBadge(setup, options?.effectiveOrderType)} (FILLED)
 📍 <b>Fill Price:</b> <code>${fillPx}</code>
 🛑 <b>Stop Loss:</b> <code>${setup.stop}</code>
-🎯 <b>TP1 (+2R):</b> <code>${setup.tp1}</code>
-🏆 <b>TP2 (+3R):</b> <code>${setup.tp2 ?? 'Open Runner'}</code>
+${targetBlock}
 📢 <b>Status:</b> ORDER FILLED — Trade is now <b>LIVE</b> in the market.
 📅 <b>Date &amp; Time:</b> <code>${fmtTs(setup.entry_triggered_at)}</code>
 ━━━━━━━━━━━━━━━━━━━━━`;
   }
 
-  public formatSlHitStatus(setup: EdgeSetup): string {
-    const p   = mktPrefix(setup);
-    const id  = fmtId(setup);
+  public formatSlHitStatus(setup: EdgeSetup, options?: FormatMessageOptions): string {
+    const p   = mktPrefix(setup, options);
+    const id  = fmtTradeId(setup);
     const sym = cleanSymbol(setup.instrument);
     return `<b>🛑 ${p} STATUS ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
@@ -487,11 +700,11 @@ class TelegramBotService {
 ━━━━━━━━━━━━━━━━━━━━━`;
   }
 
-  public formatBeExitStatus(setup: EdgeSetup): string {
-    const p      = mktPrefix(setup);
-    const id     = fmtId(setup);
+  public formatBeExitStatus(setup: EdgeSetup, options?: FormatMessageOptions): string {
+    const p      = mktPrefix(setup, options);
+    const id     = fmtTradeId(setup);
     const sym    = cleanSymbol(setup.instrument);
-    const exitPx = setup.entry_zone_mid || setup.entry_zone_low;
+    const exitPx = setup.entry_price_recorded || setup.entry_zone_mid || setup.entry_zone_low;
     return `<b>🛡️ ${p} STATUS ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
 🆔 <b>Trade ID:</b> <code>${id}</code>
@@ -504,9 +717,9 @@ class TelegramBotService {
 
   // ── MANAGE ────────────────────────────────────────────────────────────────
 
-  public formatInvalidatedManage(setup: EdgeSetup, reason?: string): string {
-    const p   = mktPrefix(setup);
-    const id  = fmtId(setup);
+  public formatInvalidatedManage(setup: EdgeSetup, reason?: string, options?: FormatMessageOptions): string {
+    const p   = mktPrefix(setup, options);
+    const id  = fmtTradeId(setup);
     const sym = cleanSymbol(setup.instrument);
     let why = (reason || 'market_structure_breach').replace(/_/g, ' ');
     let instruction = 'Discard setup — do not enter. Pending order cancelled.';
@@ -534,9 +747,9 @@ class TelegramBotService {
 ━━━━━━━━━━━━━━━━━━━━━`;
   }
 
-  public formatSupersededManage(setup: EdgeSetup, reason?: string): string {
-    const p   = mktPrefix(setup);
-    const id  = fmtId(setup);
+  public formatSupersededManage(setup: EdgeSetup, reason?: string, options?: FormatMessageOptions): string {
+    const p   = mktPrefix(setup, options);
+    const id  = fmtTradeId(setup);
     const sym = cleanSymbol(setup.instrument);
     const why = (reason || 'fresh_liquidity_scan_higher_conviction').replace(/_/g, ' ');
     return `<b>⛔ ${p} MANAGE ⚡</b>
@@ -551,11 +764,11 @@ class TelegramBotService {
 ━━━━━━━━━━━━━━━━━━━━━`;
   }
 
-  public formatBreakevenManage(setup: EdgeSetup): string {
-    const p    = mktPrefix(setup);
-    const id   = fmtId(setup);
+  public formatBreakevenManage(setup: EdgeSetup, options?: FormatMessageOptions): string {
+    const p    = mktPrefix(setup, options);
+    const id   = fmtTradeId(setup);
     const sym  = cleanSymbol(setup.instrument);
-    const bePx = setup.entry_zone_mid || setup.entry_zone_low;
+    const bePx = setup.entry_price_recorded || setup.entry_zone_mid || setup.entry_zone_low;
     return `<b>🛡️ ${p} MANAGE ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
 🆔 <b>Trade ID:</b> <code>${id}</code>
@@ -568,11 +781,39 @@ class TelegramBotService {
 ━━━━━━━━━━━━━━━━━━━━━`;
   }
 
-  public formatTp1Manage(setup: EdgeSetup): string {
-    const p    = mktPrefix(setup);
-    const id   = fmtId(setup);
-    const sym  = cleanSymbol(setup.instrument);
-    const bePx = setup.entry_zone_mid || setup.entry_zone_low;
+  public formatTp1Manage(setup: EdgeSetup, options?: FormatMessageOptions): string {
+    const p      = mktPrefix(setup, options);
+    const id     = fmtTradeId(setup);
+    const sym    = cleanSymbol(setup.instrument);
+    const bePx   = setup.entry_price_recorded || setup.entry_zone_mid || setup.entry_zone_low;
+    const tpMode: TakeProfitMode = options?.effectiveTpMode || 'full_close_2r';
+
+    if (tpMode === 'full_close_2r') {
+      return `<b>🎯 ${p} MANAGE ⚡</b>
+━━━━━━━━━━━━━━━━━━━━━
+🆔 <b>Trade ID:</b> <code>${id}</code>
+📊 <b>Asset:</b> ${sym}
+🎯 <b>Action:</b> CLOSE FULL (100%)
+📢 <b>Status:</b> TP1 HIT (+2.0R Level · +2.00R Banked)
+💰 <b>Price Level:</b> <code>${setup.tp1}</code>
+👉 <b>Instruction:</b> Close 100% position at TP1 (+2.0R). Trade closed in full.
+📅 <b>Date &amp; Time:</b> <code>${fmtTs()}</code>
+━━━━━━━━━━━━━━━━━━━━━`;
+    }
+
+    if (tpMode === 'scale_50_50') {
+      return `<b>🎯 ${p} MANAGE ⚡</b>
+━━━━━━━━━━━━━━━━━━━━━
+🆔 <b>Trade ID:</b> <code>${id}</code>
+📊 <b>Asset:</b> ${sym}
+🎯 <b>Action:</b> CLOSE PARTIAL (50%)
+📢 <b>Status:</b> TP1 HIT (+2.0R Level · +1.00R Banked)
+💰 <b>Price Level:</b> <code>${setup.tp1}</code>
+👉 <b>Instruction:</b> Close 50% lot size at TP1 (+2.0R). Keep remaining 50% runner open for TP2 with Stop Loss locked at Breakeven (<code>${bePx}</code>).
+📅 <b>Date &amp; Time:</b> <code>${fmtTs()}</code>
+━━━━━━━━━━━━━━━━━━━━━`;
+    }
+
     return `<b>🎯 ${p} MANAGE ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
 🆔 <b>Trade ID:</b> <code>${id}</code>
@@ -585,10 +826,38 @@ class TelegramBotService {
 ━━━━━━━━━━━━━━━━━━━━━`;
   }
 
-  public formatTp2Manage(setup: EdgeSetup): string {
-    const p   = mktPrefix(setup);
-    const id  = fmtId(setup);
-    const sym = cleanSymbol(setup.instrument);
+  public formatTp2Manage(setup: EdgeSetup, options?: FormatMessageOptions): string {
+    const p      = mktPrefix(setup, options);
+    const id     = fmtTradeId(setup);
+    const sym    = cleanSymbol(setup.instrument);
+    const tpMode: TakeProfitMode = options?.effectiveTpMode || 'scale_80_20';
+
+    if (tpMode === 'full_close_3r') {
+      return `<b>🏆 ${p} MANAGE ⚡</b>
+━━━━━━━━━━━━━━━━━━━━━
+🆔 <b>Trade ID:</b> <code>${id}</code>
+📊 <b>Asset:</b> ${sym}
+🎯 <b>Action:</b> CLOSE FULL (100%)
+📢 <b>Status:</b> TP2 HIT (+3.0R Level · +3.00R Banked)
+💰 <b>Price Level:</b> <code>${setup.tp2 ?? setup.tp1}</code>
+🎉 <b>Result:</b> Full target achieved! 100% closed at +3.0R.
+📅 <b>Date &amp; Time:</b> <code>${fmtTs()}</code>
+━━━━━━━━━━━━━━━━━━━━━`;
+    }
+
+    if (tpMode === 'scale_50_50') {
+      return `<b>🏆 ${p} MANAGE ⚡</b>
+━━━━━━━━━━━━━━━━━━━━━
+🆔 <b>Trade ID:</b> <code>${id}</code>
+📊 <b>Asset:</b> ${sym}
+🎯 <b>Action:</b> CLOSE REMAINING 50% RUNNER
+📢 <b>Status:</b> TP2 HIT (+3.0R Level · +2.50R Blended Net)
+💰 <b>Price Level:</b> <code>${setup.tp2 ?? setup.tp1}</code>
+🎉 <b>Result:</b> TP2 runner target achieved! 50% @ +2.0R + 50% @ +3.0R = +2.50R blended profit.
+📅 <b>Date &amp; Time:</b> <code>${fmtTs()}</code>
+━━━━━━━━━━━━━━━━━━━━━`;
+    }
+
     return `<b>🏆 ${p} MANAGE ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
 🆔 <b>Trade ID:</b> <code>${id}</code>
@@ -601,12 +870,77 @@ class TelegramBotService {
 ━━━━━━━━━━━━━━━━━━━━━`;
   }
 
+  /** Builds live preview messages for the Super Admin Signal Center UI */
+  public buildPreviewMessages(
+    source: 'snd' | 'efractal',
+    market: 'forex' | 'futures',
+    config: SignalCenterConfig
+  ): {
+    signal: string;
+    tp1Manage: string;
+    tp2Manage: string;
+    beManage: string;
+    slStatus: string;
+    beStatus: string;
+  } {
+    const isFx = market === 'forex';
+    const isEf = source === 'efractal';
+    const sampleSetup: EdgeSetup = {
+      id: isEf ? 'ef_GBP_USD_1733900000_k9a2' : '06c7a89b-0000-4000-8000-000000000001',
+      instrument: isFx ? 'GBP/USD' : 'GC',
+      market,
+      created_at: new Date().toISOString(),
+      killzone_origin: 'ny_am',
+      bias: 'short',
+      entry_zone_low: isFx ? 1.26410 : 2651.20,
+      entry_zone_high: isFx ? 1.26450 : 2652.40,
+      entry_zone_mid: isFx ? 1.26430 : 2651.80,
+      entry_price_recorded: isFx ? 1.26430 : 2651.80,
+      stop: isFx ? 1.26550 : 2656.80,
+      tp1: isFx ? 1.26190 : 2641.80,
+      tp2: isFx ? 1.26070 : 2636.80,
+      r_multiple_1: 2.0,
+      r_multiple_2: 3.0,
+      conviction_score: 95,
+      signal_state: isEf ? 'active' : 'awaiting_entry',
+      superseded: 0,
+      tradable: 1,
+      strategy_id: isEf ? 'elite_fractal' : 'manna_snd',
+      metadata: JSON.stringify({ order_type: isEf ? 'MARKET' : 'LIMIT' })
+    };
+
+    const dispatchSource: DispatchSource = isEf ? 'elite_fractal' : 'manna_snd';
+    const opts: FormatMessageOptions = {
+      brandPrefix: isEf ? config.branding.efractalPrefix : config.branding.sndPrefix,
+      includeMarketInHeader: config.branding.includeMarketInHeader,
+      effectiveOrderType: resolveEffectiveOrderType(dispatchSource, sampleSetup, config),
+      effectiveTpMode: config.takeProfitMode
+    };
+
+    return {
+      signal: this.formatSignal(sampleSetup, opts),
+      tp1Manage: this.formatTp1Manage(sampleSetup, opts),
+      tp2Manage: this.formatTp2Manage(sampleSetup, opts),
+      beManage: this.formatBreakevenManage(sampleSetup, opts),
+      slStatus: this.formatSlHitStatus(sampleSetup, opts),
+      beStatus: this.formatBeExitStatus(sampleSetup, opts)
+    };
+  }
+
   public async sendEarlyScanNotice(
     eventTitle: string,
     eventTimeET: string,
     scheduledScanTimeET: string,
     isPostNews: boolean = false
   ): Promise<boolean> {
+    try {
+      const scConfig = await getSignalCenterConfig();
+      if (scConfig.activeSource === 'paused' || !scConfig.groups.report) {
+        logger.debug('Early scan notice suppressed: Signal Center is paused or reports OFF');
+        return false;
+      }
+    } catch {}
+
     let actionText: string;
     let marketText: string;
 

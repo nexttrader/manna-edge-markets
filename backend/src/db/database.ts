@@ -148,7 +148,13 @@ export async function initializeDatabase(): Promise<void> {
                     `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS realized_r DOUBLE PRECISION`,
                     `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS exit_reason TEXT`,
                     `CREATE TABLE IF NOT EXISTS superadmin_strategy_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)`,
-                    `UPDATE superadmin_edge_setups SET signal_state = 'active', entry_triggered_at = COALESCE(entry_triggered_at, created_at), entry_price_recorded = COALESCE(entry_price_recorded, entry_zone_mid), initial_stop = COALESCE(initial_stop, stop) WHERE signal_state = 'awaiting_entry'`
+                    `UPDATE superadmin_edge_setups SET signal_state = 'active', entry_triggered_at = COALESCE(entry_triggered_at, created_at), entry_price_recorded = COALESCE(entry_price_recorded, entry_zone_mid), initial_stop = COALESCE(initial_stop, stop) WHERE signal_state = 'awaiting_entry'`,
+                    `CREATE TABLE IF NOT EXISTS signal_center_config (id TEXT PRIMARY KEY DEFAULT 'current', config_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+                    `CREATE TABLE IF NOT EXISTS telegram_dispatched_signals (setup_id TEXT PRIMARY KEY, source TEXT NOT NULL, brand_prefix TEXT NOT NULL, trade_id TEXT NOT NULL, instrument TEXT NOT NULL, market TEXT NOT NULL, bias TEXT NOT NULL, order_type TEXT NOT NULL, tp_mode TEXT NOT NULL, dispatched_at TEXT NOT NULL, be_sent INTEGER DEFAULT 0, tp1_sent INTEGER DEFAULT 0, tp2_sent INTEGER DEFAULT 0, closed_at TEXT, close_reason TEXT)`,
+                    `CREATE INDEX IF NOT EXISTS idx_tg_dispatched_source_open ON telegram_dispatched_signals(source, closed_at)`,
+                    `CREATE INDEX IF NOT EXISTS idx_tg_dispatched_instrument ON telegram_dispatched_signals(instrument, dispatched_at)`,
+                    `CREATE TABLE IF NOT EXISTS telegram_dispatch_audit (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, setup_id TEXT, trade_id TEXT, source TEXT NOT NULL, event_type TEXT NOT NULL, event_key TEXT NOT NULL, instrument TEXT, market TEXT, bias TEXT, decision TEXT NOT NULL, reason TEXT NOT NULL, message_preview TEXT)`,
+                    `CREATE INDEX IF NOT EXISTS idx_tg_audit_created ON telegram_dispatch_audit(created_at)`
                 ];
                 for (const sql of safeAlters) {
                     try { await client.query(sql); } catch (_) { /* column/index/query safe execution */ }
@@ -826,6 +832,12 @@ export async function initializeDatabase(): Promise<void> {
       try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN exit_reason TEXT`); } catch {}
       try { db.exec(`CREATE TABLE IF NOT EXISTS superadmin_strategy_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)`); } catch {}
       try { db.exec(`UPDATE superadmin_edge_setups SET signal_state = 'active', entry_triggered_at = COALESCE(entry_triggered_at, created_at), entry_price_recorded = COALESCE(entry_price_recorded, entry_zone_mid), initial_stop = COALESCE(initial_stop, stop) WHERE signal_state = 'awaiting_entry'`); } catch {}
+      try { db.exec(`CREATE TABLE IF NOT EXISTS signal_center_config (id TEXT PRIMARY KEY DEFAULT 'current', config_json TEXT NOT NULL, updated_at TEXT NOT NULL)`); } catch {}
+      try { db.exec(`CREATE TABLE IF NOT EXISTS telegram_dispatched_signals (setup_id TEXT PRIMARY KEY, source TEXT NOT NULL, brand_prefix TEXT NOT NULL, trade_id TEXT NOT NULL, instrument TEXT NOT NULL, market TEXT NOT NULL, bias TEXT NOT NULL, order_type TEXT NOT NULL, tp_mode TEXT NOT NULL, dispatched_at TEXT NOT NULL, be_sent INTEGER DEFAULT 0, tp1_sent INTEGER DEFAULT 0, tp2_sent INTEGER DEFAULT 0, closed_at TEXT, close_reason TEXT)`); } catch {}
+      try { db.exec(`CREATE INDEX IF NOT EXISTS idx_tg_dispatched_source_open ON telegram_dispatched_signals(source, closed_at)`); } catch {}
+      try { db.exec(`CREATE INDEX IF NOT EXISTS idx_tg_dispatched_instrument ON telegram_dispatched_signals(instrument, dispatched_at)`); } catch {}
+      try { db.exec(`CREATE TABLE IF NOT EXISTS telegram_dispatch_audit (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, setup_id TEXT, trade_id TEXT, source TEXT NOT NULL, event_type TEXT NOT NULL, event_key TEXT NOT NULL, instrument TEXT, market TEXT, bias TEXT, decision TEXT NOT NULL, reason TEXT NOT NULL, message_preview TEXT)`); } catch {}
+      try { db.exec(`CREATE INDEX IF NOT EXISTS idx_tg_audit_created ON telegram_dispatch_audit(created_at)`); } catch {}
     } catch {}
 
     // ── Notification Feature Toggles ─────────────────────────────────────────

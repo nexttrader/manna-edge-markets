@@ -13,6 +13,14 @@ import { signalAuditService } from '../analytics/signal-audit-service';
 import { getTwelveDataUsage } from '../discovery/twelvedata-provider';
 import { getCtraderStatus, forceRefreshCtraderToken, updateCtraderTokensAndReconnect } from '../discovery/ctrader-provider';
 import { telegramBotService } from '../notifications/telegram-bot';
+import {
+  getSignalCenterConfig,
+  updateSignalCenterConfig,
+  mergeSignalCenterConfig,
+  getOpenDispatchedSummary,
+  getRecentDispatchAudit
+} from '../notifications/signal-center-store';
+import { FUTURES_INSTRUMENTS, FOREX_INSTRUMENTS } from '../discovery/mock-data';
 import { instrumentStateTelemetry, DASHBOARD_PHASES } from '../discovery/strategies/elite-fractal';
 import { getMtfStyleSignals } from '../discovery/mtf-style-signals';
 import { getTradingStyleComparisonReport } from '../discovery/mtf-style-tracker';
@@ -556,6 +564,12 @@ router.post('/signals/:id/resend-telegram', async (req: Request, res: Response) 
         if (futRows.length > 0) {
           setup = futRows[0];
           targetMarket = 'futures';
+        } else {
+          const efRows = await queryDb<any>(`SELECT * FROM superadmin_edge_setups WHERE id = ?`, [setupId]);
+          if (efRows.length > 0) {
+            setup = efRows[0];
+            targetMarket = (setup.market || 'forex').toLowerCase();
+          }
         }
       }
     }
@@ -567,15 +581,25 @@ router.post('/signals/:id/resend-telegram', async (req: Request, res: Response) 
     const oldId = setup.id;
     let newId = oldId;
 
-    if (assignNewTradeId) {
+    if (assignNewTradeId && !String(setup.id).startsWith('ef_')) {
       const crypto = await import('crypto');
       newId = crypto.randomUUID();
       await queries.updateSetupId(oldId, newId, targetMarket);
       setup.id = newId;
     }
 
-    // Format the Telegram signal message
-    const formattedMsg = telegramBotService.formatSignal(setup);
+    const scConfig = await getSignalCenterConfig();
+    const isEf = String(setup.strategy_id || '').toLowerCase() === 'elite_fractal' || String(setup.id).startsWith('ef_');
+    const formattedMsg = telegramBotService.formatSignal(setup, {
+      brandPrefix: isEf ? scConfig.branding.efractalPrefix : scConfig.branding.sndPrefix,
+      includeMarketInHeader: scConfig.branding.includeMarketInHeader,
+      effectiveOrderType: scConfig.orderFormatMode === 'force_market'
+        ? 'MARKET'
+        : scConfig.orderFormatMode === 'force_limit'
+          ? 'LIMIT'
+          : (isEf ? 'MARKET' : 'LIMIT'),
+      effectiveTpMode: scConfig.takeProfitMode
+    });
     
     // Direct dispatch to Telegram
     await telegramBotService.sendMessage(formattedMsg);
@@ -1960,6 +1984,116 @@ router.delete('/notification-settings/markets/:market', async (req: Request, res
     res.json({ success: true, ...result });
   } catch (error: any) {
     res.status(500).json({ error: 'Failed to remove market', details: error?.message || String(error) });
+  }
+});
+
+// ─── SUPER ADMIN SIGNAL CENTER (UNIFIED TELEGRAM BROADCAST CONTROL ROOM) ─────
+
+router.get('/signal-center/config', async (_req: Request, res: Response) => {
+  try {
+    const [config, inFlight] = await Promise.all([
+      getSignalCenterConfig(true),
+      getOpenDispatchedSummary()
+    ]);
+    const botCfg = telegramBotService.getConfig();
+    const previews = {
+      sndForex: telegramBotService.buildPreviewMessages('snd', 'forex', config),
+      sndFutures: telegramBotService.buildPreviewMessages('snd', 'futures', config),
+      efractalForex: telegramBotService.buildPreviewMessages('efractal', 'forex', config),
+      efractalFutures: telegramBotService.buildPreviewMessages('efractal', 'futures', config)
+    };
+    res.json({
+      success: true,
+      config,
+      inFlight,
+      instruments: {
+        forex: FOREX_INSTRUMENTS,
+        futures: FUTURES_INSTRUMENTS
+      },
+      telegramBot: {
+        configured: Boolean(botCfg.botToken && botCfg.chatId),
+        enabled: Boolean(botCfg.enabled && botCfg.botToken && botCfg.chatId)
+      },
+      previews
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to load Signal Center configuration', details: error?.message || String(error) });
+  }
+});
+
+router.put('/signal-center/config', async (req: Request, res: Response) => {
+  try {
+    const patch = req.body || {};
+    const config = await updateSignalCenterConfig(patch);
+    const inFlight = await getOpenDispatchedSummary();
+    const previews = {
+      sndForex: telegramBotService.buildPreviewMessages('snd', 'forex', config),
+      sndFutures: telegramBotService.buildPreviewMessages('snd', 'futures', config),
+      efractalForex: telegramBotService.buildPreviewMessages('efractal', 'forex', config),
+      efractalFutures: telegramBotService.buildPreviewMessages('efractal', 'futures', config)
+    };
+    res.json({ success: true, config, inFlight, previews });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to update Signal Center configuration', details: error?.message || String(error) });
+  }
+});
+
+router.get('/signal-center/audit', async (req: Request, res: Response) => {
+  try {
+    const limit = Math.min(200, Math.max(1, parseInt(String(req.query.limit || '60'), 10) || 60));
+    const decision = req.query.decision as 'SENT' | 'SUPPRESSED' | 'FAILED' | undefined;
+    const source = req.query.source as string | undefined;
+    const entries = await getRecentDispatchAudit({
+      limit,
+      decision: decision && ['SENT', 'SUPPRESSED', 'FAILED'].includes(decision) ? decision : undefined,
+      source: source || undefined
+    });
+    res.json({ success: true, entries });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to load Signal Center audit log', details: error?.message || String(error) });
+  }
+});
+
+router.post('/signal-center/preview', async (req: Request, res: Response) => {
+  try {
+    const current = await getSignalCenterConfig();
+    const merged = mergeSignalCenterConfig(current, req.body?.config || {});
+    const source = req.body?.source === 'snd' ? 'snd' : 'efractal';
+    const market = req.body?.market === 'futures' ? 'futures' : 'forex';
+    const preview = telegramBotService.buildPreviewMessages(source, market, merged);
+    res.json({ success: true, preview });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to render preview', details: error?.message || String(error) });
+  }
+});
+
+router.post('/signal-center/test-send', async (req: Request, res: Response) => {
+  try {
+    const config = await getSignalCenterConfig(true);
+    const source = req.body?.source === 'snd' ? 'snd' : 'efractal';
+    const market = req.body?.market === 'futures' ? 'futures' : 'forex';
+    const messageType = String(req.body?.messageType || 'signal');
+    const previews = telegramBotService.buildPreviewMessages(source, market, config);
+    const textMap: Record<string, string> = {
+      signal: previews.signal,
+      tp1Manage: previews.tp1Manage,
+      tp2Manage: previews.tp2Manage,
+      beManage: previews.beManage,
+      slStatus: previews.slStatus,
+      beStatus: previews.beStatus
+    };
+    const text = textMap[messageType] || previews.signal;
+    const sent = await telegramBotService.sendMessage(text);
+    res.json({
+      success: sent,
+      sent,
+      text,
+      message: sent
+        ? 'Test message dispatched to Telegram.'
+        : 'Telegram bot credentials are not configured on this server.'
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to dispatch test message', details: error?.message || String(error) });
   }
 });
 

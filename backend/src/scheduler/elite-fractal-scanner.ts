@@ -7,6 +7,10 @@ import { queryDb } from '../db/database';
 import { createLogger } from '../telemetry/logger';
 import { getLiveQuoteDetails, getLiveCurrentPrice, getLiveCandles, prefetchLiveQuotes } from '../discovery/yahoo-provider';
 import { calculateTradeExcursion } from '../analytics/candle-excursion-service';
+import { getSignalCenterConfig } from '../notifications/signal-center-store';
+import { eliteFractalEvents } from '../notifications/signal-events';
+
+export { eliteFractalEvents };
 
 const logger = createLogger('EliteFractalScanner');
 
@@ -248,6 +252,30 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
       let exitPrice = isLong ? currentBid : currentAsk;
       let realizedR = 0;
 
+      // Optional +1.0R Breakeven rule (OFF by default — controlled from Super Admin Signal Center)
+      let efBreakevenAt1REnabled = false;
+      try {
+        const scCfg = await getSignalCenterConfig();
+        efBreakevenAt1REnabled = Boolean(scCfg.efractalBreakevenAt1R);
+      } catch {}
+
+      if (efBreakevenAt1REnabled && !isRunner && !isBE && maxExcursionR >= 1.0 && maxExcursionR < r1) {
+        const beNow = new Date().toISOString();
+        let metaObj: any = {};
+        try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
+        metaObj.be_moved_at = beNow;
+        await queryDb(
+          `UPDATE superadmin_edge_setups SET stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, metadata = ? WHERE id = ?`,
+          [entryPrice, initialStop, JSON.stringify(metaObj), setup.id]
+        );
+        setup.stop = entryPrice;
+        setup.initial_stop = initialStop;
+        setup.is_breakeven = 1;
+        setup.metadata = JSON.stringify(metaObj);
+        eliteFractalEvents.emit('ef_setup_breakeven', { ...setup });
+        logger.info({ instrument: setup.instrument, entryPrice }, '🛡️ EliteFractal: +1.0R BE enabled — Stop moved to Breakeven');
+      }
+
       if (!isLong) {
         // Bearish SELL setups:
         // Profit is downward: lowest price drops to/below TP2 / TP1.
@@ -275,6 +303,17 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
             `UPDATE superadmin_edge_setups SET signal_state = 'runner', stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, mfe = ?, metadata = ? WHERE id = ?`,
             [entryPrice, initialStop, Math.max(r1, maxExcursionR), JSON.stringify(metaObj), setup.id]
           );
+
+          eliteFractalEvents.emit('ef_setup_tp1_hit', {
+            ...setup,
+            signal_state: 'runner',
+            stop: entryPrice,
+            initial_stop: initialStop,
+            is_breakeven: 1,
+            tp1,
+            tp2,
+            metadata: JSON.stringify(metaObj)
+          });
 
           logger.info(
             { instrument: setup.instrument, tp1, entryPrice, initialStop, bankedR: metaObj.realized_r },
@@ -324,6 +363,17 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
             `UPDATE superadmin_edge_setups SET signal_state = 'runner', stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, mfe = ?, metadata = ? WHERE id = ?`,
             [entryPrice, initialStop, Math.max(r1, maxExcursionR), JSON.stringify(metaObj), setup.id]
           );
+
+          eliteFractalEvents.emit('ef_setup_tp1_hit', {
+            ...setup,
+            signal_state: 'runner',
+            stop: entryPrice,
+            initial_stop: initialStop,
+            is_breakeven: 1,
+            tp1,
+            tp2,
+            metadata: JSON.stringify(metaObj)
+          });
 
           logger.info(
             { instrument: setup.instrument, tp1, entryPrice, initialStop, bankedR: metaObj.realized_r },
@@ -434,6 +484,21 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
         );
 
         resolved++;
+        eliteFractalEvents.emit('ef_setup_resolved', {
+          setup: {
+            ...setup,
+            signal_state: 'resolved',
+            resolved_at: now,
+            stop: currentStop,
+            tp1,
+            tp2,
+            metadata: JSON.stringify(metaObj)
+          },
+          outcomeType,
+          wasRunner: isRunner,
+          exitPrice,
+          realizedR
+        });
         logger.info(
           { instrument: setup.instrument, outcomeType, realizedR, exitPrice, maeR, mfeR, durationMin },
           `🏁 EliteFractal: Signal resolved with ${outcomeType} (${realizedR}R) [MAE: ${maeR}R, MFE: ${mfeR}R, ${durationMin}m]`
@@ -634,6 +699,7 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
         metaObj.session_found = killzone.killzone;
         metaObj.session_found_at = ts;
         metaObj.trade_id = id;
+        metaObj.order_type = 'MARKET';
         const enrichedMetadata = JSON.stringify(metaObj);
 
         // INSTANT MARKET EXECUTION: Trade enters immediately at current market price
@@ -681,6 +747,35 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
         );
 
         created++;
+        eliteFractalEvents.emit('ef_setup_created', {
+          id,
+          instrument: candidate.instrument,
+          market: candidate.market,
+          created_at: ts,
+          created_by_run: runId,
+          killzone_origin: candidate.killzone_origin,
+          killzone_origin_at: candidate.killzone_origin_at,
+          bias: candidate.bias,
+          entry_zone_low: candidate.entry_zone_low,
+          entry_zone_high: candidate.entry_zone_high,
+          entry_zone_mid: execPrice,
+          entry_price_recorded: execPrice,
+          entry_triggered_at: ts,
+          stop: initialStop,
+          initial_stop: initialStop,
+          tp1,
+          tp2,
+          r_multiple_1: candidate.r_multiple_1 || 2.0,
+          r_multiple_2: candidate.r_multiple_2 || 3.0,
+          conviction_score: candidate.conviction_score ?? null,
+          liquidity_score: candidate.liquidity_score ?? null,
+          strategy_id: candidate.strategy_id ?? 'elite_fractal',
+          strategy_tier: candidate.strategy_tier ?? 'elite',
+          signal_state: 'active',
+          superseded: 0,
+          tradable: 1,
+          metadata: enrichedMetadata
+        });
         logger.info(
           { id, instrument: candidate.instrument, market, conviction: candidate.conviction_score, execPrice, stop: initialStop, tp1, tp2, sessionFound: killzone.killzone },
           `🛡️ EliteFractal: New exclusive signal published with verified MARKET EXECUTION entry for ${candidate.instrument}`

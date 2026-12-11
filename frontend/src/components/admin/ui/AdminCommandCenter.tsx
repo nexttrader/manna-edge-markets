@@ -195,8 +195,8 @@ export const AdminCommandCenter: React.FC<AdminCommandCenterProps> = ({
         },
         {
           id: 'vault_notifications',
-          title: 'Notification Governance & Telegram Alerts',
-          description: 'Configure multi-market Telegram broadcast feeds & triggers',
+          title: 'Signal Center & Telegram Broadcast Controls',
+          description: 'Switch SND vs EFractal streams, filter markets/assets, set exit & cutoff rules',
           category: 'Destinations',
           icon: '📡',
           tag: 'Vault',
