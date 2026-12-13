@@ -10,7 +10,7 @@ export interface UserProfile {
   role: 'trader' | 'admin' | 'super_admin';
   tier: 'free' | 'forex_only' | 'futures_forex' | string;
   marketAccess: string;
-  status: 'active' | 'suspended' | 'paused' | 'pending_deletion' | 'expired';
+  status: 'active' | 'inactive' | 'suspended' | 'paused' | 'pending_deletion' | 'expired';
   subscriptionStatus?: 'active' | 'trialing' | 'paused' | 'expired' | 'canceled';
   subscriptionStart?: string;
   subscriptionEnd?: string;
@@ -42,6 +42,13 @@ export interface UserProfile {
     allowCalculators?: boolean;
     trialName?: string;
   };
+  membershipTier?: 'trial_7day' | 'premium' | 'vip' | string;
+  accessExpiresAt?: string;
+  membershipSource?: string;
+  billingRenewalAt?: string;
+  graceExpiresAt?: string;
+  revokedReason?: string;
+  sessionVersion?: number;
 }
 
 export interface UserWithExportMetrics extends UserProfile {
@@ -89,6 +96,13 @@ const mapRowToUserProfile = (row: any): UserProfile => {
     trialExpired: row.trial_expired === 1 || row.trial_expired === true,
     trialExtendedCount: row.trial_extended_count,
     customFeatures: row.custom_features ? JSON.parse(row.custom_features) : undefined,
+    membershipTier: row.membership_tier || undefined,
+    accessExpiresAt: row.access_expires_at || undefined,
+    membershipSource: row.membership_source || undefined,
+    billingRenewalAt: row.billing_renewal_at || undefined,
+    graceExpiresAt: row.grace_expires_at || undefined,
+    revokedReason: row.revoked_reason || undefined,
+    sessionVersion: typeof row.session_version === 'number' ? row.session_version : Number(row.session_version) || 1,
   };
 };
 
@@ -100,7 +114,10 @@ const mapUserProfileToParams = (u: UserProfile): any[] => {
     u.createdAt, u.lastActive || null, u.preferredMarket || null, u.riskLimit || null, u.signalsViewed || 0,
     u.watchlistCount || 0, u.deletedAt || null, u.purgeAt || null, u.daysRemaining || null, u.isTrial ? 1 : 0,
     u.trialStartedAt || null, u.trialExpiresAt || null, u.trialDaysRemaining || null, u.trialExpired ? 1 : 0,
-    u.trialExtendedCount || 0, u.customFeatures ? JSON.stringify(u.customFeatures) : null
+    u.trialExtendedCount || 0, u.customFeatures ? JSON.stringify(u.customFeatures) : null,
+    u.membershipTier || null, u.accessExpiresAt || null, u.membershipSource || null,
+    u.billingRenewalAt || null, u.graceExpiresAt || null, u.revokedReason || null,
+    u.sessionVersion || 1
   ];
 };
 
@@ -111,9 +128,11 @@ const upsertUserSql = `
     pause_start_date, pause_resume_date, paused_remaining_days, created_at, last_active,
     preferred_market, risk_limit, signals_viewed, watchlist_count, deleted_at, purge_at,
     days_remaining, is_trial, trial_started_at, trial_expires_at, trial_days_remaining,
-    trial_expired, trial_extended_count, custom_features
+    trial_expired, trial_extended_count, custom_features,
+    membership_tier, access_expires_at, membership_source, billing_renewal_at,
+    grace_expires_at, revoked_reason, session_version
   ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
   )
   ON CONFLICT (email) DO UPDATE SET
     name = EXCLUDED.name,
@@ -145,7 +164,14 @@ const upsertUserSql = `
     trial_days_remaining = EXCLUDED.trial_days_remaining,
     trial_expired = EXCLUDED.trial_expired,
     trial_extended_count = EXCLUDED.trial_extended_count,
-    custom_features = EXCLUDED.custom_features
+    custom_features = EXCLUDED.custom_features,
+    membership_tier = EXCLUDED.membership_tier,
+    access_expires_at = EXCLUDED.access_expires_at,
+    membership_source = EXCLUDED.membership_source,
+    billing_renewal_at = EXCLUDED.billing_renewal_at,
+    grace_expires_at = EXCLUDED.grace_expires_at,
+    revoked_reason = EXCLUDED.revoked_reason,
+    session_version = EXCLUDED.session_version
 `;
 
 export const upsertUser = async (user: UserProfile) => {
@@ -159,15 +185,18 @@ export const upsertUser = async (user: UserProfile) => {
 };
 
 export const enrichTrialStatus = (u: UserProfile): UserProfile => {
-  if (u.isTrial && u.trialExpiresAt) {
-    const now = Date.now();
-    const expiresTime = new Date(u.trialExpiresAt).getTime();
+  const now = Date.now();
+  const effectiveExpiry = u.accessExpiresAt || (u.isTrial ? u.trialExpiresAt : undefined);
+
+  if (effectiveExpiry) {
+    const expiresTime = new Date(effectiveExpiry).getTime();
     const remainingMs = Math.max(0, expiresTime - now);
     const trialDaysRemaining = Math.ceil(remainingMs / (1000 * 60 * 60 * 24));
     const trialExpired = remainingMs <= 0;
-    const status = trialExpired ? 'expired' : u.status;
+    const status = trialExpired && u.status === 'active' ? 'expired' : u.status;
     return { ...u, trialDaysRemaining, trialExpired, status };
   }
+
   return u;
 };
 

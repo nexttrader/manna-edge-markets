@@ -1,5 +1,5 @@
 import express, { Request, Response } from 'express';
-import { publishEvents } from '../publish-gate/publish-gate';
+import { publishEvents } from '../notifications/signal-events';
 
 const router = express.Router();
 
@@ -22,6 +22,8 @@ router.get('/events', (req: Request, res: Response) => {
   const handleCircuitBreaker = (payload: any) => sendEvent('circuit_breaker', payload);
   const handleReportPublished = (payload: any) => sendEvent('performance_report_published', payload);
   const handleReportRecalled = (payload: any) => sendEvent('performance_report_recalled', payload);
+  const handleSessionRevoked = (payload: any) => sendEvent('session_revoked', payload);
+  const handleMembershipUpdated = (payload: any) => sendEvent('membership_updated', payload);
 
   publishEvents.on('run_complete', handleRunComplete);
   publishEvents.on('setup_created', handleSetupCreated);
@@ -31,6 +33,8 @@ router.get('/events', (req: Request, res: Response) => {
   publishEvents.on('circuit_breaker', handleCircuitBreaker);
   publishEvents.on('performance_report_published', handleReportPublished);
   publishEvents.on('performance_report_recalled', handleReportRecalled);
+  publishEvents.on('session_revoked', handleSessionRevoked);
+  publishEvents.on('membership_updated', handleMembershipUpdated);
 
   const keepAlive = setInterval(() => {
     res.write(': keep-alive\n\n');
@@ -45,6 +49,8 @@ router.get('/events', (req: Request, res: Response) => {
     publishEvents.off('circuit_breaker', handleCircuitBreaker);
     publishEvents.off('performance_report_published', handleReportPublished);
     publishEvents.off('performance_report_recalled', handleReportRecalled);
+    publishEvents.off('session_revoked', handleSessionRevoked);
+    publishEvents.off('membership_updated', handleMembershipUpdated);
     clearInterval(keepAlive);
   });
 });

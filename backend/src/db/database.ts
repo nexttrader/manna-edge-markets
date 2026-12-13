@@ -120,6 +120,13 @@ export async function initializeDatabase(): Promise<void> {
                     `CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_state_created_desc ON forex_edge_setups(signal_state, created_at DESC)`,
                     `CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_superseded_state ON forex_edge_setups(superseded, signal_state)`,
                     `CREATE INDEX IF NOT EXISTS idx_user_profiles_lower_email ON user_profiles(LOWER(email))`,
+                    `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS membership_tier TEXT`,
+                    `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS access_expires_at TEXT`,
+                    `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS membership_source TEXT`,
+                    `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS billing_renewal_at TEXT`,
+                    `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS grace_expires_at TEXT`,
+                    `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS revoked_reason TEXT`,
+                    `ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS session_version INTEGER DEFAULT 1`,
                     // Hard-cap PnL values in outcomes table to exact R multiples
                     `UPDATE outcomes SET realized_pl = -1.0 WHERE outcome_type = 'sl_hit' AND (realized_pl IS NULL OR realized_pl < -1.0 OR realized_pl > 0)`,
                     `UPDATE outcomes SET realized_pl = 0.0 WHERE (outcome_type = 'be_hit' OR outcome_type = 'breakeven') AND realized_pl != 0.0`,
@@ -408,7 +415,14 @@ export async function initializeDatabase(): Promise<void> {
                         trial_days_remaining INTEGER,
                         trial_expired INTEGER DEFAULT 0,
                         trial_extended_count INTEGER DEFAULT 0,
-                        custom_features TEXT
+                        custom_features TEXT,
+                        membership_tier TEXT,
+                        access_expires_at TEXT,
+                        membership_source TEXT,
+                        billing_renewal_at TEXT,
+                        grace_expires_at TEXT,
+                        revoked_reason TEXT,
+                        session_version INTEGER DEFAULT 1
                     );
 
                     CREATE TABLE IF NOT EXISTS custom_trial_templates (
@@ -705,6 +719,13 @@ export async function initializeDatabase(): Promise<void> {
     try { db.exec(`ALTER TABLE strategy_settings ADD COLUMN public_max_signals INTEGER DEFAULT 6`); } catch {}
     try { db.exec(`ALTER TABLE strategy_settings ADD COLUMN public_min_conviction REAL DEFAULT 70.0`); } catch {}
     try { db.exec(`ALTER TABLE strategy_settings ADD COLUMN halved_floor_tp1_be INTEGER DEFAULT 0`); } catch {}
+    try { db.exec(`ALTER TABLE user_profiles ADD COLUMN membership_tier TEXT`); } catch {}
+    try { db.exec(`ALTER TABLE user_profiles ADD COLUMN access_expires_at TEXT`); } catch {}
+    try { db.exec(`ALTER TABLE user_profiles ADD COLUMN membership_source TEXT`); } catch {}
+    try { db.exec(`ALTER TABLE user_profiles ADD COLUMN billing_renewal_at TEXT`); } catch {}
+    try { db.exec(`ALTER TABLE user_profiles ADD COLUMN grace_expires_at TEXT`); } catch {}
+    try { db.exec(`ALTER TABLE user_profiles ADD COLUMN revoked_reason TEXT`); } catch {}
+    try { db.exec(`ALTER TABLE user_profiles ADD COLUMN session_version INTEGER DEFAULT 1`); } catch {}
     try { db.exec(`UPDATE strategy_settings SET halved_floor_tp1_be = 1 WHERE id = 'manna_snd' AND (halved_floor_tp1_be IS NULL OR halved_floor_tp1_be = 0)`); } catch {}
     try { db.exec(`CREATE TABLE IF NOT EXISTS admin_strategy_access (user_email TEXT NOT NULL, strategy_id TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (user_email, strategy_id))`); } catch {}
     try { db.exec(`CREATE TABLE IF NOT EXISTS system_maintenance (id TEXT PRIMARY KEY DEFAULT 'current', enabled INTEGER DEFAULT 0, message TEXT DEFAULT 'Manna is currently undergoing scheduled system maintenance.', estimated_return_time TEXT DEFAULT 'Asia Session Today', updated_at TEXT, updated_by TEXT)`); } catch {}

@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { API_BASE } from '../config';
+import { API_BASE, SKOOL_UPGRADE_URL } from '../config';
 
 type Step = 'request_form' | 'submitting' | 'submitted';
 
 export const TrialExpiredModal: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshProfile } = useAuth();
   const [step, setStep] = useState<Step>('request_form');
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [requestedTier, setRequestedTier] = useState<'futures_forex' | 'forex_only' | 'custom'>('futures_forex');
   const [contactInfo, setContactInfo] = useState('');
   const [message, setMessage] = useState(
@@ -15,15 +16,38 @@ export const TrialExpiredModal: React.FC = () => {
   );
   const [error, setError] = useState<string | null>(null);
 
-  // Expired check: check both flag and real-time timestamp
-  const isExpired = Boolean(
-    user && user.isTrial && (
-      user.trialExpired || 
-      (user.trialExpiresAt && new Date(user.trialExpiresAt).getTime() <= Date.now())
-    )
+  if (!user || user.role === 'admin' || user.role === 'super_admin') return null;
+
+  const effectiveExpiry = user.accessExpiresAt || (user.isTrial ? user.trialExpiresAt : undefined);
+  const isAccessExpired = Boolean(
+    user.status === 'expired' ||
+      (effectiveExpiry && new Date(effectiveExpiry).getTime() <= Date.now()) ||
+      (user.isTrial && user.trialExpired)
+  );
+  const isGraceExpired = Boolean(
+    user.graceExpiresAt && new Date(user.graceExpiresAt).getTime() <= Date.now()
+  );
+  const isInactive = user.status === 'inactive' || isGraceExpired;
+
+  if (!isAccessExpired && !isInactive) return null;
+
+  const isSkoolMember = Boolean(
+    isInactive ||
+      user.membershipTier === 'trial_7day' ||
+      user.membershipTier === 'premium' ||
+      user.membershipTier === 'vip' ||
+      (user.membershipSource || '').startsWith('skool') ||
+      (user.membershipSource || '').startsWith('stripe')
   );
 
-  if (!user || !user.isTrial || !isExpired) return null;
+  const handleRefreshAccess = async () => {
+    setRefreshing(true);
+    try {
+      await refreshProfile();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,6 +94,118 @@ export const TrialExpiredModal: React.FC = () => {
       window.location.href = '/login';
     }
   };
+
+  if (isSkoolMember) {
+    const isTrialEnded = user.membershipTier === 'trial_7day' && !isInactive;
+    return (
+      <div style={{
+        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+        background: 'rgba(6, 2, 14, 0.97)', backdropFilter: 'blur(16px)',
+        zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: '20px', fontFamily: "'Space Mono', 'Courier New', monospace"
+      }}>
+        <div style={{
+          background: '#0d061a', border: '2px solid #ffd700', borderRadius: '16px',
+          padding: '32px', maxWidth: '520px', width: '100%', color: '#fff',
+          boxShadow: '0 0 50px rgba(255, 215, 0, 0.35)', textAlign: 'center'
+        }}>
+          <div style={{ fontSize: '3.2rem', marginBottom: '8px' }}>🔒</div>
+          <h2 style={{ color: '#ffd700', margin: '4px 0 8px 0', fontSize: '1.35rem', fontWeight: 900, letterSpacing: '1px' }}>
+            {isTrialEnded ? '7-DAY TRIAL PASS CONCLUDED' : 'MEMBERSHIP ACCESS PAUSED'}
+          </h2>
+          <p style={{ color: '#00e5ff', margin: '0 0 18px 0', fontSize: '0.84rem', fontWeight: 800 }}>
+            {isTrialEnded ? 'UPGRADE ON SKOOL TO UNLOCK MONTHLY ACCESS' : 'RENEW ON SKOOL TO REACTIVATE IMMEDIATELY'}
+          </p>
+
+          <div style={{
+            background: 'rgba(255, 215, 0, 0.08)',
+            border: '1px solid rgba(255, 215, 0, 0.3)',
+            borderRadius: '10px',
+            padding: '16px',
+            fontSize: '0.84rem',
+            color: '#e2e8f0',
+            lineHeight: 1.6,
+            marginBottom: '22px',
+            textAlign: 'left'
+          }}>
+            {isTrialEnded ? (
+              <>
+                Your <strong>7-Day Full Access Pass</strong> for <strong>{user.email}</strong> has ended.
+                Upgrade to a Kingdom Day Traders monthly plan on Skool to restore instant access to live Futures &amp; Forex signals and EdgeFinder.
+              </>
+            ) : (
+              <>
+                Your Manna Edge Markets membership for <strong>{user.email}</strong> is currently inactive.
+                Re-subscribe or update your billing on Skool using the same email address and your trading desk will unlock automatically.
+              </>
+            )}
+          </div>
+
+          <a
+            href={SKOOL_UPGRADE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: 'block',
+              width: '100%',
+              boxSizing: 'border-box',
+              background: 'linear-gradient(135deg, #f5e096 0%, #d4af37 52%, #b8860b 100%)',
+              color: '#09090b',
+              padding: '14px 20px',
+              borderRadius: '10px',
+              textDecoration: 'none',
+              fontWeight: 900,
+              fontSize: '0.95rem',
+              boxShadow: '0 10px 26px rgba(212, 175, 55, 0.35)',
+              marginBottom: '12px'
+            }}
+          >
+            👑 {isTrialEnded ? 'Upgrade Plan on Skool →' : 'Renew Membership on Skool →'}
+          </a>
+
+          <div style={{ display: 'flex', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={handleRefreshAccess}
+              disabled={refreshing}
+              style={{
+                flex: 1,
+                background: 'rgba(0, 229, 255, 0.14)',
+                color: '#00e5ff',
+                border: '1px solid rgba(0, 229, 255, 0.45)',
+                padding: '12px',
+                borderRadius: '8px',
+                fontWeight: 800,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                fontFamily: 'inherit'
+              }}
+            >
+              {refreshing ? 'Checking...' : "🔄 I've Upgraded — Refresh"}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                background: 'rgba(255,255,255,0.08)',
+                color: '#ccc',
+                border: '1px solid rgba(255,255,255,0.2)',
+                padding: '12px 18px',
+                borderRadius: '8px',
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                fontFamily: 'inherit'
+              }}
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{

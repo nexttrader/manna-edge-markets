@@ -213,7 +213,14 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     trial_days_remaining INTEGER,
     trial_expired INTEGER DEFAULT 0,
     trial_extended_count INTEGER DEFAULT 0,
-    custom_features TEXT
+    custom_features TEXT,
+    membership_tier TEXT,
+    access_expires_at TEXT,
+    membership_source TEXT,
+    billing_renewal_at TEXT,
+    grace_expires_at TEXT,
+    revoked_reason TEXT,
+    session_version INTEGER DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS custom_trial_templates (

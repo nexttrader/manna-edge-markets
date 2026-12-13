@@ -8,6 +8,7 @@ export interface User {
   name: string;
   email: string;
   role: RoleViewMode;
+  status?: 'active' | 'inactive' | 'suspended' | 'paused' | 'pending_deletion' | 'expired';
   tier?: 'free' | 'forex_only' | 'futures_forex';
   marketAccess?: 'all' | 'futures' | 'forex';
   mustChangePassword?: boolean;
@@ -16,6 +17,12 @@ export interface User {
   trialDaysRemaining?: number;
   trialExpired?: boolean;
   lastActive?: string;
+  membershipTier?: 'trial_7day' | 'premium' | 'vip' | string;
+  membershipSource?: string;
+  accessExpiresAt?: string;
+  billingRenewalAt?: string;
+  graceExpiresAt?: string;
+  revokedReason?: string;
   customFeatures?: {
     maxSignals?: number;
     strategyAccess?: string;
@@ -24,8 +31,20 @@ export interface User {
   };
 }
 
+export interface LoginMeta {
+  token?: string;
+  status?: User['status'];
+  membershipTier?: string;
+  membershipSource?: string;
+  accessExpiresAt?: string;
+  billingRenewalAt?: string;
+  graceExpiresAt?: string;
+  revokedReason?: string;
+}
+
 interface AuthContextType {
   user: User | null;
+  token: string | null;
   originalAdmin: User | null;
   isImpersonating: boolean;
   actualRole: RoleViewMode;
@@ -43,9 +62,11 @@ interface AuthContextType {
     trialDaysRemaining?: number,
     trialExpired?: boolean,
     trialExpiresAt?: string,
-    customFeatures?: any
+    customFeatures?: any,
+    meta?: LoginMeta
   ) => void;
   logout: () => void;
+  refreshProfile: () => Promise<void>;
   elevateToSuperAdmin: () => void;
   impersonateUser: (targetUser: User) => void;
   stopImpersonating: () => void;
@@ -78,6 +99,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       const saved = localStorage.getItem('manna_user');
       return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [token, setToken] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('manna_token');
     } catch {
       return null;
     }
@@ -139,6 +168,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [originalAdmin]);
 
+  useEffect(() => {
+    try {
+      if (token) {
+        localStorage.setItem('manna_token', token);
+      } else {
+        localStorage.removeItem('manna_token');
+      }
+    } catch {}
+  }, [token]);
+
   const login = (
     email: string,
     role: 'trader' | 'admin' | 'super_admin' = 'trader',
@@ -149,7 +188,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     trialDaysRemaining?: number,
     trialExpired: boolean = false,
     trialExpiresAt?: string,
-    customFeatures?: any
+    customFeatures?: any,
+    meta?: LoginMeta
   ) => {
     const defaultName = role === 'super_admin' ? 'Super Administrator (Master)' : role === 'admin' ? 'System Administrator' : 'Institutional Trader';
     const newUser: User = {
@@ -157,16 +197,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       name: name || defaultName,
       email,
       role,
+      status: meta?.status || 'active',
       tier: (role === 'admin' || role === 'super_admin') ? 'futures_forex' : tier as any,
       marketAccess: tier === 'forex_only' ? 'forex' : 'all',
       mustChangePassword,
       isTrial,
       trialDaysRemaining,
       trialExpired,
-      trialExpiresAt,
+      trialExpiresAt: trialExpiresAt || meta?.accessExpiresAt,
+      membershipTier: meta?.membershipTier,
+      membershipSource: meta?.membershipSource,
+      accessExpiresAt: meta?.accessExpiresAt,
+      billingRenewalAt: meta?.billingRenewalAt,
+      graceExpiresAt: meta?.graceExpiresAt,
+      revokedReason: meta?.revokedReason,
       customFeatures
     };
     setOriginalAdmin(null);
+    if (meta?.token !== undefined) {
+      setToken(meta.token || null);
+    }
     setUser(newUser);
   };
 
@@ -178,34 +228,113 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const refreshProfile = async () => {
+    if (!user || isImpersonating || user.email === 'client@mannaedge.com') return;
+    try {
+      const headers: Record<string, string> = {};
+      const currentToken = token || localStorage.getItem('manna_token');
+      if (currentToken) {
+        headers['Authorization'] = `Bearer ${currentToken}`;
+      }
+      const res = await fetch(`${API_BASE}/api/admin/auth/profile?email=${encodeURIComponent(user.email)}`, { headers });
+      const data = await res.json();
+
+      if (res.status === 401 && data?.code === 'SESSION_REVOKED') {
+        setToken(null);
+        localStorage.removeItem('manna_token');
+        setUser(prev => {
+          if (!prev) return null;
+          const revoked: User = {
+            ...prev,
+            status: 'inactive',
+            graceExpiresAt: undefined,
+            revokedReason: data?.user?.revokedReason || 'session_revoked',
+            membershipTier: data?.user?.membershipTier ?? prev.membershipTier,
+            membershipSource: data?.user?.membershipSource ?? prev.membershipSource,
+          };
+          localStorage.setItem('manna_user', JSON.stringify(revoked));
+          return revoked;
+        });
+        return;
+      }
+
+      if (data.success && data.user) {
+        setUser(prev => {
+          if (!prev) return null;
+          const updated: User = {
+            ...prev,
+            name: data.user.name,
+            role: data.user.role,
+            status: data.user.status,
+            tier: data.user.tier,
+            marketAccess: data.user.marketAccess,
+            mustChangePassword: data.user.mustChangePassword,
+            isTrial: data.user.isTrial,
+            trialExpiresAt: data.user.trialExpiresAt,
+            trialDaysRemaining: data.user.trialDaysRemaining,
+            trialExpired: data.user.trialExpired,
+            membershipTier: data.user.membershipTier,
+            membershipSource: data.user.membershipSource,
+            accessExpiresAt: data.user.accessExpiresAt,
+            billingRenewalAt: data.user.billingRenewalAt,
+            graceExpiresAt: data.user.graceExpiresAt,
+            revokedReason: data.user.revokedReason,
+            customFeatures: data.user.customFeatures,
+          };
+          localStorage.setItem('manna_user', JSON.stringify(updated));
+          return updated;
+        });
+      }
+    } catch (err) {
+      console.error('Failed to sync user profile:', err);
+    }
+  };
+
   useEffect(() => {
-    if (user && !isImpersonating) {
-      // Sync user profile state dynamically on app load
-      fetch(`${API_BASE}/api/admin/auth/profile?email=${encodeURIComponent(user.email)}`)
-        .then(res => res.json())
-        .then(data => {
-          if (data.success && data.user) {
+    if (!user || isImpersonating || user.email === 'client@mannaedge.com') return;
+
+    refreshProfile();
+
+    // Periodic membership sync (every 60s) to enforce 7-day trial & 24h grace cutoffs
+    const pollInterval = setInterval(() => {
+      refreshProfile();
+    }, 60_000);
+
+    // Real-time SSE listener for instant revoke / grace countdown / upgrade unlocks
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(`${API_BASE}/api/events`);
+      es.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          const targetEmail = String(msg?.payload?.email || '').trim().toLowerCase();
+          if (!targetEmail || targetEmail !== user.email.trim().toLowerCase()) return;
+
+          if (msg.type === 'session_revoked') {
+            setToken(null);
+            try { localStorage.removeItem('manna_token'); } catch {}
             setUser(prev => {
               if (!prev) return null;
-              const updated = {
+              const revoked: User = {
                 ...prev,
-                name: data.user.name,
-                role: data.user.role,
-                tier: data.user.tier,
-                mustChangePassword: data.user.mustChangePassword,
-                isTrial: data.user.isTrial,
-                trialExpiresAt: data.user.trialExpiresAt,
-                trialDaysRemaining: data.user.trialDaysRemaining,
-                trialExpired: data.user.trialExpired,
-                customFeatures: data.user.customFeatures,
+                status: 'inactive',
+                graceExpiresAt: undefined,
+                revokedReason: msg.payload?.reason || 'subscription_canceled',
               };
-              localStorage.setItem('manna_user', JSON.stringify(updated));
-              return updated;
+              try { localStorage.setItem('manna_user', JSON.stringify(revoked)); } catch {}
+              return revoked;
             });
+          } else if (msg.type === 'membership_updated') {
+            refreshProfile();
           }
-        })
-        .catch(err => console.error('Failed to sync user profile:', err));
-    }
+        } catch {}
+      };
+    } catch {}
+
+    return () => {
+      clearInterval(pollInterval);
+      if (es) es.close();
+    };
   }, [user?.email, isImpersonating]);
 
   const impersonateUser = (targetUser: User) => {
@@ -247,10 +376,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = () => {
     setUser(null);
+    setToken(null);
     setOriginalAdmin(null);
     setViewRoleState('super_admin');
     try {
       localStorage.removeItem('manna_user');
+      localStorage.removeItem('manna_token');
       localStorage.removeItem('manna_original_admin');
       localStorage.removeItem('manna_passcode_unlocked');
       localStorage.removeItem(VIEW_ROLE_KEY);
@@ -263,7 +394,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   return (
     <AuthContext.Provider 
       value={{ 
-        user, 
+        user,
+        token,
         originalAdmin, 
         isImpersonating, 
         actualRole,
@@ -272,7 +404,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         effectiveRole,
         setViewRole,
         login, 
-        logout, 
+        logout,
+        refreshProfile,
         elevateToSuperAdmin,
         impersonateUser, 
         stopImpersonating,

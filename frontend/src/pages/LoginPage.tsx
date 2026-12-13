@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { API_BASE, BOOK_DEMO_URL } from '../config';
+import { API_BASE, BOOK_DEMO_URL, SKOOL_UPGRADE_URL } from '../config';
 import './LoginPage.css';
 
 export interface LoginPageProps {
@@ -22,16 +22,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
     new URLSearchParams(location.search).get('trial') === 'true' ||
     new URLSearchParams(location.search).get('demo') === 'true';
 
-  // Auth Flow Steps: 'email' | 'create_password' | 'enter_password' | 'book_demo'
-  const [step, setStep] = useState<'email' | 'create_password' | 'enter_password' | 'book_demo'>(
+  // Auth Flow Steps: 'email' | 'create_password' | 'enter_password' | 'book_demo' | 'access_expired'
+  const [step, setStep] = useState<'email' | 'create_password' | 'enter_password' | 'book_demo' | 'access_expired'>(
     isExplicitDemo ? 'book_demo' : 'email'
   );
+  const [expiredNotice, setExpiredNotice] = useState<{ message: string; upgradeUrl: string } | null>(null);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [role, setRole] = useState<'trader' | 'admin' | 'super_admin'>('trader');
-  const [tier, setTier] = useState<'free' | 'forex_only' | 'futures_forex'>('futures_forex');
   const [unregisteredEmail, setUnregisteredEmail] = useState<string | null>(null);
 
   const [userInfo, setUserInfo] = useState<{
@@ -42,6 +41,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
     customFeatures?: any;
     role?: string;
     tier?: string;
+    membershipTier?: string;
+    membershipSource?: string;
+    accessExpiresAt?: string;
+    graceExpiresAt?: string;
+    billingRenewalAt?: string;
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,17 +76,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
         throw new Error(data.error || 'Failed to verify email');
       }
 
-      if (data.status === 'preloaded_first_login') {
+      if (data.status === 'access_expired' || data.status === 'inactive') {
+        setUnregisteredEmail(null);
+        setExpiredNotice({
+          message:
+            data.message ||
+            'Your Manna Edge Markets access has expired or is currently inactive. Upgrade or renew on Skool to unlock instant access.',
+          upgradeUrl: data.upgradeUrl || SKOOL_UPGRADE_URL,
+        });
+        setStep('access_expired');
+      } else if (data.status === 'preloaded_first_login') {
         setUnregisteredEmail(null);
         setUserInfo({
           name: data.name,
           isTrial: data.isTrial,
           trialDaysRemaining: data.trialDaysRemaining,
+          trialExpiresAt: data.trialExpiresAt,
           role: data.role,
-          tier: data.tier
+          tier: data.tier,
+          membershipTier: data.membershipTier,
+          membershipSource: data.membershipSource,
+          accessExpiresAt: data.accessExpiresAt,
+          graceExpiresAt: data.graceExpiresAt,
+          billingRenewalAt: data.billingRenewalAt,
         });
-        setRole(data.role || 'trader');
-        setTier(data.tier || 'futures_forex');
         setStep('create_password');
       } else if (data.status === 'existing_member') {
         setUnregisteredEmail(null);
@@ -93,10 +110,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
           isTrial: data.isTrial,
           trialDaysRemaining: data.trialDaysRemaining,
           trialExpiresAt: data.trialExpiresAt,
-          customFeatures: data.customFeatures
+          customFeatures: data.customFeatures,
+          membershipTier: data.membershipTier,
+          membershipSource: data.membershipSource,
+          accessExpiresAt: data.accessExpiresAt,
+          graceExpiresAt: data.graceExpiresAt,
+          billingRenewalAt: data.billingRenewalAt,
         });
-        setRole(data.role || 'trader');
-        setTier(data.tier || 'futures_forex');
         setStep('enter_password');
       } else {
         setUnregisteredEmail(trimmedEmail);
@@ -148,7 +168,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
         activeUser.trialDaysRemaining,
         activeUser.trialExpired,
         activeUser.trialExpiresAt,
-        activeUser.customFeatures
+        activeUser.customFeatures,
+        {
+          token: data.token,
+          status: activeUser.status,
+          membershipTier: activeUser.membershipTier,
+          membershipSource: activeUser.membershipSource,
+          accessExpiresAt: activeUser.accessExpiresAt,
+          billingRenewalAt: activeUser.billingRenewalAt,
+          graceExpiresAt: activeUser.graceExpiresAt,
+          revokedReason: activeUser.revokedReason,
+        }
       );
       navigate(activeUser.role === 'admin' || activeUser.role === 'super_admin' ? '/admin' : '/dashboard');
     } catch (err: any) {
@@ -157,27 +187,69 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
     }
   };
 
-  // Step 2B: Sign In Existing Member
-  const handleSignIn = (e: React.FormEvent) => {
+  // Step 2B: Sign In Existing Member (verified server-side with active session token)
+  const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password) {
       setError('Please enter your password.');
       return;
     }
-    setError(null);
-    login(
-      email.trim(),
-      role,
-      userInfo?.name || 'Institutional Trader',
-      tier,
-      false,
-      userInfo?.isTrial,
-      userInfo?.trialDaysRemaining,
-      false,
-      userInfo?.trialExpiresAt,
-      userInfo?.customFeatures
-    );
-    navigate(role === 'admin' || role === 'super_admin' ? '/admin' : '/dashboard');
+
+    try {
+      setLoading(true);
+      setError(null);
+
+      const res = await fetch(`${API_BASE}/api/admin/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password })
+      });
+
+      const data = await res.json();
+      setLoading(false);
+
+      if (res.status === 403 && (data.code === 'ACCESS_EXPIRED' || data.code === 'MEMBERSHIP_INACTIVE' || data.code === 'GRACE_EXPIRED')) {
+        setExpiredNotice({
+          message: data.error || 'Your access has expired. Upgrade on Skool to continue.',
+          upgradeUrl: data.upgradeUrl || SKOOL_UPGRADE_URL,
+        });
+        setStep('access_expired');
+        return;
+      }
+
+      if (!res.ok || !data.success) {
+        setError(data.error || 'Incorrect password. Please try again.');
+        return;
+      }
+
+      const activeUser = data.user;
+      login(
+        activeUser.email,
+        activeUser.role,
+        activeUser.name,
+        activeUser.tier,
+        activeUser.mustChangePassword,
+        activeUser.isTrial,
+        activeUser.trialDaysRemaining,
+        activeUser.trialExpired,
+        activeUser.trialExpiresAt,
+        activeUser.customFeatures,
+        {
+          token: data.token,
+          status: activeUser.status,
+          membershipTier: activeUser.membershipTier,
+          membershipSource: activeUser.membershipSource,
+          accessExpiresAt: activeUser.accessExpiresAt,
+          billingRenewalAt: activeUser.billingRenewalAt,
+          graceExpiresAt: activeUser.graceExpiresAt,
+          revokedReason: activeUser.revokedReason,
+        }
+      );
+      navigate(activeUser.role === 'admin' || activeUser.role === 'super_admin' ? '/admin' : '/dashboard');
+    } catch (err: any) {
+      setLoading(false);
+      setError(err.message || 'Unable to sign in right now. Please try again.');
+    }
   };
 
   const handleResetStep = () => {
@@ -298,10 +370,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
                 <p>
                   {userInfo?.role === 'admin' || userInfo?.role === 'super_admin' ? (
                     <>Set up your private password below to activate your <strong>Administrative Access</strong>.</>
+                  ) : userInfo?.membershipTier === 'trial_7day' ? (
+                    <>Your <strong>7-Day Full Access Pass</strong> is active! Create your password below to launch Manna Edge Markets.</>
+                  ) : userInfo?.membershipTier === 'premium' || userInfo?.membershipTier === 'vip' ? (
+                    <>Your <strong>Kingdom Day Traders {userInfo.membershipTier.toUpperCase()} Membership</strong> is active! Create your password below to launch Manna Edge Markets.</>
                   ) : userInfo?.isTrial ? (
                     <>Welcome back! Set your password below to activate your <strong>VIP Pass Access</strong>.</>
                   ) : (
-                    <>Welcome back! As part of our recent system upgrade, we kindly ask that you reset your password to restore your <strong>Full Membership Access</strong>. Once set, you&apos;ll be able to log in normally moving forward.</>
+                    <>Welcome! Set your password below to activate your <strong>Full Membership Access</strong>. Once set, you&apos;ll be able to log in normally moving forward.</>
                   )}
                 </p>
               </div>
@@ -376,14 +452,60 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
               />
             </div>
 
-            <button type="submit" className="btn-submit font-mono">
-              🚀 Sign In to Trading Desk
+            <button type="submit" className="btn-submit font-mono" disabled={loading}>
+              {loading ? 'Signing In...' : '🚀 Sign In to Trading Desk'}
             </button>
 
             <button type="button" onClick={handleResetStep} className="btn-back-step font-mono">
               ← Change Email
             </button>
           </form>
+        )}
+
+        {/* STEP 2D: EXPIRED TRIAL OR INACTIVE MEMBERSHIP — UPGRADE ON SKOOL */}
+        {step === 'access_expired' && (
+          <div className="login-form">
+            <div
+              className="welcome-banner glass-card font-mono"
+              style={{ border: '1px solid rgba(255, 215, 0, 0.55)', background: 'rgba(255, 215, 0, 0.08)' }}
+            >
+              <div className="welcome-icon">🔒</div>
+              <div>
+                <h4 style={{ color: '#ffd700', margin: '0 0 4px 0' }}>
+                  Membership Upgrade Required
+                </h4>
+                <p style={{ margin: 0, fontSize: '0.82rem', color: '#e2e8f0', lineHeight: 1.5 }}>
+                  {expiredNotice?.message ||
+                    'Your Manna Edge Markets pass has ended or your membership is inactive. Upgrade or renew on Skool to restore full access immediately.'}
+                </p>
+              </div>
+            </div>
+
+            <a
+              href={expiredNotice?.upgradeUrl || SKOOL_UPGRADE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-submit font-mono"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                textDecoration: 'none',
+                background: 'linear-gradient(135deg, #f5e096 0%, #d4af37 52%, #b8860b 100%)',
+                color: '#09090b',
+                fontWeight: 900,
+                textAlign: 'center',
+                boxShadow: '0 10px 26px rgba(212, 175, 55, 0.32)'
+              }}
+            >
+              <span>👑 Upgrade / Renew on Skool →</span>
+            </a>
+
+            <button type="button" onClick={handleResetStep} className="btn-back-step font-mono">
+              ← Try Another Email
+            </button>
+          </div>
         )}
 
         {/* STEP 2C: BOOK A LIVE DEMO (REPLACES 14-DAY FREE TRIAL) */}

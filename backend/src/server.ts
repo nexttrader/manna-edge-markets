@@ -33,6 +33,8 @@ import supportRoutes from './api/support-routes';
 import userManagementRoutes from './api/user-management-routes';
 import edgeFinderRoutes from './api/edge-finder-routes';
 import mtfSignalsRoutes from './api/mtf-signals-routes';
+import webhookRoutes from './api/webhook-routes';
+import { enforceMemberAccess } from './auth/session-auth';
 import { startMtfLifecycleLoop, stopMtfLifecycleLoop } from './discovery/mtf-style-tracker';
 import { startMtfDiscoveryWarmup, stopMtfDiscoveryWarmup } from './discovery/mtf-style-signals';
 import { startEdgeFinderBackgroundRefresh, stopEdgeFinderBackgroundRefresh } from './edge-finder/edge-finder-service';
@@ -65,6 +67,8 @@ app.use((req: any, _res: Response, next: NextFunction) => {
 });
 
 // Routes
+app.use('/api/webhooks', webhookRoutes);
+app.use('/api', enforceMemberAccess);
 app.use('/api', setupRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/super-admin', superAdminRoutes);

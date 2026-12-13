@@ -1,6 +1,44 @@
 import cron from 'node-cron';
 import { getAllUsers, pauseUserSubscription, resumeUserSubscription, upsertUser } from '../db/user-store.js';
 import { sendNotificationToUser, recordAuditLog } from '../db/user-management-store.js';
+import { evaluateAndSyncUserAccess, SKOOL_UPGRADE_URL } from '../auth/session-auth.js';
+
+/**
+ * Fast sweep (runs every 5 minutes) to finalize expired 24-hour grace windows
+ * and timed 7-day trial passes promptly, immediately invalidating sessions via SSE.
+ */
+export async function checkGraceAndTimedAccessExpirations(): Promise<{
+  checkedCount: number;
+  graceRevokedCount: number;
+  timedExpiredCount: number;
+}> {
+  const users = await getAllUsers();
+  let graceRevokedCount = 0;
+  let timedExpiredCount = 0;
+
+  for (const user of users) {
+    if (user.role === 'admin' || user.role === 'super_admin') continue;
+    const prevStatus = user.status;
+    const hadGrace = Boolean(user.graceExpiresAt);
+    const access = await evaluateAndSyncUserAccess(user);
+
+    if (!access.allowed && prevStatus === 'active') {
+      if (access.code === 'GRACE_EXPIRED' && hadGrace) {
+        graceRevokedCount++;
+        await sendNotificationToUser(
+          user.id,
+          '24-Hour Grace Period Ended',
+          `Your 24-hour grace window has concluded and Manna Edge Markets access is now paused. Renew on Skool (${SKOOL_UPGRADE_URL}) anytime to unlock instant access.`,
+          'sub_expiring'
+        ).catch(() => {});
+      } else if (access.code === 'ACCESS_EXPIRED') {
+        timedExpiredCount++;
+      }
+    }
+  }
+
+  return { checkedCount: users.length, graceRevokedCount, timedExpiredCount };
+}
 
 export async function checkSubscriptionAndTrialExpirations(): Promise<{
   checkedCount: number;
@@ -88,6 +126,27 @@ export async function checkSubscriptionAndTrialExpirations(): Promise<{
         notificationsSentCount++;
       }
     }
+
+    // 4. Friendly Upcoming Monthly Renewal Reminders (Skool / Stripe auto-renew members)
+    if (!user.isTrial && user.status === 'active' && !user.graceExpiresAt && user.billingRenewalAt) {
+      const renewalMs = new Date(user.billingRenewalAt).getTime();
+      const remainingMs = renewalMs - now;
+      const daysLeft = Math.ceil(remainingMs / (1000 * 60 * 60 * 24));
+
+      if (remainingMs <= 0 && user.autoRenew) {
+        // Roll forward 30-day reminder cycle automatically for active auto-renewing Skool members
+        user.billingRenewalAt = new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString();
+        await upsertUser(user);
+      } else if (daysLeft === 3 || daysLeft === 1) {
+        await sendNotificationToUser(
+          user.id,
+          `Friendly Reminder: Membership Renews in ${daysLeft} Day${daysLeft > 1 ? 's' : ''}`,
+          `Just a friendly heads-up — your monthly Kingdom Day Traders membership renews in ${daysLeft} day${daysLeft > 1 ? 's' : ''}. Make sure your payment method on Skool is up to date so your Manna Edge signals stay uninterrupted.`,
+          'sub_expiring'
+        );
+        notificationsSentCount++;
+      }
+    }
   }
 
   if (autoResumedCount > 0 || expiredTrialsCount > 0 || notificationsSentCount > 0) {
@@ -120,9 +179,22 @@ export function startSubscriptionScheduler() {
     }
   });
 
+  // Fast 5-minute sweep for 24-hour disconnect grace periods & timed 7-day trial cut-offs
+  cron.schedule('*/5 * * * *', async () => {
+    try {
+      const res = await checkGraceAndTimedAccessExpirations();
+      if (res.graceRevokedCount > 0 || res.timedExpiredCount > 0) {
+        console.log(`🔒 Grace/Access sweep: revoked ${res.graceRevokedCount} expired grace accounts, expired ${res.timedExpiredCount} trials.`);
+      }
+    } catch (e: any) {
+      console.error('⚠️ Error running 5-minute grace expiry sweep:', e.message);
+    }
+  });
+
   // Also run immediate pass on server start
   setTimeout(async () => {
     try {
+      await checkGraceAndTimedAccessExpirations();
       await checkSubscriptionAndTrialExpirations();
     } catch (e: any) {
       console.error('⚠️ Error on initial subscription check:', e.message);
