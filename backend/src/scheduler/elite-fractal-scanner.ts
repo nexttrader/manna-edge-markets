@@ -145,13 +145,25 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
       const currentBid = quote?.bid || currentPrice;
       const currentAsk = quote?.ask || currentPrice;
 
-      // Comprehensive multi-candle wick analysis across the entire life of the trade since entry
+      // Comprehensive multi-candle wick analysis across the active phase of the trade.
+      // For runners or BE-protected setups, only inspect candles strictly AFTER tp1_hit_at / be_moved_at
+      // so entry-area candles from before the stop moved to BE never falsely trigger a BE stop-out.
+      let existingMeta: Record<string, any> = {};
+      try { existingMeta = setup.metadata ? JSON.parse(setup.metadata) : {}; } catch {}
+      const isRunnerPre = setup.signal_state === 'runner';
+      const isBePre = Boolean(setup.is_breakeven);
+      const phaseAnchorIso = isRunnerPre
+        ? (existingMeta.tp1_hit_at || existingMeta.runner_started_at || setup.state_changed_at || setup.entry_triggered_at || setup.created_at)
+        : isBePre
+          ? (existingMeta.be_moved_at || setup.state_changed_at || setup.entry_triggered_at || setup.created_at)
+          : (setup.entry_triggered_at || setup.created_at);
+      const strictAfterPhase = isRunnerPre || isBePre;
+
       let maxHigh = currentAsk;
       let minLow = currentBid;
       try {
-        const entryTime = setup.entry_triggered_at || setup.created_at;
-        const entryMs = entryTime ? new Date(entryTime).getTime() : (Date.now() - 3600000);
-        const elapsedMinutes = Math.max(1, Math.ceil((Date.now() - entryMs) / 60000));
+        const anchorMs = phaseAnchorIso ? new Date(phaseAnchorIso).getTime() : (Date.now() - 3600000);
+        const elapsedMinutes = Math.max(1, Math.ceil((Date.now() - anchorMs) / 60000));
 
         let candles: any[] = [];
         if (elapsedMinutes <= 180) {
@@ -169,9 +181,11 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
         }
 
         if (candles && candles.length > 0) {
-          // Only include candles from entry time onward — not before!
-          // Strictly reject candles before entryMs so past wicks never falsely trigger TP or SL.
-          const post = candles.filter((c: any) => new Date(c.timestamp).getTime() >= entryMs);
+          // Only include candles from the active phase onward — never replay pre-entry / pre-TP1 / pre-BE wicks.
+          const post = candles.filter((c: any) => {
+            const t = new Date(c.timestamp).getTime();
+            return strictAfterPhase ? t > anchorMs : t >= anchorMs;
+          });
           if (post.length > 0) {
             maxHigh = Math.max(currentAsk, ...post.map((c: any) => c.high));
             minLow = Math.min(currentBid, ...post.map((c: any) => c.low));

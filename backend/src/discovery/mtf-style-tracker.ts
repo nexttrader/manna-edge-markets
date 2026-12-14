@@ -366,6 +366,34 @@ function enrichMetadataWithEntrySession(rawMetadata: string | null, entryIso: st
   return JSON.stringify(metaObj);
 }
 
+function readMetadataTimestampMs(rawMetadata: string | null, keys: string[]): number {
+  if (!rawMetadata) return 0;
+  try {
+    const metaObj = JSON.parse(rawMetadata);
+    for (const k of keys) {
+      const val = metaObj?.[k];
+      if (typeof val === 'string' && val.trim()) {
+        const ms = new Date(val).getTime();
+        if (Number.isFinite(ms) && ms > 0) return ms;
+      }
+    }
+  } catch {
+    // Ignore malformed metadata JSON
+  }
+  return 0;
+}
+
+function setMetadataTimestamp(rawMetadata: string | null, key: string, iso: string): string {
+  let metaObj: Record<string, any> = {};
+  try {
+    metaObj = rawMetadata ? JSON.parse(rawMetadata) : {};
+  } catch {
+    metaObj = {};
+  }
+  metaObj[key] = iso;
+  return JSON.stringify(metaObj);
+}
+
 export interface LifecycleEvaluationResult {
   changed: boolean;
   signal_state: string;
@@ -463,6 +491,19 @@ export function evaluateMtfRowLifecycle(
     .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
   let entryBarTimeMs = entryTriggeredAt ? new Date(entryTriggeredAt).getTime() : 0;
+
+  // Track exact transition timestamps for runner (TP1 hit) and BE so subsequent polls
+  // never replay historical pre-TP1 / pre-BE candles in runner/BE mode and falsely
+  // stop out a trade or back-date resolved_at.
+  const updatedMs = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+  let runnerStartedAtMs = readMetadataTimestampMs(metadata, ['runner_started_at', 'tp1_hit_at']);
+  if (state === 'runner' && runnerStartedAtMs <= 0) {
+    runnerStartedAtMs = Number.isFinite(updatedMs) && updatedMs > 0 ? updatedMs : entryBarTimeMs;
+  }
+  let beMovedAtMs = readMetadataTimestampMs(metadata, ['be_moved_at']);
+  if (state === 'active' && isBreakeven && beMovedAtMs <= 0) {
+    beMovedAtMs = Number.isFinite(updatedMs) && updatedMs > 0 ? updatedMs : entryBarTimeMs;
+  }
 
   const zoneLow = Math.min(row.entry_zone_low, row.entry_zone_high);
   const zoneHigh = Math.max(row.entry_zone_low, row.entry_zone_high);
@@ -600,6 +641,16 @@ export function evaluateMtfRowLifecycle(
       continue;
     }
 
+    // For runner rows, only evaluate bars strictly after TP1 triggered runner state
+    if (state === 'runner' && runnerStartedAtMs > 0 && cTimeMs <= runnerStartedAtMs) {
+      continue;
+    }
+
+    // For active rows already moved to BE on a prior poll, skip bars at/before BE move
+    if (state === 'active' && isBreakeven && beMovedAtMs > 0 && cTimeMs <= beMovedAtMs) {
+      continue;
+    }
+
     const entryPrice = entryPriceRecorded && entryPriceRecorded > 0 ? entryPriceRecorded : row.entry_zone_mid;
     let initialRisk = Math.max(Math.abs(entryPrice - origStop), Math.abs(row.entry_zone_mid - origStop));
     if (initialRisk < 1e-6 && row.tp1) {
@@ -644,6 +695,8 @@ export function evaluateMtfRowLifecycle(
         outcomeType = 'tp1_hit';
         invalidationReason = 'tp1_hit';
         realizedR = computeBlendedRealizedR({ outcomeType: 'tp1_hit', rMultiple1: r1, rMultiple2: r2 });
+        runnerStartedAtMs = cTimeMs;
+        metadata = setMetadataTimestamp(metadata, 'runner_started_at', c.timestamp);
         continue;
       }
 
@@ -653,6 +706,8 @@ export function evaluateMtfRowLifecycle(
         if (barMaxProfit / initialRisk >= beThresholdR) {
           isBreakeven = 1;
           stop = round(entryPrice);
+          beMovedAtMs = cTimeMs;
+          metadata = setMetadataTimestamp(metadata, 'be_moved_at', c.timestamp);
         }
       }
     } else if (state === 'runner') {
@@ -759,12 +814,16 @@ export function evaluateMtfRowLifecycle(
           outcomeType = 'tp1_hit';
           invalidationReason = 'tp1_hit';
           realizedR = computeBlendedRealizedR({ outcomeType: 'tp1_hit', rMultiple1: r1, rMultiple2: r2 });
+          runnerStartedAtMs = new Date(nowIso).getTime() || Date.now();
+          metadata = setMetadataTimestamp(metadata, 'runner_started_at', nowIso);
         } else {
           if (!tp1BeOnly && !isBreakeven && liveRisk > 0) {
             const liveProfit = Math.max(0, currentBid - entryPrice);
             if (liveProfit / liveRisk >= beThresholdR) {
               isBreakeven = 1;
               stop = round(entryPrice);
+              beMovedAtMs = new Date(nowIso).getTime() || Date.now();
+              metadata = setMetadataTimestamp(metadata, 'be_moved_at', nowIso);
             }
           }
           if (currentBid <= stop) {
@@ -793,12 +852,16 @@ export function evaluateMtfRowLifecycle(
           outcomeType = 'tp1_hit';
           invalidationReason = 'tp1_hit';
           realizedR = computeBlendedRealizedR({ outcomeType: 'tp1_hit', rMultiple1: r1, rMultiple2: r2 });
+          runnerStartedAtMs = new Date(nowIso).getTime() || Date.now();
+          metadata = setMetadataTimestamp(metadata, 'runner_started_at', nowIso);
         } else {
           if (!tp1BeOnly && !isBreakeven && liveRisk > 0) {
             const liveProfit = Math.max(0, entryPrice - currentAsk);
             if (liveProfit / liveRisk >= beThresholdR) {
               isBreakeven = 1;
               stop = round(entryPrice);
+              beMovedAtMs = new Date(nowIso).getTime() || Date.now();
+              metadata = setMetadataTimestamp(metadata, 'be_moved_at', nowIso);
             }
           }
           if (currentAsk >= stop) {
@@ -879,7 +942,8 @@ export function evaluateMtfRowLifecycle(
     realizedR !== Number(row.realized_r || 0) ||
     nextLastPrice !== Number(row.last_price || 0) ||
     entryTriggeredAt !== (row.entry_triggered_at ?? row.filled_at ?? null) ||
-    resolvedAt !== (row.resolved_at ?? null);
+    resolvedAt !== (row.resolved_at ?? null) ||
+    metadata !== (row.metadata ?? null);
 
   return {
     changed,

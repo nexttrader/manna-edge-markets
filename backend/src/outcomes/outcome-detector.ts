@@ -199,13 +199,25 @@ export class OutcomeDetector {
         
         let maxHigh = currentBid;
         let minLow = currentBid;
+        let existingBeMovedMs = 0;
+        if (setup.is_breakeven) {
+          try {
+            const meta = typeof setup.metadata === 'string' ? JSON.parse(setup.metadata) : setup.metadata;
+            if (meta?.be_moved_at) {
+              const parsed = new Date(meta.be_moved_at).getTime();
+              if (Number.isFinite(parsed) && parsed > 0) existingBeMovedMs = parsed;
+            }
+          } catch {}
+        }
         try {
           const candles = candles1mMap.get(setup.instrument) || [];
           const entryTimeMs = setup.entry_triggered_at ? new Date(setup.entry_triggered_at).getTime() : 0;
           if (candles && candles.length > 0) {
-            const postEntryCandles = entryTimeMs > 0
-              ? candles.filter(c => new Date(c.timestamp).getTime() >= entryTimeMs)
-              : candles;
+            const postEntryCandles = existingBeMovedMs > 0
+              ? candles.filter(c => new Date(c.timestamp).getTime() > existingBeMovedMs)
+              : entryTimeMs > 0
+                ? candles.filter(c => new Date(c.timestamp).getTime() >= entryTimeMs)
+                : candles;
             if (postEntryCandles.length > 0) {
               maxHigh = Math.max(currentBid, ...postEntryCandles.map(c => c.high));
               minLow = Math.min(currentBid, ...postEntryCandles.map(c => c.low));
@@ -245,11 +257,23 @@ export class OutcomeDetector {
           setup.is_breakeven = 1;
           setup.initial_stop = origStop;
           setup.stop = entryPrice;
+          let beMetaObj: Record<string, any> = {};
+          try {
+            beMetaObj = typeof setup.metadata === 'string' && setup.metadata
+              ? JSON.parse(setup.metadata)
+              : (setup.metadata && typeof setup.metadata === 'object' ? { ...(setup.metadata as any) } : {});
+          } catch {
+            beMetaObj = {};
+          }
+          beMetaObj.be_moved_at = new Date().toISOString();
+          const beMetadataStr = JSON.stringify(beMetaObj);
+          setup.metadata = beMetadataStr;
           
           await queries.updateSetupState(setup.id, setup.market || 'futures', 'active', {
             stop: entryPrice,
             initial_stop: origStop,
-            is_breakeven: 1
+            is_breakeven: 1,
+            metadata: beMetadataStr
           });
           
           logger.info({ setupId: setup.id, instrument: setup.instrument, entryPrice, beThreshold }, `Stop Loss moved to Break Even (BE) at +${beThreshold}R Open PnL`);
@@ -354,15 +378,26 @@ export class OutcomeDetector {
           
           if (outcomeType === 'tp1_hit') {
             const calculatedTp2 = Number(tp2.toFixed(setup.market === 'forex' ? 5 : 2));
+            let nextMetaObj: Record<string, any> = {};
+            try {
+              nextMetaObj = typeof setup.metadata === 'string' && setup.metadata
+                ? JSON.parse(setup.metadata)
+                : (setup.metadata && typeof setup.metadata === 'object' ? { ...(setup.metadata as any) } : {});
+            } catch {
+              nextMetaObj = {};
+            }
+            nextMetaObj.runner_started_at = outcome.execution_time;
+            const nextMetadataStr = JSON.stringify(nextMetaObj);
             await queries.updateSetupState(setup.id, setup.market || 'futures', 'runner', {
               stop: entryPrice,
               initial_stop: origStop,
               is_breakeven: 1,
               invalidation_reason: 'tp1_hit',
-              tp2: calculatedTp2
+              tp2: calculatedTp2,
+              metadata: nextMetadataStr
             });
             logger.info({ setupId: setup.id, instrument: setup.instrument, tp2: calculatedTp2 }, 'TP1 (2R) hit: Logged 2R, moved to RUNNERS tab with TP2 target');
-            publishEvents.emit('setup_runner_started', { setup: { ...setup, signal_state: 'runner', stop: entryPrice, is_breakeven: 1, tp2: calculatedTp2 }, outcome });
+            publishEvents.emit('setup_runner_started', { setup: { ...setup, signal_state: 'runner', stop: entryPrice, is_breakeven: 1, tp2: calculatedTp2, metadata: nextMetadataStr }, outcome });
           } else {
             await queries.updateSetupState(setup.id, setup.market || 'futures', 'resolved', {
               tradable: 0,
@@ -377,18 +412,50 @@ export class OutcomeDetector {
 
       // 3. PROCESS RUNNER SETUPS (Auto-close after 5 days duration)
       for (const setup of runnersToEvaluate) {
-        const currentPrice = await getLiveCurrentPrice(setup.instrument);
+        const quote = await getLiveQuoteDetails(setup.instrument);
+        const currentPrice = quote?.price || await getLiveCurrentPrice(setup.instrument);
         if (!currentPrice || currentPrice <= 0) continue;
-        
-        let maxHigh = currentPrice;
-        let minLow = currentPrice;
+
+        const currentBid = quote?.bid || currentPrice;
+        const currentAsk = quote?.ask || currentPrice;
+        const spread = quote?.spread || 0;
+
+        // Only evaluate 1m candles strictly AFTER TP1 started runner mode so pre-TP1 candles
+        // near entry never prematurely stop out a newly promoted runner at BE.
+        let runnerStartedMs = 0;
+        try {
+          const meta = typeof setup.metadata === 'string' ? JSON.parse(setup.metadata) : setup.metadata;
+          if (meta?.runner_started_at) {
+            const parsed = new Date(meta.runner_started_at).getTime();
+            if (Number.isFinite(parsed) && parsed > 0) runnerStartedMs = parsed;
+          }
+        } catch {}
+        if (runnerStartedMs <= 0) {
+          const existingOutcomes = outcomesBySetupId.get(String(setup.id)) || [];
+          const tp1OutcomeTime = existingOutcomes[0]?.created_at;
+          if (tp1OutcomeTime) {
+            const parsed = new Date(tp1OutcomeTime).getTime();
+            if (Number.isFinite(parsed) && parsed > 0) runnerStartedMs = parsed;
+          }
+        }
+
+        let maxHighBid = currentBid;
+        let minLowBid = currentBid;
         try {
           const candles = candles1mMap.get(setup.instrument) || [];
           if (candles && candles.length > 0) {
-            maxHigh = Math.max(currentPrice, ...candles.map(c => c.high));
-            minLow = Math.min(currentPrice, ...candles.map(c => c.low));
+            const postRunnerCandles = runnerStartedMs > 0
+              ? candles.filter(c => new Date(c.timestamp).getTime() > runnerStartedMs)
+              : [];
+            if (postRunnerCandles.length > 0) {
+              maxHighBid = Math.max(currentBid, ...postRunnerCandles.map(c => c.high));
+              minLowBid = Math.min(currentBid, ...postRunnerCandles.map(c => c.low));
+            }
           }
         } catch { /* ignore candle fetch error */ }
+
+        const maxHighAsk = maxHighBid + spread;
+        const minLowAsk = minLowBid + spread;
 
         const isLong = (setup.bias || 'long').toLowerCase() === 'long';
         const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
@@ -400,15 +467,15 @@ export class OutcomeDetector {
         let beHit = false;
         
         if (isLong) {
-          if (currentPrice >= tp2Target || maxHigh >= tp2Target) tp2Hit = true;
-          else if (currentPrice <= setup.stop || minLow <= setup.stop) beHit = true;
+          if (currentBid >= tp2Target || maxHighBid >= tp2Target) tp2Hit = true;
+          else if (currentBid <= setup.stop || minLowBid <= setup.stop) beHit = true;
         } else {
-          if (currentPrice <= tp2Target || minLow <= tp2Target) tp2Hit = true;
-          else if (currentPrice >= setup.stop || maxHigh >= setup.stop) beHit = true;
+          if (currentAsk <= tp2Target || minLowAsk <= tp2Target) tp2Hit = true;
+          else if (currentAsk >= setup.stop || maxHighAsk >= setup.stop) beHit = true;
         }
         
         if (tp2Hit) {
-          const execPrice = isLong ? Math.max(currentPrice, tp2Target) : Math.min(currentPrice, tp2Target);
+          const execPrice = isLong ? Math.max(currentBid, tp2Target) : Math.min(currentAsk, tp2Target);
           const newRealizedR = computeBlendedRealizedR({
             outcomeType: 'tp2_hit',
             rMultiple1: setup.r_multiple_1 || 2.0,
@@ -417,8 +484,8 @@ export class OutcomeDetector {
           
           let runnerMae: number | undefined;
           let runnerMfe = setup.r_multiple_2 || 3.0;
-          let runnerHigh = maxHigh;
-          let runnerLow = minLow;
+          let runnerHigh = maxHighBid;
+          let runnerLow = minLowBid;
           let runnerBars = 1;
           try {
             const excursion = await calculateTradeExcursion({

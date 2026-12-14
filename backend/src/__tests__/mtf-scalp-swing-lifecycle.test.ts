@@ -846,6 +846,142 @@ async function runTests() {
   assert.strictEqual(legPendAfter[0].invalidation_reason, 'strategy_realigned_to_manna_snd');
   console.log('✅ TEST 11: Lifecycle & Risk Guard Alignment passed');
 
+  // ── TEST 12: Runner Replay Guard (must never stop out on pre-TP1 candles or back-date resolved_at) ──
+  const audShort = makeRow({
+    id: 'test-scalp-audusd-runner-guard',
+    instrument: 'AUD/USD',
+    market: 'forex',
+    bias: 'short',
+    entry_zone_low: 0.64990,
+    entry_zone_high: 0.65010,
+    entry_zone_mid: 0.65000,
+    stop: 0.65085,
+    initial_stop: 0.65085,
+    tp1: 0.64830,
+    tp2: 0.64745,
+    signal_state: 'active',
+    entry_price_recorded: 0.65000,
+    entry_triggered_at: '2026-12-14T10:05:25.000Z',
+    filled_at: '2026-12-14T10:05:25.000Z',
+    created_at: '2026-12-14T10:04:06.000Z',
+    updated_at: '2026-12-14T10:05:25.000Z',
+  });
+
+  // Historical 1m candles: entry hover at 10:07 touches entry (0.65000), then TP1 hits at 12:48
+  const fullWindowCandles: Candle[] = [
+    { open: 0.64995, high: 0.65030, low: 0.64980, close: 0.65005, volume: 50, timestamp: '2026-12-14T10:07:00.000Z' },
+    { open: 0.65005, high: 0.65015, low: 0.64920, close: 0.64930, volume: 60, timestamp: '2026-12-14T11:30:00.000Z' },
+    { open: 0.64930, high: 0.64935, low: 0.64810, close: 0.64820, volume: 90, timestamp: '2026-12-14T12:48:00.000Z' },
+  ];
+
+  // Poll 1: TP1 hits on 12:48 candle -> transitions to runner & records runner_started_at
+  const poll1Runner = evaluateMtfRowLifecycle(
+    audShort,
+    { price: 0.64820, bid: 0.64820, ask: 0.64828, spread: 0.00008 },
+    fullWindowCandles,
+    0.0004,
+    '2026-12-14T12:48:15.000Z',
+    { tp1BeOnly: true }
+  );
+  assert.strictEqual(poll1Runner.signal_state, 'runner', 'TP1 hit must transition active short to runner');
+  assert.strictEqual(poll1Runner.stop, 0.65000, 'Runner stop must move to BE');
+  assert.ok(poll1Runner.metadata && JSON.parse(poll1Runner.metadata).runner_started_at === '2026-12-14T12:48:00.000Z', 'Must persist runner_started_at in metadata');
+
+  // Poll 2: Re-evaluate the persisted runner row with the EXACT SAME 180-candle window (including 10:07 pre-TP1 bar!)
+  const persistedRunner = makeRow({
+    ...audShort,
+    signal_state: poll1Runner.signal_state,
+    stop: poll1Runner.stop,
+    initial_stop: poll1Runner.initial_stop,
+    is_breakeven: poll1Runner.is_breakeven,
+    realized_r: poll1Runner.realized_r,
+    outcome_type: poll1Runner.outcome_type,
+    invalidation_reason: poll1Runner.invalidation_reason,
+    metadata: poll1Runner.metadata,
+    updated_at: '2026-12-14T12:48:15.000Z',
+  });
+  const poll2StillRunner = evaluateMtfRowLifecycle(
+    persistedRunner,
+    { price: 0.64815, bid: 0.64815, ask: 0.64823, spread: 0.00008 },
+    [
+      ...fullWindowCandles,
+      { open: 0.64820, high: 0.64840, low: 0.64800, close: 0.64815, volume: 40, timestamp: '2026-12-14T12:49:00.000Z' },
+    ],
+    0.0004,
+    '2026-12-14T12:49:15.000Z',
+    { tp1BeOnly: true }
+  );
+  assert.strictEqual(poll2StillRunner.signal_state, 'runner', 'Pre-TP1 10:07 candle must NOT prematurely stop out runner at BE');
+  assert.strictEqual(poll2StillRunner.resolved_at, null, 'Runner must NOT get back-dated resolved_at');
+
+  // Poll 3: Subsequent 12:55 candle hits TP2 -> resolves cleanly to TP2 (+2.2R) with accurate 12:55 timestamp
+  const poll3Tp2 = evaluateMtfRowLifecycle(
+    persistedRunner,
+    { price: 0.64730, bid: 0.64730, ask: 0.64738, spread: 0.00008 },
+    [
+      ...fullWindowCandles,
+      { open: 0.64815, high: 0.64825, low: 0.64725, close: 0.64730, volume: 80, timestamp: '2026-12-14T12:55:00.000Z' },
+    ],
+    0.0004,
+    '2026-12-14T12:55:15.000Z',
+    { tp1BeOnly: true }
+  );
+  assert.strictEqual(poll3Tp2.signal_state, 'resolved');
+  assert.strictEqual(poll3Tp2.outcome_type, 'tp2_hit');
+  assert.strictEqual(poll3Tp2.realized_r, 2.2);
+  assert.strictEqual(poll3Tp2.resolved_at, '2026-12-14T12:55:00.000Z');
+
+  // Legacy runner without metadata.runner_started_at must fall back to updated_at and ignore pre-TP1 bars
+  const legacyRunner = makeRow({
+    ...persistedRunner,
+    metadata: null,
+    updated_at: '2026-12-14T12:48:27.000Z',
+  });
+  const legacyPoll = evaluateMtfRowLifecycle(
+    legacyRunner,
+    { price: 0.64810, bid: 0.64810, ask: 0.64818, spread: 0.00008 },
+    fullWindowCandles,
+    0.0004,
+    '2026-12-14T12:48:45.000Z',
+    { tp1BeOnly: true }
+  );
+  assert.strictEqual(legacyPoll.signal_state, 'runner', 'Legacy runner without runner_started_at must fall back to updated_at');
+
+  // Live-quote TP1 transition: in-progress minute candle with high at entry must NOT kill runner on next poll
+  const liveTp1Res = evaluateMtfRowLifecycle(
+    audShort,
+    { price: 0.64815, bid: 0.64815, ask: 0.64823, spread: 0.00008 },
+    [fullWindowCandles[0]], // only older bar before TP1
+    0.0004,
+    '2026-12-14T12:48:27.000Z',
+    { tp1BeOnly: true }
+  );
+  assert.strictEqual(liveTp1Res.signal_state, 'runner');
+  const liveRunnerRow = makeRow({
+    ...audShort,
+    signal_state: 'runner',
+    stop: liveTp1Res.stop,
+    is_breakeven: 1,
+    realized_r: 1.6,
+    outcome_type: 'tp1_hit',
+    metadata: liveTp1Res.metadata,
+    updated_at: '2026-12-14T12:48:27.000Z',
+  });
+  const liveNextPoll = evaluateMtfRowLifecycle(
+    liveRunnerRow,
+    { price: 0.64810, bid: 0.64810, ask: 0.64818, spread: 0.00008 },
+    [
+      fullWindowCandles[0],
+      // In-progress 12:48:00 bar started near entry before spiking down to TP1 at 12:48:27
+      { open: 0.65005, high: 0.65010, low: 0.64810, close: 0.64815, volume: 120, timestamp: '2026-12-14T12:48:00.000Z' },
+    ],
+    0.0004,
+    '2026-12-14T12:48:45.000Z',
+    { tp1BeOnly: true }
+  );
+  assert.strictEqual(liveNextPoll.signal_state, 'runner', 'In-progress minute candle <= live TP1 timestamp must NOT stop out runner at BE');
+  console.log('✅ TEST 12: Runner Replay Guard (candle TP1, live-quote TP1 & legacy fallback) passed');
+
   console.log('\n🎉 All Scalping, Swing & Chart Lifecycle tests passed!');
 }
 
