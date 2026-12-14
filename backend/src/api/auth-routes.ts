@@ -46,7 +46,13 @@ router.post('/auth/check-email', async (req: Request, res: Response) => {
     });
   }
 
-  if (user.mustChangePassword) {
+  const needsFirstTimePasswordSetup = Boolean(
+    user.mustChangePassword ||
+    !user.password ||
+    (user.role === 'trader' && user.password === 'temp123')
+  );
+
+  if (needsFirstTimePasswordSetup) {
     return res.json({
       status: 'preloaded_first_login',
       name: user.name,
@@ -108,7 +114,16 @@ router.post('/auth/login', async (req: Request, res: Response) => {
       });
     }
 
-    if (user.password && user.password !== password) {
+    const hasUnactivatedPlaceholder =
+      user.role === 'trader' && (!user.password || user.password === 'temp123' || user.mustChangePassword);
+
+    if (hasUnactivatedPlaceholder) {
+      if (password.length < 4) {
+        return res.status(400).json({ error: 'Please choose a password with at least 4 characters.' });
+      }
+      user.password = password;
+      user.mustChangePassword = false;
+    } else if (user.password && user.password !== password) {
       return res.status(401).json({ error: 'Incorrect password. Please try again.' });
     }
 

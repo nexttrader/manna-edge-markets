@@ -365,7 +365,7 @@ export const addUser = async (profile: {
     name: profile.name,
     email: profile.email,
     password: profile.password || 'temp123',
-    mustChangePassword: profile.mustChangePassword !== undefined ? profile.mustChangePassword : false,
+    mustChangePassword: profile.mustChangePassword !== undefined ? profile.mustChangePassword : !profile.password,
     role: profile.role || 'trader',
     tier: profile.tier || 'free',
     marketAccess: profile.tier === 'forex_only' ? 'forex' : profile.tier === 'futures_forex' ? 'all' : '2 Futures + 2 Forex',
