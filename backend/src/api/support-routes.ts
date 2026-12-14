@@ -22,7 +22,6 @@ import {
 } from '../db/ticket-store';
 import { getAllUsers } from '../db/user-store';
 import { sendNotificationToUser, recordAuditLog } from '../db/user-management-store';
-import { telegramBotService } from '../notifications/telegram-bot';
 
 const router = express.Router();
 
@@ -94,21 +93,7 @@ router.post('/request-access', async (req: Request, res: Response) => {
       console.warn('Failed to send in-app notification to admins:', notifErr.message);
     }
 
-    // 2. Broadcast private alert to Telegram admin channel if active
-    try {
-      const tgMsg = `🚨 <b>[MANNA EDGE] 14-DAY TRIAL EXPIRED — ACCESS REQUEST</b>\n\n` +
-        `👤 <b>Trader:</b> ${userName}\n` +
-        `📧 <b>Email:</b> ${userEmail}\n` +
-        `👑 <b>Requested Tier:</b> ${tierLabel}\n` +
-        (contactInfo ? `📱 <b>Contact:</b> ${contactInfo}\n` : '') +
-        `💬 <b>Message:</b>\n<i>"${message || 'Requested continued access.'}"</i>\n\n` +
-        `👉 <i>Log in to Admin Command Centre (/admin) to review, reply, or grant access.</i>`;
-      telegramBotService.sendMessage(tgMsg).catch(() => {});
-    } catch (tgErr: any) {
-      console.warn('Failed to send Telegram alert:', tgErr.message);
-    }
-
-    // 3. Record in audit logs
+    // 2. Record in audit logs (NOTE: Never dispatch Manna Edge / access-request notices to Telegram)
     try {
       await recordAuditLog({
         adminEmail: userEmail,

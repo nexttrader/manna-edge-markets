@@ -107,6 +107,26 @@ async function runTelegramQueueTests() {
     assert.deepStrictEqual(callLog, ['Bad Message', 'Good Message'], 'Queue should process both in order');
     console.log('  ✓ Permanent error handled gracefully; queue continued smoothly to next item\n');
 
+    // ── Test 5: Hard brand firewall blocks any mention of "Manna" ───────────────
+    console.log('Test 5: Verifying hard firewall blocks any message/document mentioning "Manna"...');
+    let firewallFetchCalls = 0;
+    globalThis.fetch = async () => {
+      firewallFetchCalls++;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const blockedMsg1 = await telegramBotService.sendMessage('🚨 [MANNA EDGE] 14-DAY TRIAL EXPIRED — ACCESS REQUEST');
+    const blockedMsg2 = await telegramBotService.sendMessage('Email: client@mannaedge.com');
+    const blockedDoc1 = await telegramBotService.sendDocument(Buffer.from('pdf'), 'Manna_Report.pdf', 'Audit');
+    const blockedDoc2 = await telegramBotService.sendDocument(Buffer.from('pdf'), 'SND_Report.pdf', 'Manna Edge summary');
+
+    assert.strictEqual(blockedMsg1, false, 'Message with MANNA EDGE must be blocked');
+    assert.strictEqual(blockedMsg2, false, 'Message with mannaedge.com must be blocked');
+    assert.strictEqual(blockedDoc1, false, 'Document filename with Manna must be blocked');
+    assert.strictEqual(blockedDoc2, false, 'Document caption with Manna must be blocked');
+    assert.strictEqual(firewallFetchCalls, 0, 'Zero Telegram API requests may be made for blocked messages');
+    console.log('  ✓ Brand firewall blocked all Manna messages & documents with 0 API calls\n');
+
     console.log('🎉 ALL Telegram Queue & Pacing Tests Passed Successfully!');
   } finally {
     globalThis.fetch = origFetch;

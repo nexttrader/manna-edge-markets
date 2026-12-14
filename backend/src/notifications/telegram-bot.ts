@@ -263,7 +263,18 @@ class TelegramBotService {
 
   // ── Core send ──────────────────────────────────────────────────────────────
 
+  /** Hard firewall: ZERO mention of "Manna" may ever be sent to Telegram from any code path. */
+  private static readonly FORBIDDEN_BRAND_REGEX = /manna/i;
+
   public async sendMessage(text: string, parseMode: 'HTML' | 'Markdown' = 'HTML'): Promise<boolean> {
+    if (TelegramBotService.FORBIDDEN_BRAND_REGEX.test(text || '')) {
+      logger.error(
+        { preview: (text || '').substring(0, 80).replace(/\n/g, ' ') },
+        'BLOCKED Telegram sendMessage: content contains forbidden "Manna" reference'
+      );
+      return false;
+    }
+
     const { enabled, botToken, chatId } = this.config;
     if (!enabled || !botToken || !chatId) {
       logger.debug('Skipping Telegram send: Bot disabled or missing credentials');
@@ -293,6 +304,17 @@ class TelegramBotService {
     caption?: string,
     parseMode: 'HTML' | 'Markdown' = 'HTML'
   ): Promise<boolean> {
+    if (
+      TelegramBotService.FORBIDDEN_BRAND_REGEX.test(filename || '') ||
+      TelegramBotService.FORBIDDEN_BRAND_REGEX.test(caption || '')
+    ) {
+      logger.error(
+        { filename, captionPreview: (caption || '').substring(0, 80).replace(/\n/g, ' ') },
+        'BLOCKED Telegram sendDocument: filename or caption contains forbidden "Manna" reference'
+      );
+      return false;
+    }
+
     const { enabled, botToken, chatId } = this.config;
     if (!enabled || !botToken || !chatId) {
       logger.debug('Skipping Telegram sendDocument: Bot disabled or missing credentials');
