@@ -38,8 +38,10 @@ interface CacheEntry<T> {
     timestamp: number;
 }
 
-const CANDLE_CACHE_TTL_MS = 120 * 1000; // 2 minutes global cache for historical candles
-const PRICE_CACHE_TTL_MS = 15 * 1000;  // 15s cache for fast live price updates
+const CANDLE_CACHE_TTL_MS = 90 * 1000;        // 90s fresh window for Yahoo candles
+const CANDLE_CACHE_STALE_MS = 10 * 60 * 1000; // Serve stale up to 10 min instantly while refreshing in background
+const PRICE_CACHE_TTL_MS = 15 * 1000;         // 15s cache for fast live price updates
+const QUOTE_FAST_STALE_MS = 60 * 1000;        // Max age for instant non-blocking quote return
 
 const candleCache = new Map<string, CacheEntry<Candle[]>>();
 const priceCache = new Map<string, CacheEntry<number>>();
@@ -173,90 +175,107 @@ export async function getLiveCandles(
 
     const cacheKey = `${instrument}_${timeframe}`;
     const cached = candleCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < CANDLE_CACHE_TTL_MS && cached.data.length > 0) {
-        return cached.data.slice(-count);
+    const cacheAge = cached ? Date.now() - cached.timestamp : Infinity;
+    const hasEnoughCached = Boolean(cached && cached.data.length >= Math.min(count, 100));
+
+    if (hasEnoughCached && cacheAge < CANDLE_CACHE_TTL_MS) {
+        return cached!.data.slice(-count);
     }
 
-    if (inFlightCandles.has(cacheKey)) {
-        const candles = await inFlightCandles.get(cacheKey)!;
-        return candles.slice(-count);
-    }
-
-    const fetchPromise = (async () => {
-        try {
-            const lookbackDays = timeframe === '1m' ? 1 : (timeframe === '5m' || timeframe === '15m') ? 30 : timeframe === '1h' ? 120 : timeframe === '4h' ? 365 : 1825;
-            const intervalStr = (timeframe === '4h' ? '1h' : timeframe === '1d' ? '1d' : timeframe);
-            const rangeStr = lookbackDays <= 1 ? '1d' : lookbackDays <= 5 ? '5d' : lookbackDays <= 30 ? '1mo' : lookbackDays <= 90 ? '3mo' : '1y';
-
-            const url = `https://query2.finance.yahoo.com/v8/finance/chart/${yahooSymbol}?interval=${intervalStr}&range=${rangeStr}`;
-            const response = await runYahooLimited(() =>
-                fetch(url, {
-                    signal: AbortSignal.timeout(YAHOO_TIMEOUT_MS),
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                        'Accept': 'application/json'
-                    }
-                })
-            );
-
-            if (!response.ok) {
-                throw new Error(`Yahoo HTTP ${response.status} ${response.statusText}`);
-            }
-
-            const chartResult: any = await response.json();
-            const result = chartResult?.chart?.result?.[0];
-
-            if (result && result.indicators && result.indicators.quote && result.indicators.quote.length > 0) {
-                const quoteObj = result.indicators.quote[0];
-                const timestamps = result.timestamp || [];
-                
-                const candles: Candle[] = [];
-                for (let i = 0; i < timestamps.length; i++) {
-                    if (quoteObj.open[i] !== null && quoteObj.close[i] !== null) {
-                        const openVal = Number(quoteObj.open[i].toFixed(5));
-                        const closeVal = Number(quoteObj.close[i].toFixed(5));
-                        const highRaw = quoteObj.high?.[i] ?? Math.max(openVal, closeVal);
-                        const lowRaw = quoteObj.low?.[i] ?? Math.min(openVal, closeVal);
-                        candles.push({
-                            open: openVal,
-                            high: Number(Number(highRaw).toFixed(5)),
-                            low: Number(Number(lowRaw).toFixed(5)),
-                            close: closeVal,
-                            volume: Number(quoteObj.volume?.[i] || 10000),
-                            timestamp: new Date(timestamps[i] * 1000).toISOString()
-                        });
-                    }
-                }
-
-                const normalizedCandles = timeframe === '4h' ? aggregateToFourHourCandles(candles) : candles;
-
-                if (normalizedCandles.length > 0) {
-                    candleCache.set(cacheKey, { data: normalizedCandles, timestamp: Date.now() });
-                    
-                    const lastCandle = normalizedCandles[normalizedCandles.length - 1];
-                    if (lastCandle && lastCandle.close > 0) {
-                        priceCache.set(instrument, { data: lastCandle.close, timestamp: Date.now() });
-                    }
-
-                    return normalizedCandles;
-                }
-            }
-
-            logger.warn({ instrument, yahooSymbol }, 'Yahoo returned 0 live candles for instrument');
-            return cached ? cached.data : [];
-        } catch (err: any) {
-            logger.error({ instrument, yahooSymbol, message: err.message }, 'Failed to fetch live candles from Yahoo');
-            if (cached && cached.data.length > 0) {
-                return cached.data;
-            }
-            return [];
-        } finally {
-            inFlightCandles.delete(cacheKey);
+    const startYahooFetch = () => {
+        if (inFlightCandles.has(cacheKey)) {
+            return inFlightCandles.get(cacheKey)!;
         }
-    })();
 
-    inFlightCandles.set(cacheKey, fetchPromise);
-    const candles = await fetchPromise;
+        const fetchPromise = (async () => {
+            try {
+                const intervalStr = (timeframe === '4h' ? '1h' : timeframe === '1d' ? '1d' : timeframe);
+                const rangeStr =
+                    timeframe === '1m' ? (count > 400 ? '5d' : '1d') :
+                    timeframe === '5m' ? '5d' :
+                    timeframe === '15m' ? (count > 350 ? '1mo' : '5d') :
+                    timeframe === '1h' ? (count > 400 ? '6mo' : '1mo') :
+                    timeframe === '4h' ? '6mo' :
+                    (count > 250 ? '2y' : '1y');
+
+                const url = `https://query2.finance.yahoo.com/v8/finance/chart/${yahooSymbol}?interval=${intervalStr}&range=${rangeStr}`;
+                const response = await runYahooLimited(() =>
+                    fetch(url, {
+                        signal: AbortSignal.timeout(YAHOO_TIMEOUT_MS),
+                        headers: {
+                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                            'Accept': 'application/json'
+                        }
+                    })
+                );
+
+                if (!response.ok) {
+                    throw new Error(`Yahoo HTTP ${response.status} ${response.statusText}`);
+                }
+
+                const chartResult: any = await response.json();
+                const result = chartResult?.chart?.result?.[0];
+
+                if (result && result.indicators && result.indicators.quote && result.indicators.quote.length > 0) {
+                    const quoteObj = result.indicators.quote[0];
+                    const timestamps = result.timestamp || [];
+                    
+                    const candles: Candle[] = [];
+                    for (let i = 0; i < timestamps.length; i++) {
+                        if (quoteObj.open[i] !== null && quoteObj.close[i] !== null) {
+                            const openVal = Number(quoteObj.open[i].toFixed(5));
+                            const closeVal = Number(quoteObj.close[i].toFixed(5));
+                            const highRaw = quoteObj.high?.[i] ?? Math.max(openVal, closeVal);
+                            const lowRaw = quoteObj.low?.[i] ?? Math.min(openVal, closeVal);
+                            candles.push({
+                                open: openVal,
+                                high: Number(Number(highRaw).toFixed(5)),
+                                low: Number(Number(lowRaw).toFixed(5)),
+                                close: closeVal,
+                                volume: Number(quoteObj.volume?.[i] || 10000),
+                                timestamp: new Date(timestamps[i] * 1000).toISOString()
+                            });
+                        }
+                    }
+
+                    const normalizedCandles = timeframe === '4h' ? aggregateToFourHourCandles(candles) : candles;
+
+                    if (normalizedCandles.length > 0) {
+                        candleCache.set(cacheKey, { data: normalizedCandles, timestamp: Date.now() });
+                        
+                        const lastCandle = normalizedCandles[normalizedCandles.length - 1];
+                        if (lastCandle && lastCandle.close > 0) {
+                            priceCache.set(instrument, { data: lastCandle.close, timestamp: Date.now() });
+                        }
+
+                        return normalizedCandles;
+                    }
+                }
+
+                logger.warn({ instrument, yahooSymbol }, 'Yahoo returned 0 live candles for instrument');
+                return cached ? cached.data : [];
+            } catch (err: any) {
+                logger.error({ instrument, yahooSymbol, message: err.message }, 'Failed to fetch live candles from Yahoo');
+                if (cached && cached.data.length > 0) {
+                    return cached.data;
+                }
+                return [];
+            } finally {
+                inFlightCandles.delete(cacheKey);
+            }
+        })();
+
+        inFlightCandles.set(cacheKey, fetchPromise);
+        return fetchPromise;
+    };
+
+    // Stale-While-Revalidate: return cached candles immediately and refresh silently in background
+    if (hasEnoughCached && cacheAge < CANDLE_CACHE_STALE_MS) {
+        startYahooFetch().catch(() => {});
+        return cached!.data.slice(-count);
+    }
+
+    const candles = await startYahooFetch();
     return candles.slice(-count);
 }
 
@@ -435,6 +454,60 @@ export async function prefetchLiveQuotes(instruments: string[]): Promise<void> {
 
     if (existingPromises.length > 0) {
         await Promise.allSettled(existingPromises);
+    }
+}
+
+/**
+ * Instant 0ms in-memory quote lookup (cTrader spot, fresh/warm quote cache, or IBKR memory).
+ * Never makes an upstream network call — ideal for non-blocking chart initial loads.
+ */
+export function getFastCachedQuoteDetails(instrument: string): LiveQuoteDetails | null {
+    const isForex = instrument.includes('/');
+    if (isForex) {
+        const ctQuote = getCtraderQuoteDetails(instrument);
+        if (ctQuote && ctQuote.price > 0) {
+            return ctQuote;
+        }
+    }
+
+    const cachedQuote = quoteCache.get(instrument);
+    if (cachedQuote && Date.now() - cachedQuote.timestamp < QUOTE_FAST_STALE_MS) {
+        return cachedQuote.data;
+    }
+
+    if (process.env.MARKET_DATA_PROVIDER === 'ibkr' && !isForex) {
+        const mem = getInMemoryIbkrPriceInfo(instrument);
+        if (mem && mem.isIbkrFresh && mem.ibkrPrice && mem.ibkrPrice > 0) {
+            const details = deriveBidAsk(Number(mem.ibkrPrice.toFixed(5)), instrument);
+            cacheQuoteDetails(instrument, details);
+            return details;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Quietly pre-warms chart candle caches for active signal instruments so opening
+ * a live chart hits in-memory bars immediately.
+ */
+export async function warmChartCandles(
+    items: Array<{ instrument: string; timeframe: '1m' | '5m' | '15m' | '1h' | '4h' | '1d'; count?: number }>
+): Promise<void> {
+    const seen = new Set<string>();
+    const uniqueItems = items.filter((item) => {
+        const key = `${item.instrument}:${item.timeframe}`;
+        if (!item.instrument || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+
+    // Process in small batches of 3 so we never starve interactive requests or hit rate limits
+    for (let i = 0; i < uniqueItems.length; i += 3) {
+        const slice = uniqueItems.slice(i, i + 3);
+        await Promise.allSettled(
+            slice.map((item) => getLiveCandles(item.instrument, item.timeframe, item.count ?? 300))
+        );
     }
 }
 

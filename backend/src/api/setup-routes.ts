@@ -3,7 +3,7 @@ import * as queries from '../db/queries';
 import { queryDb } from '../db/database';
 import { getCurrentKillzone, getNextKillzoneBoundary, isTradingSessionActive } from '../scheduler/killzone-mapper';
 import { earlyScanService } from '../scheduler/early-scan-service';
-import { getLiveCurrentPrice, getLiveCandles, getLiveQuoteDetails, prefetchLiveQuotes } from '../discovery/yahoo-provider';
+import { getLiveCurrentPrice, getLiveCandles, getLiveQuoteDetails, getFastCachedQuoteDetails, prefetchLiveQuotes, warmChartCandles } from '../discovery/yahoo-provider';
 import { calculateAssetMatrix } from '../analytics/decision-matrix';
 import { outcomeDetector } from '../outcomes/outcome-detector';
 import { getIBKRGatewayStatus, getInMemoryIbkrPriceInfo } from '../discovery/ib-provider';
@@ -461,9 +461,19 @@ router.get('/candles/:instrument', async (req: Request, res: Response) => {
     const timeframe = (req.query.timeframe as any) || '15m';
     const requestedCount = parseInt(req.query.count as string) || 150;
     const count = Math.max(10, Math.min(requestedCount, 1200));
+
+    // Never let a cold upstream quote stall a fast cached candle response
+    const fastQuote = getFastCachedQuoteDetails(instrument);
+    const quotePromise = fastQuote
+      ? Promise.resolve(fastQuote)
+      : Promise.race([
+          getLiveQuoteDetails(instrument).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
+        ]);
+
     const [candles, quote] = await Promise.all([
       getLiveCandles(instrument, timeframe, count),
-      getLiveQuoteDetails(instrument).catch(() => null),
+      quotePromise,
     ]);
     const isForex = instrument.includes('/');
     const isCt = isForex && isCtraderConnected();
@@ -482,6 +492,72 @@ router.get('/candles/:instrument', async (req: Request, res: Response) => {
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch candles', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/quotes', async (req: Request, res: Response) => {
+  try {
+    const rawList = typeof req.query.instruments === 'string' ? req.query.instruments : '';
+    const instruments = Array.from(
+      new Set(
+        rawList
+          .split(',')
+          .map((s) => decodeURIComponent(s.trim()))
+          .filter(Boolean)
+      )
+    ).slice(0, 12);
+
+    if (instruments.length === 0) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ quotes: {}, serverTimeMs: Date.now() });
+    }
+
+    await prefetchLiveQuotes(instruments).catch(() => {});
+
+    const quotes: Record<string, { quote: any; provider: string; isCtrader: boolean; marketOpen: boolean }> = {};
+    await Promise.all(
+      instruments.map(async (instrument) => {
+        const quote = getFastCachedQuoteDetails(instrument) ?? (await getLiveQuoteDetails(instrument).catch(() => null));
+        const isForex = instrument.includes('/');
+        const isCt = isForex && isCtraderConnected();
+        quotes[instrument] = {
+          quote,
+          provider: isForex ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA') : 'FUTURES',
+          isCtrader: isCt,
+          marketOpen: isTradingSessionActive(isForex ? 'forex' : 'futures'),
+        };
+      })
+    );
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      quotes,
+      serverTimeMs: Date.now(),
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch batch quotes', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/candles/warm', async (req: Request, res: Response) => {
+  try {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const validTfs = new Set(['1m', '5m', '15m', '1h', '4h', '1d']);
+    const items = rawItems
+      .filter((it: any) => it && typeof it.instrument === 'string' && validTfs.has(it.timeframe))
+      .slice(0, 16)
+      .map((it: any) => ({
+        instrument: String(it.instrument),
+        timeframe: it.timeframe as '1m' | '5m' | '15m' | '1h' | '4h' | '1d',
+        count: typeof it.count === 'number' ? Math.min(Math.max(it.count, 50), 400) : 300,
+      }));
+
+    if (items.length > 0) {
+      warmChartCandles(items).catch(() => {});
+    }
+    res.status(202).json({ accepted: items.length });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to queue candle warm-up' });
   }
 });
 

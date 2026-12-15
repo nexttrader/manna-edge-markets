@@ -18,6 +18,7 @@ import { startAutomatedHealthDiagnostics } from './diagnostics/health-checker';
 import { createLogger } from './telemetry/logger';
 import { startIBPriceStreaming } from './discovery/ib-provider';
 import { startCtraderProvider } from './discovery/ctrader-provider';
+import { warmChartCandles } from './discovery/yahoo-provider';
 
 import { processKillzoneMidpointScan } from './scheduler/midpoint-scanner';
 import setupRoutes from './api/setup-routes';
@@ -332,10 +333,38 @@ async function startServer() {
             }, `🚀 Killzone Discovery Engine running on port ${PORT}`);
         });
 
+        // Background chart candle warmer: keeps active setup entry timeframes hot in memory
+        const runActiveChartWarmup = async () => {
+            try {
+                const activeSetups = await queries.getAllActiveSetups();
+                if (!activeSetups || activeSetups.length === 0) return;
+                const items: Array<{ instrument: string; timeframe: '1m' | '5m' | '15m' | '1h' | '4h' | '1d'; count: number }> = [];
+                for (const s of activeSetups) {
+                    if (!s?.instrument) continue;
+                    const strat = String((s as any).strategy_id || '').toLowerCase();
+                    const defaultTf: '5m' | '15m' | '4h' =
+                        strat === 'manna_scalper' ? '5m' :
+                        strat === 'manna_swing' ? '4h' : '15m';
+                    items.push({ instrument: s.instrument, timeframe: defaultTf, count: 300 });
+                }
+                if (items.length > 0) {
+                    await warmChartCandles(items);
+                }
+            } catch {
+                // Non-critical background warm-up
+            }
+        };
+        const chartWarmupInitialTimer = setTimeout(() => { runActiveChartWarmup(); }, 8000);
+        const chartWarmupInterval = setInterval(() => { runActiveChartWarmup(); }, 75_000);
+        if (chartWarmupInitialTimer.unref) chartWarmupInitialTimer.unref();
+        if (chartWarmupInterval.unref) chartWarmupInterval.unref();
+
 
         // Graceful shutdown
         const shutdown = async (signal: string) => {
             logger.info({ signal }, 'Shutting down gracefully...');
+            clearTimeout(chartWarmupInitialTimer);
+            clearInterval(chartWarmupInterval);
             try {
                 const activeSetups = await queries.getAllActiveSetups();
                 await saveSignalsSnapshot(activeSetups);

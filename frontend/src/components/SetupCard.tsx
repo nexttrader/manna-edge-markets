@@ -6,6 +6,7 @@ import { StatusBadge } from './StatusBadge';
 import { formatETTime, formatETDate, formatETDateTime, formatDuration } from '../utils/time';
 import { formatTelegramTradeId } from '../utils/tradeId';
 import { SetupChartModal } from './SetupChartModal';
+import { prefetchSetupChart } from '../utils/chartDataCache';
 
 function getSelectionRationale(setup: EdgeSetup): string {
   if (setup.metadata) {
@@ -35,14 +36,27 @@ import { useEdgeFinderSignalConfluence } from '../hooks/useEdgeFinder';
 
 interface SetupCardProps {
   setup: EdgeSetup;
+  availableSetups?: EdgeSetup[];
   isWatchlisted?: boolean;
   onToggleWatchlist?: (id: string) => void;
   isTagged?: boolean;
   onToggleTag?: (setupId: string, setup: EdgeSetup) => void;
+  compareSlot?: 'A' | 'B' | null;
+  onToggleCompare?: (setup: EdgeSetup) => void;
   onInvalidate?: (id: string) => void;
 }
 
-export const SetupCard: React.FC<SetupCardProps> = ({ setup, isWatchlisted = false, onToggleWatchlist, isTagged = false, onToggleTag, onInvalidate }) => {
+export const SetupCard: React.FC<SetupCardProps> = ({
+  setup,
+  availableSetups,
+  isWatchlisted = false,
+  onToggleWatchlist,
+  isTagged = false,
+  onToggleTag,
+  compareSlot = null,
+  onToggleCompare,
+  onInvalidate,
+}) => {
   const { isImpersonating, effectiveRole } = useAuth();
   const isSuperAdmin = effectiveRole === 'super_admin' && !isImpersonating;
   const isAdmin = effectiveRole === 'admin' || effectiveRole === 'super_admin';
@@ -685,9 +699,34 @@ export const SetupCard: React.FC<SetupCardProps> = ({ setup, isWatchlisted = fal
       )}
 
       <footer className="sc-actions font-mono">
-        <button type="button" className="btn-action btn-chart" onClick={() => setShowChart(true)}>
+        <button
+          type="button"
+          className="btn-action btn-chart"
+          onMouseEnter={() => prefetchSetupChart(setup)}
+          onFocus={() => prefetchSetupChart(setup)}
+          onClick={() => setShowChart(true)}
+        >
           Chart
         </button>
+        {onToggleCompare && (
+          <button
+            type="button"
+            className={`btn-action btn-compare${compareSlot ? ' btn-compare--active' : ''}`}
+            aria-pressed={Boolean(compareSlot)}
+            onMouseEnter={() => prefetchSetupChart(setup)}
+            onClick={() => {
+              prefetchSetupChart(setup);
+              onToggleCompare(setup);
+            }}
+            title={
+              compareSlot
+                ? `Selected as Chart ${compareSlot} for side-by-side view (click to remove)`
+                : 'Select this signal for side-by-side 2-chart comparison'
+            }
+          >
+            {compareSlot ? `Chart ${compareSlot} ✓` : '2-Chart'}
+          </button>
+        )}
         <button type="button" className="btn-action btn-copy" onClick={handleCopy}>
           {copied ? 'Copied ✓' : 'Copy'}
         </button>
@@ -739,7 +778,11 @@ export const SetupCard: React.FC<SetupCardProps> = ({ setup, isWatchlisted = fal
       </footer>
 
       {showChart && (
-        <SetupChartModal setup={setup} onClose={() => setShowChart(false)} />
+        <SetupChartModal
+          setup={setup}
+          availableSetups={availableSetups}
+          onClose={() => setShowChart(false)}
+        />
       )}
 
       {showTelegramResend && (

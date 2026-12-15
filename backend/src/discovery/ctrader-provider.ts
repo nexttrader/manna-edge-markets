@@ -124,10 +124,11 @@ const NETWORK_FAILURE_COOLDOWN_MS = 30 * 1000;  // 30s backoff after transient n
 const spotCache = new Map<string, CTraderLiveQuote>();
 const symbolDigits = new Map<string, number>(Object.entries(DEFAULT_DIGITS));
 
-// Global in-memory candle cache to protect against rapid burst calls
+// Global in-memory candle cache to protect against rapid burst calls (with Stale-While-Revalidate)
 const candleCache = new Map<string, { data: Candle[]; timestamp: number }>();
 const inFlightCandles = new Map<string, Promise<Candle[]>>();
-const CANDLE_CACHE_TTL_MS = 30 * 1000; // 30s cache for historical bars
+const CANDLE_CACHE_TTL_MS = 30 * 1000;        // 30s fresh window
+const CANDLE_CACHE_STALE_MS = 5 * 60 * 1000;  // Serve stale up to 5 min instantly while refreshing in background
 
 async function getCtraderLib(): Promise<any> {
     return Function('return import("ctrader-ts")')();
@@ -937,92 +938,104 @@ export async function getCtraderCandles(
 
     const cacheKey = `${sym}_${timeframe}`;
     const cached = candleCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < CANDLE_CACHE_TTL_MS && cached.data.length >= count) {
-        return cached.data.slice(-count);
+    const cacheAge = cached ? Date.now() - cached.timestamp : Infinity;
+    const hasEnoughCached = Boolean(cached && cached.data.length >= count);
+
+    if (hasEnoughCached && cacheAge < CANDLE_CACHE_TTL_MS) {
+        return cached!.data.slice(-count);
     }
 
-    if (inFlightCandles.has(cacheKey)) {
-        const inFlight = await inFlightCandles.get(cacheKey)!;
-        return inFlight.slice(-count);
-    }
-
-    const fetchPromise = (async () => {
-        let timeoutId: NodeJS.Timeout | undefined;
-        try {
-            const digits = symbolDigits.get(sym) ?? 5;
-            // cTrader Open API standardizes all trendbars to 1e5 (100,000)
-            const factor = 100000;
-
-            const fetchCount = count >= 50 ? Math.max(count + 5, 320) : Math.max(count + 5, 20);
-            const activeClient = ctClient;
-            if (!activeClient) return [];
-
-            const res: any = await Promise.race([
-                activeClient.getTrendbars(sym, {
-                    period,
-                    count: fetchCount,
-                }),
-                new Promise<never>((_, reject) => {
-                    timeoutId = setTimeout(
-                        () => reject(new Error(`cTrader getTrendbars timed out after ${TRENDBAR_TIMEOUT_MS}ms`)),
-                        TRENDBAR_TIMEOUT_MS
-                    );
-                }),
-            ]);
-
-            if (!res || !res.trendbars || res.trendbars.length === 0) {
-                return cached ? cached.data : [];
-            }
-
-            consecutiveCandleErrors = 0;
-
-            const candles: Candle[] = res.trendbars.map((b: any) => {
-                const low = Number((b.low / factor).toFixed(digits));
-                const open = Number(((b.low + (b.deltaOpen || 0)) / factor).toFixed(digits));
-                const high = Number(((b.low + (b.deltaHigh || 0)) / factor).toFixed(digits));
-                const close = Number(((b.low + (b.deltaClose || 0)) / factor).toFixed(digits));
-                const timestamp = new Date(b.utcTimestampInMinutes * 60 * 1000).toISOString();
-                return {
-                    timestamp,
-                    open,
-                    high,
-                    low,
-                    close,
-                    volume: b.volume || 0,
-                };
-            });
-
-            // Sort ascending by time
-            candles.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
-            candleCache.set(cacheKey, { data: candles, timestamp: Date.now() });
-            return candles;
-        } catch (err: any) {
-            consecutiveCandleErrors += 1;
-            const errMsg = err?.message || String(err);
-            logger.warn({ instrument, sym, timeframe, consecutiveCandleErrors, err: errMsg }, 'Failed to fetch trendbars from cTrader');
-            const isFatalSocketErr =
-                consecutiveCandleErrors >= 2 ||
-                errMsg.includes('timed out') ||
-                errMsg.includes('NotConnected') ||
-                errMsg.includes('Connection closed') ||
-                errMsg.includes('CH_ACCESS_TOKEN_INVALID') ||
-                errMsg.includes('OA_AUTH_TOKEN_EXPIRED') ||
-                errMsg.includes('CH_CTID_TRADER_ACCOUNT_NOT_FOUND');
-            if (isFatalSocketErr && isTradingSessionActive('forex')) {
-                triggerZombieReconnect(`trendbar_failure:${errMsg.slice(0, 60)}`);
-            }
-            if (cached && cached.data.length > 0 && Date.now() - cached.timestamp < 5 * 60 * 1000) {
-                return cached.data;
-            }
-            return [];
-        } finally {
-            if (timeoutId) clearTimeout(timeoutId);
-            inFlightCandles.delete(cacheKey);
+    const startFetch = () => {
+        if (inFlightCandles.has(cacheKey)) {
+            return inFlightCandles.get(cacheKey)!;
         }
-    })();
+        const fetchPromise = (async () => {
+            let timeoutId: NodeJS.Timeout | undefined;
+            try {
+                const digits = symbolDigits.get(sym) ?? 5;
+                // cTrader Open API standardizes all trendbars to 1e5 (100,000)
+                const factor = 100000;
 
-    inFlightCandles.set(cacheKey, fetchPromise);
-    const result = await fetchPromise;
+                // Always fetch at least 320 bars so scanner/lifecycle calls warm the chart cache for free
+                const fetchCount = Math.max(count + 5, 320);
+                const activeClient = ctClient;
+                if (!activeClient) return [];
+
+                const res: any = await Promise.race([
+                    activeClient.getTrendbars(sym, {
+                        period,
+                        count: fetchCount,
+                    }),
+                    new Promise<never>((_, reject) => {
+                        timeoutId = setTimeout(
+                            () => reject(new Error(`cTrader getTrendbars timed out after ${TRENDBAR_TIMEOUT_MS}ms`)),
+                            TRENDBAR_TIMEOUT_MS
+                        );
+                    }),
+                ]);
+
+                if (!res || !res.trendbars || res.trendbars.length === 0) {
+                    return cached ? cached.data : [];
+                }
+
+                consecutiveCandleErrors = 0;
+
+                const candles: Candle[] = res.trendbars.map((b: any) => {
+                    const low = Number((b.low / factor).toFixed(digits));
+                    const open = Number(((b.low + (b.deltaOpen || 0)) / factor).toFixed(digits));
+                    const high = Number(((b.low + (b.deltaHigh || 0)) / factor).toFixed(digits));
+                    const close = Number(((b.low + (b.deltaClose || 0)) / factor).toFixed(digits));
+                    const timestamp = new Date(b.utcTimestampInMinutes * 60 * 1000).toISOString();
+                    return {
+                        timestamp,
+                        open,
+                        high,
+                        low,
+                        close,
+                        volume: b.volume || 0,
+                    };
+                });
+
+                // Sort ascending by time
+                candles.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+                candleCache.set(cacheKey, { data: candles, timestamp: Date.now() });
+                return candles;
+            } catch (err: any) {
+                consecutiveCandleErrors += 1;
+                const errMsg = err?.message || String(err);
+                logger.warn({ instrument, sym, timeframe, consecutiveCandleErrors, err: errMsg }, 'Failed to fetch trendbars from cTrader');
+                const isFatalSocketErr =
+                    consecutiveCandleErrors >= 2 ||
+                    errMsg.includes('timed out') ||
+                    errMsg.includes('NotConnected') ||
+                    errMsg.includes('Connection closed') ||
+                    errMsg.includes('CH_ACCESS_TOKEN_INVALID') ||
+                    errMsg.includes('OA_AUTH_TOKEN_EXPIRED') ||
+                    errMsg.includes('CH_CTID_TRADER_ACCOUNT_NOT_FOUND');
+                if (isFatalSocketErr && isTradingSessionActive('forex')) {
+                    triggerZombieReconnect(`trendbar_failure:${errMsg.slice(0, 60)}`);
+                }
+                if (cached && cached.data.length > 0 && Date.now() - cached.timestamp < 5 * 60 * 1000) {
+                    return cached.data;
+                }
+                return [];
+            } finally {
+                if (timeoutId) clearTimeout(timeoutId);
+                inFlightCandles.delete(cacheKey);
+            }
+        })();
+
+        inFlightCandles.set(cacheKey, fetchPromise);
+        return fetchPromise;
+    };
+
+    // Stale-While-Revalidate: return warm candles instantly (<1ms) and refresh silently in background
+    if (hasEnoughCached && cacheAge < CANDLE_CACHE_STALE_MS) {
+        startFetch().catch(() => {});
+        return cached!.data.slice(-count);
+    }
+
+    const result = await startFetch();
     return result.slice(-count);
 }

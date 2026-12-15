@@ -1981,3 +1981,39 @@ html[data-theme="light"] .rationale-text {
   color: #1e293b;
 }
 
+
+
+/* Compare 2-Chart Selection Button */
+.btn-compare {
+  background: rgba(41, 98, 255, 0.06);
+  border-color: rgba(41, 98, 255, 0.28);
+  color: #93c5fd;
+  flex: 0 0 auto;
+}
+
+.btn-compare:hover {
+  background: rgba(41, 98, 255, 0.16) !important;
+  border-color: #2962ff !important;
+  color: #ffffff !important;
+  transform: translateY(-1px);
+}
+
+.btn-compare--active {
+  background: rgba(41, 98, 255, 0.24) !important;
+  border-color: #2962ff !important;
+  color: #ffffff !important;
+  font-weight: 800;
+  box-shadow: 0 0 10px rgba(41, 98, 255, 0.3);
+}
+
+html[data-theme="light"] .sc-actions .btn-compare {
+  background: #eff6ff;
+  border-color: rgba(41, 98, 255, 0.35);
+  color: #1d4ed8;
+}
+
+html[data-theme="light"] .sc-actions .btn-compare--active {
+  background: #2962ff !important;
+  border-color: #2962ff !important;
+  color: #ffffff !important;
+}

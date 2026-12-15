@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import './Dashboard.css';
 import { DashboardHeader } from '../components/DashboardHeader';
 import { SetupCard } from '../components/SetupCard';
+import { SetupChartModal } from '../components/SetupChartModal';
+import { prefetchDashboardSetups, prefetchSetupChart } from '../utils/chartDataCache';
 import { useSetups } from '../hooks/useSetups';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { NewsWarningBanner } from '../components/NewsWarningBanner';
@@ -96,6 +98,9 @@ export const Dashboard: React.FC = () => {
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [showFaq, setShowFaq] = useState(false);
   const [calcSetup, setCalcSetup] = useState<EdgeSetup | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [showCompareTray, setShowCompareTray] = useState(false);
+  const [compareModalPair, setCompareModalPair] = useState<{ left: EdgeSetup; right: EdgeSetup } | null>(null);
 
   // ── Persist filter changes to localStorage ───────────────────────────────
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -203,6 +208,45 @@ export const Dashboard: React.FC = () => {
   const watchlistCount = allAvailableSetups.filter(s => watchlistIds.includes(s.id)).length;
   const futuresCount = allAvailableSetups.filter(s => (s.market || '').toLowerCase() === 'futures').length;
   const forexCount = allAvailableSetups.filter(s => (s.market || '').toLowerCase() === 'forex').length;
+
+  // Quietly pre-warm the top visible active setups' default chart timeframes so Live Chart opens instantly
+  const prefetchKey = sortedSetups.slice(0, 6).map((s) => `${s.id}:${s.instrument}`).join('|');
+  useEffect(() => {
+    if (sortedSetups.length > 0) {
+      prefetchDashboardSetups(sortedSetups, 6);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefetchKey]);
+
+  const compareSetupA = compareIds[0]
+    ? allAvailableSetups.find((s) => s.id === compareIds[0]) || null
+    : null;
+  const compareSetupB = compareIds[1]
+    ? allAvailableSetups.find((s) => s.id === compareIds[1]) || null
+    : null;
+
+  const handleToggleCompare = useCallback((setup: EdgeSetup) => {
+    setShowCompareTray(true);
+    setCompareIds((prev) => {
+      if (prev.includes(setup.id)) {
+        return prev.filter((id) => id !== setup.id);
+      }
+      if (prev.length < 2) {
+        return [...prev, setup.id];
+      }
+      // Replace slot B with newly selected signal for quick cycling
+      return [prev[0], setup.id];
+    });
+  }, []);
+
+  const handleOpenDualChart = useCallback(() => {
+    const first = compareSetupA || sortedSetups[0];
+    const second = compareSetupB || sortedSetups.find((s) => s.id !== first?.id) || first;
+    if (!first || !second) return;
+    prefetchSetupChart(first);
+    prefetchSetupChart(second);
+    setCompareModalPair({ left: first, right: second });
+  }, [compareSetupA, compareSetupB, sortedSetups]);
 
   const resetFilters = () => {
     setMarketFilter('all');
@@ -476,6 +520,23 @@ export const Dashboard: React.FC = () => {
             </button>
 
             <div className="filter-top-meta">
+              {sortedSetups.length >= 2 && (
+                <button
+                  type="button"
+                  className={`compare-charts-trigger font-mono${showCompareTray || compareIds.length > 0 ? ' is-active' : ''}`}
+                  onClick={() => {
+                    if (compareSetupA && compareSetupB) {
+                      handleOpenDualChart();
+                    } else {
+                      setShowCompareTray((prev) => !prev);
+                    }
+                  }}
+                  title="Select any 2 signals and open them side-by-side on the live chart"
+                >
+                  <span>⊞ Compare 2 Charts</span>
+                  {compareIds.length > 0 && <span className="compare-count-pill">{compareIds.length}/2</span>}
+                </button>
+              )}
               <div className="auto-refresh" title="Auto-refreshing live signals every 5 seconds">
                 <span className="refresh-dot" />
                 <span>LIVE · 5s Poll</span>
@@ -679,18 +740,113 @@ export const Dashboard: React.FC = () => {
         ) : (
           <>
             <ResearchBanner />
+
+            {/* Side-by-Side Dual Chart Selector Bar */}
+            {(showCompareTray || compareIds.length > 0) && allAvailableSetups.length > 0 && (
+              <div className="dual-compare-bar glass-card font-mono" role="region" aria-label="Compare two signals side-by-side">
+                <div className="dual-compare-slots">
+                  <span className="dual-compare-title">SIDE-BY-SIDE LIVE CHARTS</span>
+
+                  <label className="dual-slot-picker">
+                    <span className="dual-slot-badge">A</span>
+                    <select
+                      aria-label="Select Signal A for side-by-side chart"
+                      value={compareSetupA?.id || ''}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        const found = allAvailableSetups.find((s) => s.id === id);
+                        if (found) prefetchSetupChart(found);
+                        setCompareIds((prev) => {
+                          const second = prev[1] && prev[1] !== id ? prev[1] : undefined;
+                          if (!id) return second ? [second] : [];
+                          return second ? [id, second] : [id];
+                        });
+                      }}
+                    >
+                      <option value="">Pick Signal A…</option>
+                      {allAvailableSetups.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.instrument} · {(s.bias || 'long').toUpperCase()} ({(s.signal_state || 'pending').replace('_', ' ')})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <span className="dual-compare-vs">vs</span>
+
+                  <label className="dual-slot-picker">
+                    <span className="dual-slot-badge">B</span>
+                    <select
+                      aria-label="Select Signal B for side-by-side chart"
+                      value={compareSetupB?.id || ''}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        const found = allAvailableSetups.find((s) => s.id === id);
+                        if (found) prefetchSetupChart(found);
+                        setCompareIds((prev) => {
+                          const first = prev[0] && prev[0] !== id ? prev[0] : (sortedSetups.find((s) => s.id !== id)?.id || '');
+                          if (!id) return first ? [first] : [];
+                          return first ? [first, id] : [id];
+                        });
+                      }}
+                    >
+                      <option value="">Pick Signal B…</option>
+                      {allAvailableSetups.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.instrument} · {(s.bias || 'long').toUpperCase()} ({(s.signal_state || 'pending').replace('_', ' ')})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="dual-compare-actions">
+                  <button
+                    type="button"
+                    className="dual-compare-launch-btn"
+                    disabled={!compareSetupA || !compareSetupB}
+                    onClick={handleOpenDualChart}
+                    title={
+                      compareSetupA && compareSetupB
+                        ? `Open ${compareSetupA.instrument} and ${compareSetupB.instrument} side-by-side`
+                        : 'Select two signals (or click 2-Chart on any two cards) to compare side-by-side'
+                    }
+                  >
+                    Open Side-by-Side ({(compareSetupA ? 1 : 0) + (compareSetupB ? 1 : 0)}/2)
+                  </button>
+                  <button
+                    type="button"
+                    className="dual-compare-clear-btn"
+                    onClick={() => {
+                      setCompareIds([]);
+                      setShowCompareTray(false);
+                    }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="setups-grid">
-              {sortedSetups.map(setup => (
-                <SetupCard
-                  key={setup.id}
-                  setup={setup}
-                  isWatchlisted={isWatchlisted(setup.id)}
-                  onToggleWatchlist={toggleWatchlist}
-                  isTagged={isTagged(setup.id)}
-                  onToggleTag={toggleTag}
-                  onInvalidate={styleTab === 'intraday' ? refetch : mtfDesk.refreshDesk}
-                />
-              ))}
+              {sortedSetups.map(setup => {
+                const compareSlot =
+                  compareIds[0] === setup.id ? 'A' : compareIds[1] === setup.id ? 'B' : null;
+                return (
+                  <SetupCard
+                    key={setup.id}
+                    setup={setup}
+                    availableSetups={allAvailableSetups}
+                    isWatchlisted={isWatchlisted(setup.id)}
+                    onToggleWatchlist={toggleWatchlist}
+                    isTagged={isTagged(setup.id)}
+                    onToggleTag={toggleTag}
+                    compareSlot={compareSlot}
+                    onToggleCompare={handleToggleCompare}
+                    onInvalidate={styleTab === 'intraday' ? refetch : mtfDesk.refreshDesk}
+                  />
+                );
+              })}
             </div>
           </>
         )}
@@ -701,6 +857,14 @@ export const Dashboard: React.FC = () => {
         <PositionCalculatorModal
           setup={calcSetup}
           onClose={() => setCalcSetup(null)}
+        />
+      )}
+      {compareModalPair && (
+        <SetupChartModal
+          setup={allAvailableSetups.find((s) => s.id === compareModalPair.left.id) || compareModalPair.left}
+          secondarySetup={allAvailableSetups.find((s) => s.id === compareModalPair.right.id) || compareModalPair.right}
+          availableSetups={allAvailableSetups}
+          onClose={() => setCompareModalPair(null)}
         />
       )}
     </div>
