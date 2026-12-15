@@ -636,6 +636,22 @@ export async function initializeDatabase(): Promise<void> {
                     );
                     CREATE INDEX IF NOT EXISTS idx_vps_trade_sync_setup ON vps_trade_sync(setup_id);
 
+                    CREATE TABLE IF NOT EXISTS coach_picks (
+                        id TEXT PRIMARY KEY,
+                        setup_id TEXT NOT NULL,
+                        setup_market TEXT NOT NULL DEFAULT 'futures',
+                        instrument TEXT NOT NULL,
+                        bias TEXT NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'selected_card',
+                        coach_note TEXT,
+                        picked_by_email TEXT NOT NULL,
+                        picked_by_name TEXT,
+                        pick_day TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        UNIQUE(setup_id, pick_day)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_coach_picks_day ON coach_picks(pick_day, created_at DESC);
+
                     INSERT INTO strategy_settings (id, name, enabled, updated_at) VALUES
                     ('manna_snd', 'Manna SnD', 1, CURRENT_TIMESTAMP)
                     ON CONFLICT (id) DO UPDATE SET name = 'Manna SnD';
@@ -806,6 +822,22 @@ export async function initializeDatabase(): Promise<void> {
         created_at TEXT NOT NULL
       )`);
       db.exec(`CREATE INDEX IF NOT EXISTS idx_vps_trade_sync_setup ON vps_trade_sync(setup_id)`);
+
+      db.exec(`CREATE TABLE IF NOT EXISTS coach_picks (
+        id TEXT PRIMARY KEY,
+        setup_id TEXT NOT NULL,
+        setup_market TEXT NOT NULL DEFAULT 'futures',
+        instrument TEXT NOT NULL,
+        bias TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'selected_card',
+        coach_note TEXT,
+        picked_by_email TEXT NOT NULL,
+        picked_by_name TEXT,
+        pick_day TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(setup_id, pick_day)
+      )`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_coach_picks_day ON coach_picks(pick_day, created_at DESC)`);
     } catch {}
 
     try {

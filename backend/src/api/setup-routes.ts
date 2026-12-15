@@ -57,6 +57,7 @@ async function prefetchIbkrPriceInfoMap(
 
 function isStrategyVisible(rawStrategyId: string | undefined, hiddenIds: string[]): boolean {
   const sId = (rawStrategyId || 'sentinel_v2').trim().toLowerCase();
+  if (sId === 'coach_live') return true;
   const normalized = (sId === 'sentinel_v2' || sId === 'sentinel' || sId === 'manna_basic' || sId === 'sentinel_v1' || sId === 'manna_elite' || sId === 'manna_elite_v1_2')
     ? 'sentinel_v2'
     : sId;

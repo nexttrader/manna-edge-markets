@@ -41,8 +41,12 @@ interface SetupCardProps {
   onToggleWatchlist?: (id: string) => void;
   isTagged?: boolean;
   onToggleTag?: (setupId: string, setup: EdgeSetup) => void;
+  compareMode?: boolean;
   compareSlot?: 'A' | 'B' | null;
   onToggleCompare?: (setup: EdgeSetup) => void;
+  isCoachPick?: boolean;
+  onToggleCoachPick?: (setup: EdgeSetup) => void;
+  onSignalPublished?: () => void;
   onInvalidate?: (id: string) => void;
 }
 
@@ -53,8 +57,12 @@ export const SetupCard: React.FC<SetupCardProps> = ({
   onToggleWatchlist,
   isTagged = false,
   onToggleTag,
+  compareMode = false,
   compareSlot = null,
   onToggleCompare,
+  isCoachPick = false,
+  onToggleCoachPick,
+  onSignalPublished,
   onInvalidate,
 }) => {
   const { isImpersonating, effectiveRole } = useAuth();
@@ -271,13 +279,15 @@ export const SetupCard: React.FC<SetupCardProps> = ({
   const cardHtfLabel = meta?.htf || meta?.context_tf || '1H';
   const cardLtfLabel = meta?.ltf || meta?.entry_tf || '15M';
   const displayStrategyName =
-    strategyId === 'manna_snd'
-      ? 'MANNA SND'
-      : strategyId === 'manna_scalper'
-        ? 'MANNA SND · SCALP (15M · 5M)'
-        : strategyId === 'manna_swing'
-          ? `MANNA SND · SWING (${cardHtfLabel} · ${cardLtfLabel})`
-          : 'MANNA ELITE V1.2';
+    strategyId === 'coach_live'
+      ? 'COACH LIVE'
+      : strategyId === 'manna_snd'
+        ? 'MANNA SND'
+        : strategyId === 'manna_scalper'
+          ? 'MANNA SND · SCALP (15M · 5M)'
+          : strategyId === 'manna_swing'
+            ? `MANNA SND · SWING (${cardHtfLabel} · ${cardLtfLabel})`
+            : 'MANNA ELITE V1.2';
 
   // Visual Trade Progress Ladder Calculation (0% Stop -> 33% Entry -> 70% TP1 -> 98% TP2)
   const entryMid = setup.entry_zone_mid ?? ((entryLow + entryHigh) / 2);
@@ -312,7 +322,9 @@ export const SetupCard: React.FC<SetupCardProps> = ({
   const isInProfitZone = liveLadderPct !== null && liveLadderPct >= entryPct;
 
   return (
-    <article className={`setup-card glass-card state-${stateStr.toLowerCase()} strat-border-${(strategyId).toLowerCase()}`}>
+    <article
+      className={`setup-card glass-card state-${stateStr.toLowerCase()} strat-border-${(strategyId).toLowerCase()}${compareMode ? ' is-compare-selectable' : ''}${compareSlot ? ' is-compare-picked' : ''}${isCoachPick ? ' is-coach-pick' : ''}`}
+    >
       {/* Tier 1: Symbol Header + Badges + Conviction */}
       <header className="sc-header">
         <div className="sc-title-group">
@@ -322,6 +334,11 @@ export const SetupCard: React.FC<SetupCardProps> = ({
             <span className={`strategy-badge strat-${(strategyId).toLowerCase()} ${strategyId === 'sentinel_v2' ? 'strategy-tag-sentinel_v2' : ''}`}>
               {displayStrategyName}
             </span>
+            {isCoachPick && (
+              <span className="sc-coach-pick-badge font-mono" title="Selected in today's Coaches Picks">
+                ★ COACH PICK
+              </span>
+            )}
             {setup.id && (
               <button
                 type="button"
@@ -698,6 +715,13 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         </div>
       )}
 
+      {metaObj?.coach_note && (
+        <div className="sc-inline-alert is-gold font-mono animate-fade-in">
+          <strong>Coach Note: </strong>
+          {metaObj.coach_note}
+        </div>
+      )}
+
       <footer className="sc-actions font-mono">
         <button
           type="button"
@@ -708,7 +732,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         >
           Chart
         </button>
-        {onToggleCompare && (
+        {compareMode && onToggleCompare && (
           <button
             type="button"
             className={`btn-action btn-compare${compareSlot ? ' btn-compare--active' : ''}`}
@@ -721,10 +745,21 @@ export const SetupCard: React.FC<SetupCardProps> = ({
             title={
               compareSlot
                 ? `Selected as Chart ${compareSlot} for side-by-side view (click to remove)`
-                : 'Select this signal for side-by-side 2-chart comparison'
+                : 'Select this chart for side-by-side comparison'
             }
           >
-            {compareSlot ? `Chart ${compareSlot} ✓` : '2-Chart'}
+            {compareSlot ? `Chart ${compareSlot} ✓` : '+ Select Chart'}
+          </button>
+        )}
+        {!isMtfIsolated && isAdmin && onToggleCoachPick && (
+          <button
+            type="button"
+            className={`btn-action btn-coach-pick${isCoachPick ? ' btn-coach-pick--active' : ''}`}
+            aria-pressed={isCoachPick}
+            onClick={() => onToggleCoachPick(setup)}
+            title={isCoachPick ? "Remove from today's Coaches Picks" : "Add to today's Coaches Picks"}
+          >
+            {isCoachPick ? 'Picked ★' : 'Coach Pick'}
           </button>
         )}
         <button type="button" className="btn-action btn-copy" onClick={handleCopy}>
@@ -781,6 +816,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         <SetupChartModal
           setup={setup}
           availableSetups={availableSetups}
+          onSignalPublished={onSignalPublished}
           onClose={() => setShowChart(false)}
         />
       )}

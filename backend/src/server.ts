@@ -34,6 +34,7 @@ import supportRoutes from './api/support-routes';
 import userManagementRoutes from './api/user-management-routes';
 import edgeFinderRoutes from './api/edge-finder-routes';
 import mtfSignalsRoutes from './api/mtf-signals-routes';
+import coachPicksRoutes from './api/coach-picks-routes';
 import webhookRoutes from './api/webhook-routes';
 import { enforceMemberAccess } from './auth/session-auth';
 import { startMtfLifecycleLoop, stopMtfLifecycleLoop } from './discovery/mtf-style-tracker';
@@ -82,6 +83,7 @@ app.use('/api', eventsRouter);
 app.use('/api/support', supportRoutes);
 app.use('/api/edge-finder', edgeFinderRoutes);
 app.use('/api/mtf-signals', mtfSignalsRoutes);
+app.use('/api/coach-picks', coachPicksRoutes);
 
 // Health check with DB status check for UptimeRobot keep-alive
 app.get('/api/health', async (_req: Request, res: Response) => {

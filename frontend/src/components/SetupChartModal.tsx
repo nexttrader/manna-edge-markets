@@ -4,12 +4,14 @@ import type { EdgeSetup } from '../types';
 import { formatTelegramTradeId } from '../utils/tradeId';
 import { fetchActiveSetupsDeduped } from '../utils/activeSetupsClient';
 import { useAuth } from '../context/AuthContext';
+import { API_BASE } from '../config';
 import type { ChartTimeframe, QuoteSnapshot } from '../utils/chartDataCache';
 import { DrawingToolbar } from './chart/DrawingToolbar';
 import { DRAWING_COLORS, type DrawingTool } from './chart/chartDrawings';
 import {
   LiveChartPane,
   type LiveChartPaneHandle,
+  type LiveSignalDraft,
   type PaneDrawingStats,
 } from './chart/LiveChartPane';
 import {
@@ -36,7 +38,41 @@ interface SetupChartModalProps {
   setup: EdgeSetup;
   secondarySetup?: EdgeSetup | null;
   availableSetups?: EdgeSetup[];
+  initialLiveSignalMode?: boolean;
+  supportedInstruments?: { futures: string[]; forex: string[] };
+  onSignalPublished?: (setup?: EdgeSetup) => void;
   onClose: () => void;
+}
+
+const DEFAULT_LIVE_INSTRUMENTS = {
+  futures: ['ES', 'NQ', 'YM', 'GC', 'CL', 'SI', 'RTY', 'ZN'],
+  forex: ['EUR/USD', 'GBP/USD', 'USD/JPY', 'AUD/USD', 'EUR/GBP', 'GBP/JPY', 'USD/CAD', 'EUR/JPY', 'XAU/USD', 'USD/CHF', 'NZD/USD'],
+};
+
+function getDefaultStopDistance(instrument: string, refPrice: number): number {
+  const upper = instrument.toUpperCase();
+  if (upper === 'NQ') return 40;
+  if (upper === 'ES') return 12;
+  if (upper === 'YM') return 90;
+  if (upper === 'RTY') return 10;
+  if (upper === 'GC' || upper.includes('XAU')) return 8;
+  if (upper === 'CL') return 0.45;
+  if (upper === 'SI') return 0.25;
+  if (upper === 'ZN') return 0.35;
+  if (upper.includes('JPY')) return 0.25;
+  if (upper.includes('/')) return 0.002;
+  return Math.max(refPrice * 0.0025, 0.01);
+}
+
+function buildDefaultDraft(instrument: string, refPrice: number, bias: 'long' | 'short'): LiveSignalDraft {
+  const { decimals, minMove } = getInstrumentFormat(instrument);
+  const snap = (v: number) => Number((Math.round(v / minMove) * minMove).toFixed(decimals));
+  const dist = getDefaultStopDistance(instrument, refPrice);
+  const entry = snap(refPrice);
+  const stop = snap(bias === 'long' ? entry - dist : entry + dist);
+  const tp1 = snap(bias === 'long' ? entry + dist * 2 : entry - dist * 2);
+  const tp2 = snap(bias === 'long' ? entry + dist * 3 : entry - dist * 3);
+  return { bias, entry, stop, tp1, tp2 };
 }
 
 /* ── Minimal Crisp SVG Icons (12px–14px, currentColor) ──────────────────── */
@@ -139,6 +175,36 @@ const IconSwap = () => (
   </svg>
 );
 
+const IconSingleView = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <rect x="2" y="2.75" width="12" height="10.5" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+  </svg>
+);
+
+const IconSettings = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.4" />
+    <path
+      d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.15 1.15M11.25 11.25l1.15 1.15M12.4 3.6l-1.15 1.15M4.75 11.25L3.6 12.4"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+const IconBroadcast = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <circle cx="8" cy="8" r="1.75" fill="currentColor" />
+    <path
+      d="M5.1 5.1a4.1 4.1 0 0 0 0 5.8M10.9 5.1a4.1 4.1 0 0 1 0 5.8M3 3a7.1 7.1 0 0 0 0 10M13 3a7.1 7.1 0 0 1 0 10"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
 const TOOL_LABELS: Record<DrawingTool, string> = {
   cursor: 'Crosshair / Select',
   trendline: 'Trendline — click start & end points',
@@ -156,11 +222,17 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
   setup,
   secondarySetup = null,
   availableSetups,
+  initialLiveSignalMode = false,
+  supportedInstruments,
+  onSignalPublished,
   onClose,
 }) => {
   const { user, effectiveRole } = useAuth();
+  const isAdmin = effectiveRole === 'admin' || effectiveRole === 'super_admin';
   const headingId = useId();
   const workspaceId = useId();
+  const settingsPopoverId = useId();
+  const instrumentsCatalog = supportedInstruments || DEFAULT_LIVE_INSTRUMENTS;
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -171,12 +243,34 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
   onCloseRef.current = onClose;
 
   // Dual-chart state
-  const [isSplitMode, setIsSplitMode] = useState<boolean>(Boolean(secondarySetup));
+  const [isSplitMode, setIsSplitMode] = useState<boolean>(Boolean(secondarySetup) && !initialLiveSignalMode);
   const [leftSetup, setLeftSetup] = useState<EdgeSetup>(setup);
   const [rightSetup, setRightSetup] = useState<EdgeSetup | null>(secondarySetup);
   const [activePane, setActivePane] = useState<'left' | 'right'>('left');
   const [splitRatio, setSplitRatio] = useState<number>(50);
   const [isResizingSplit, setIsResizingSplit] = useState<boolean>(false);
+  const [isStackedSplit, setIsStackedSplit] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 960 : false
+  );
+  const [showSettingsMenu, setShowSettingsMenu] = useState<boolean>(false);
+
+  // Admin Interactive Live Signal Builder state
+  const [liveSignalMode, setLiveSignalMode] = useState<boolean>(Boolean(initialLiveSignalMode && isAdmin));
+  const [liveSignalDraft, setLiveSignalDraft] = useState<LiveSignalDraft | null>(null);
+  const [draftOrderType, setDraftOrderType] = useState<'limit' | 'market'>('limit');
+  const [draftCoachNote, setDraftCoachNote] = useState<string>('');
+  const [draftSendTelegram, setDraftSendTelegram] = useState<boolean>(false);
+  const [publishingSignal, setPublishingSignal] = useState<boolean>(false);
+  const [publishFeedback, setPublishFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mql = window.matchMedia('(max-width: 960px)');
+    const onChange = () => setIsStackedSplit(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
 
   // Sync toggles (Crosshair Sync ON by default per user preference)
   const [syncCrosshair, setSyncCrosshair] = useState<boolean>(true);
@@ -353,22 +447,83 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
     });
   }, [announce]);
 
-  const handleToggleSplitMode = useCallback(() => {
-    setIsSplitMode((prev) => {
+  const handleEnterSplitMode = useCallback(() => {
+    setLiveSignalMode(false);
+    setLiveSignalDraft(null);
+    if (!rightSetup) {
+      const alternative = catalogSetups.find((s) => s.id !== leftSetup.id) || leftSetup;
+      setRightSetup(alternative);
+    }
+    setIsSplitMode(true);
+    announce('Side-by-side chart view enabled');
+  }, [rightSetup, catalogSetups, leftSetup, announce]);
+
+  const handleExitSplitMode = useCallback(
+    (promotePane?: 'left' | 'right') => {
+      const chosen = promotePane || activePane;
+      if (chosen === 'right' && rightSetup) {
+        setLeftSetup(rightSetup);
+      }
+      setIsSplitMode(false);
+      setActivePane('left');
+      setLeftCrosshairTime(null);
+      setRightCrosshairTime(null);
+      announce('Single chart view enabled');
+    },
+    [activePane, rightSetup, announce]
+  );
+
+  const handleMtfSplit = useCallback(() => {
+    setLiveSignalMode(false);
+    setLiveSignalDraft(null);
+    setRightSetup(leftSetup);
+    setSyncTimeframe(false);
+    setSyncedTf(null);
+    setIsSplitMode(true);
+    announce(`Multi-timeframe split opened for ${leftSetup.instrument}`);
+  }, [leftSetup, announce]);
+
+  const handleToggleLiveSignalMode = useCallback(() => {
+    if (!isAdmin) return;
+    setPublishFeedback(null);
+    setLiveSignalMode((prev) => {
       const next = !prev;
-      if (next && !rightSetup) {
-        const alternative = catalogSetups.find((s) => s.id !== leftSetup.id) || leftSetup;
-        setRightSetup(alternative);
+      if (next) {
+        setIsSplitMode(false);
+        setActiveTool('cursor');
+        announce('Live Signal Builder opened — drag Entry, Stop, and TP lines directly on the chart');
+      } else {
+        setLiveSignalDraft(null);
       }
-      if (!next) {
-        setActivePane('left');
-        setLeftCrosshairTime(null);
-        setRightCrosshairTime(null);
-      }
-      announce(next ? 'Side-by-side 2-chart view enabled' : 'Single chart view enabled');
       return next;
     });
-  }, [rightSetup, catalogSetups, leftSetup, announce]);
+  }, [isAdmin, announce]);
+
+  const handleSwitchLiveBuilderAsset = useCallback((instrument: string) => {
+    const market: 'futures' | 'forex' = instrument.includes('/') ? 'forex' : 'futures';
+    const existing = catalogSetups.find((s) => s.instrument.toUpperCase() === instrument.toUpperCase());
+    if (existing) {
+      setLeftSetup(existing);
+    } else {
+      setLeftSetup({
+        id: `coach_draft_${instrument.replace(/[^A-Z0-9]/gi, '_')}_${Date.now()}`,
+        instrument,
+        market,
+        bias: 'long',
+        signal_state: 'awaiting_entry',
+        killzone_origin: 'ny_am',
+        strategy_id: 'coach_live',
+        entry_zone_low: 0,
+        entry_zone_high: 0,
+        entry_zone_mid: 0,
+        stop: 0,
+        tp1: 0,
+        metadata: JSON.stringify({ source: 'coach_draft', entry_timeframe: '15m' }),
+      });
+    }
+    setLiveSignalDraft(null);
+    setPublishFeedback(null);
+  }, [catalogSetups]);
 
   const handleSwapPanes = useCallback(() => {
     if (!rightSetup) return;
@@ -511,18 +666,25 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
     };
   }, []);
 
-  // Resizable split divider pointer handling
+  // Resizable split divider pointer handling (supports horizontal side-by-side AND <=960px stacked rows)
   const handleSplitDividerPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsResizingSplit(true);
     const grid = splitGridRef.current;
     if (!grid) return;
 
+    const stacked = window.innerWidth <= 960;
     const onMove = (ev: PointerEvent) => {
       const rect = grid.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-      setSplitRatio(Math.max(28, Math.min(72, pct)));
+      if (stacked) {
+        if (rect.height <= 0) return;
+        const pct = ((ev.clientY - rect.top) / rect.height) * 100;
+        setSplitRatio(Math.max(25, Math.min(75, pct)));
+      } else {
+        if (rect.width <= 0) return;
+        const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+        setSplitRatio(Math.max(28, Math.min(72, pct)));
+      }
     };
     const onUp = () => {
       setIsResizingSplit(false);
@@ -693,6 +855,95 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
   const isBeStop = primaryEntryPrice > 0 && stopVal > 0 && Math.abs(stopVal - primaryEntryPrice) <= priceEps;
   const effectivePrice = leftQuoteSummary.price;
   const liveBidAsk = getBidAskData(leftSetup.instrument, effectivePrice, leftQuoteSummary.quote);
+  const isSameInstrumentSplit = Boolean(
+    isSplitMode && rightSetup && rightSetup.instrument.toUpperCase() === leftSetup.instrument.toUpperCase()
+  );
+
+  // Auto-initialize Admin Live Signal draft lines when Live Signal Mode activates & live price arrives
+  useEffect(() => {
+    if (!liveSignalMode || liveSignalDraft) return;
+    const refPx = effectivePrice > 0 ? effectivePrice : primaryEntryPrice;
+    if (!refPx || refPx <= 0) return;
+    const defaultBias: 'long' | 'short' = (leftSetup.bias || 'long').toLowerCase() === 'short' ? 'short' : 'long';
+    setLiveSignalDraft(buildDefaultDraft(leftSetup.instrument, refPx, defaultBias));
+  }, [liveSignalMode, liveSignalDraft, effectivePrice, primaryEntryPrice, leftSetup.instrument, leftSetup.bias]);
+
+  const handleFlipDraftBias = (nextBias: 'long' | 'short') => {
+    const refPx = liveSignalDraft?.entry || effectivePrice || primaryEntryPrice;
+    if (!refPx || refPx <= 0) return;
+    setLiveSignalDraft(buildDefaultDraft(leftSetup.instrument, refPx, nextBias));
+    setPublishFeedback(null);
+  };
+
+  const handleSnapDraftToLive = () => {
+    const refPx = effectivePrice > 0 ? effectivePrice : primaryEntryPrice;
+    if (!refPx || refPx <= 0) return;
+    setLiveSignalDraft(buildDefaultDraft(leftSetup.instrument, refPx, liveSignalDraft?.bias || 'long'));
+    setPublishFeedback(null);
+  };
+
+  const handlePublishLiveSignal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveSignalDraft || publishingSignal) return;
+    setPublishingSignal(true);
+    setPublishFeedback(null);
+
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      try {
+        const token = localStorage.getItem('manna_token');
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+      } catch {}
+      if (user?.email) headers['x-user-email'] = user.email;
+      if (user?.name) headers['x-user-name'] = user.name;
+      if (effectiveRole) headers['x-user-role'] = effectiveRole;
+
+      const res = await fetch(`${API_BASE}/api/coach-picks/live-signal`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          instrument: leftSetup.instrument,
+          market: leftSetup.instrument.includes('/') ? 'forex' : 'futures',
+          bias: liveSignalDraft.bias,
+          entry_price: liveSignalDraft.entry,
+          stop: liveSignalDraft.stop,
+          tp1: liveSignalDraft.tp1,
+          tp2: liveSignalDraft.tp2 && liveSignalDraft.tp2 > 0 ? liveSignalDraft.tp2 : undefined,
+          timeframe: leftDisplayTf,
+          order_type: draftOrderType,
+          coach_note: draftCoachNote.trim() || undefined,
+          send_telegram: draftSendTelegram,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setPublishFeedback({ type: 'err', text: data?.error || 'Could not publish signal. Check price levels.' });
+        return;
+      }
+
+      if (data.setup) {
+        setLeftSetup(data.setup);
+      }
+      setLiveSignalDraft(null);
+      setLiveSignalMode(false);
+      setDraftCoachNote('');
+      setDraftSendTelegram(false);
+      onSignalPublished?.(data.setup);
+      const tgNote = draftSendTelegram
+        ? (data.telegramSent ? ' + Telegram sent' : ' (Telegram skipped)')
+        : '';
+      const msg = `Published ${leftSetup.instrument} ${liveSignalDraft.bias.toUpperCase()} to Signal Cards & Coaches Picks${tgNote}`;
+      setPublishFeedback({ type: 'ok', text: msg });
+      announce(msg);
+    } catch (err) {
+      setPublishFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Network error publishing signal',
+      });
+    } finally {
+      setPublishingSignal(false);
+    }
+  };
 
   const statusMeta = isPending
     ? { cls: 'pending', short: 'PENDING', full: 'PENDING ENTRY · AWAITING FILL' }
@@ -725,82 +976,190 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
       <div className="chart-modal-content">
         <p role="status" className="sr-only">{liveStatusMsg}</p>
 
-        {/* Tier 1: Primary Identity, Dual-Chart Layout Switcher & Window Controls */}
+        {/* Tier 1: Primary Identity, Clean Layout Switcher, Live Signal CTA & Window Controls */}
         <header className="chart-modal-header">
           <div className="header-left">
             {isSplitMode ? (
               <>
                 <h2 id={headingId} className="chart-symbol">
-                  {leftSetup.instrument} <span className="split-vs-sep">vs</span> {rightSetup?.instrument || leftSetup.instrument}
+                  {isSameInstrumentSplit ? (
+                    <>
+                      {leftSetup.instrument} <span className="split-vs-sep">· Multi-Timeframe</span>
+                    </>
+                  ) : (
+                    <>
+                      {leftSetup.instrument} <span className="split-vs-sep">vs</span> {rightSetup?.instrument || leftSetup.instrument}
+                    </>
+                  )}
                 </h2>
-                <span className="state-status-tag runner">
-                  <span className="status-dot" aria-hidden="true" />
-                  <span>DUAL LIVE TERMINAL</span>
-                </span>
               </>
             ) : (
               <>
                 <h2 id={headingId} className="chart-symbol">{leftSetup.instrument}</h2>
-                <span className={`bias-tag ${isLong ? 'long' : 'short'}`}>
-                  <IconArrowBias isLong={isLong} />
-                  <span>{isLong ? 'LONG' : 'SHORT'}</span>
-                </span>
-                <button
-                  type="button"
-                  className={`chart-trade-id-badge ${copiedTradeId ? 'is-copied' : ''}`}
-                  title={`Trade ID: ${leftSetup.id} — Click to copy ${tradeTelegramId}`}
-                  onClick={handleCopyTradeId}
-                >
-                  <IconCopy copied={copiedTradeId} />
-                  <span>{copiedTradeId ? 'COPIED' : tradeTelegramId}</span>
-                </button>
-                <span className={`state-status-tag ${statusMeta.cls}`} title={statusMeta.full}>
-                  <span className="status-dot" aria-hidden="true" />
-                  <span className="full-label">{statusMeta.full}</span>
-                  <span className="short-label">{statusMeta.short}</span>
-                </span>
-                <div className="context-chips" aria-label="Market context">
-                  <span className="ctx-chip">{(leftSetup.market || 'futures').toUpperCase()}</span>
-                  <span className="ctx-chip">
-                    <span className="full-label">{(leftSetup.killzone_origin || 'NY AM').toUpperCase()} SESSION</span>
-                    <span className="short-label">{(leftSetup.killzone_origin || 'NY AM').toUpperCase()}</span>
+                {!liveSignalMode && (
+                  <>
+                    <span className={`bias-tag ${isLong ? 'long' : 'short'}`}>
+                      <IconArrowBias isLong={isLong} />
+                      <span>{isLong ? 'LONG' : 'SHORT'}</span>
+                    </span>
+                    {!leftSetup.id?.startsWith('coach_draft_') && (
+                      <button
+                        type="button"
+                        className={`chart-trade-id-badge ${copiedTradeId ? 'is-copied' : ''}`}
+                        title={`Trade ID: ${leftSetup.id} — Click to copy ${tradeTelegramId}`}
+                        onClick={handleCopyTradeId}
+                      >
+                        <IconCopy copied={copiedTradeId} />
+                        <span>{copiedTradeId ? 'COPIED' : tradeTelegramId}</span>
+                      </button>
+                    )}
+                    <span className={`state-status-tag ${statusMeta.cls}`} title={statusMeta.full}>
+                      <span className="status-dot" aria-hidden="true" />
+                      <span className="full-label">{statusMeta.full}</span>
+                      <span className="short-label">{statusMeta.short}</span>
+                    </span>
+                    <div className="context-chips" aria-label="Market context">
+                      <span className="ctx-chip">{(leftSetup.market || 'futures').toUpperCase()}</span>
+                      <span className="ctx-chip feed-chip">
+                        <span className="live-pulse" aria-hidden="true" />
+                        <span className="full-label">{leftFeedProvider || (leftSetup.instrument?.includes('/') ? 'IC MARKETS RAW ECN' : 'FUTURES FEED')}</span>
+                        <span className="short-label">{leftFeedProvider || (leftSetup.instrument?.includes('/') ? 'IC MARKETS' : 'FUTURES')}</span>
+                      </span>
+                    </div>
+                  </>
+                )}
+                {liveSignalMode && (
+                  <span className="state-status-tag live-builder-tag">
+                    <span className="status-dot" aria-hidden="true" />
+                    <span>COACH LIVE SIGNAL BUILDER</span>
                   </span>
-                  <span className="ctx-chip feed-chip">
-                    <span className="live-pulse" aria-hidden="true" />
-                    <span className="full-label">{leftFeedProvider || (leftSetup.instrument?.includes('/') ? 'IC MARKETS RAW ECN' : 'FUTURES FEED')}</span>
-                    <span className="short-label">{leftFeedProvider || (leftSetup.instrument?.includes('/') ? 'IC MARKETS' : 'FUTURES')}</span>
-                  </span>
-                </div>
+                )}
               </>
             )}
           </div>
 
           <div className="header-right">
-            <button
-              type="button"
-              className="header-action-btn split-toggle-btn"
-              aria-pressed={isSplitMode}
-              onClick={handleToggleSplitMode}
-              title={isSplitMode ? 'Switch to single chart' : 'Compare two signals side-by-side'}
-            >
-              <IconSplitView />
-              <span>{isSplitMode ? '2-Chart Split' : 'Split 2-Chart'}</span>
-            </button>
-
-            <label className="tz-selector-wrapper" title="Chart display timezone (does not alter signal execution)">
-              <IconGlobe />
-              <span className="tz-label">TZ</span>
-              <select
-                aria-label="Chart timezone"
-                className="tz-select"
-                value={selectedTz}
-                onChange={(e) => setSelectedTz(e.target.value)}
+            {isAdmin && (
+              <button
+                type="button"
+                className={`header-action-btn live-signal-cta-btn${liveSignalMode ? ' is-active' : ''}`}
+                aria-pressed={liveSignalMode}
+                onClick={handleToggleLiveSignalMode}
+                title="Draw Entry, Stop Loss, and TP lines directly on this chart and publish as a live signal"
               >
-                {TIMEZONE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </label>
+                <IconBroadcast />
+                <span>{liveSignalMode ? 'Exit Live Builder' : '+ Live Signal'}</span>
+              </button>
+            )}
+
+            <div className="layout-mode-switch" role="group" aria-label="Chart layout">
+              <button
+                type="button"
+                className={`layout-switch-btn${!isSplitMode ? ' is-active' : ''}`}
+                aria-pressed={!isSplitMode}
+                onClick={() => isSplitMode && handleExitSplitMode()}
+                title="Single chart view"
+              >
+                <IconSingleView />
+                <span>Single</span>
+              </button>
+              <button
+                type="button"
+                className={`layout-switch-btn${isSplitMode ? ' is-active' : ''}`}
+                aria-pressed={isSplitMode}
+                onClick={() => !isSplitMode && handleEnterSplitMode()}
+                title="Compare two charts side-by-side"
+              >
+                <IconSplitView />
+                <span>Side-by-Side</span>
+              </button>
+            </div>
+
+            {!isSplitMode && !liveSignalMode && (
+              <button
+                type="button"
+                className="header-action-btn"
+                onClick={handleMtfSplit}
+                title={`View ${leftSetup.instrument} on two timeframes side-by-side`}
+              >
+                <span>MTF Split</span>
+              </button>
+            )}
+
+            <div className="chart-settings-anchor">
+              <button
+                type="button"
+                className={`header-action-btn${showSettingsMenu ? ' is-active' : ''}`}
+                aria-expanded={showSettingsMenu}
+                aria-controls={settingsPopoverId}
+                onClick={() => setShowSettingsMenu((prev) => !prev)}
+                title="Chart timezone, right margin & keyboard shortcuts"
+              >
+                <IconSettings />
+                <span className="full-label">{getTimezoneBadge(selectedTz)}</span>
+              </button>
+
+              {showSettingsMenu && (
+                <div id={settingsPopoverId} className="chart-settings-popover" role="region" aria-label="Chart display settings">
+                  <div className="csp-row">
+                    <label className="csp-label" htmlFor={`${settingsPopoverId}-tz`}>
+                      <IconGlobe />
+                      <span>Timezone</span>
+                    </label>
+                    <select
+                      id={`${settingsPopoverId}-tz`}
+                      className="csp-select"
+                      value={selectedTz}
+                      onChange={(e) => setSelectedTz(e.target.value)}
+                    >
+                      {TIMEZONE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="csp-row">
+                    <span className="csp-label">Right Margin ({rightOffset} bars)</span>
+                    <div className="csp-slider-row">
+                      <input
+                        type="range"
+                        min={0}
+                        max={45}
+                        step={1}
+                        value={rightOffset}
+                        aria-label="Chart right bar offset"
+                        className="tv-offset-slider"
+                        onChange={(e) => setRightOffset(Number(e.target.value))}
+                      />
+                      {rightOffset !== 12 && (
+                        <button
+                          type="button"
+                          className="tv-offset-reset"
+                          onClick={() => setRightOffset(12)}
+                          title="Reset to 12 bars"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="csp-shortcuts">
+                    <div className="csp-shortcuts-title">Shortcuts</div>
+                    <div className="csp-shortcuts-grid">
+                      <span><kbd>T</kbd> Trendline</span>
+                      <span><kbd>H</kbd> H-Line</span>
+                      <span><kbd>R</kbd> Zone Box</span>
+                      <span><kbd>F</kbd> Fib</span>
+                      <span><kbd>L</kbd>/<kbd>S</kbd> Position</span>
+                      <span><kbd>M</kbd> Magnet</span>
+                      <span><kbd>B</kbd> Bid/Ask</span>
+                      <span><kbd>Alt+R</kbd> Reset</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -810,7 +1169,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
               title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
             >
               {theme === 'dark' ? <IconSun /> : <IconMoon />}
-              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+              <span className="full-label">{theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
 
             <button
@@ -825,6 +1184,20 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
             </button>
           </div>
         </header>
+
+        {publishFeedback && (
+          <div className={`chart-publish-toast ${publishFeedback.type}`} role="status">
+            <span>{publishFeedback.text}</span>
+            <button
+              type="button"
+              className="chart-toast-dismiss"
+              onClick={() => setPublishFeedback(null)}
+              aria-label="Dismiss status message"
+            >
+              <IconClose />
+            </button>
+          </div>
+        )}
 
         {/* Tier 2: Accessible Chart Toolbar */}
         <div className="chart-modal-toolbar">
@@ -971,42 +1344,20 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
               <span className="tv-active-tool-pill" role="status">
                 {TOOL_LABELS[activeTool]} · ESC to cancel
               </span>
-            ) : (
-              <>
-                <div className="tv-offset-control" title="Right margin space in bars">
-                  <span className="tv-offset-badge">{rightOffset}b</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={45}
-                    step={1}
-                    value={rightOffset}
-                    aria-label="Chart right bar offset"
-                    className="tv-offset-slider"
-                    onChange={(e) => setRightOffset(Number(e.target.value))}
-                  />
-                  {rightOffset !== 12 && (
-                    <button
-                      type="button"
-                      className="tv-offset-reset"
-                      onClick={() => setRightOffset(12)}
-                      title="Reset right offset to 12 bars"
-                      aria-label="Reset right offset"
-                    >
-                      ↺
-                    </button>
-                  )}
-                </div>
-                <span className="chart-shortcuts-hint">
-                  T line · H hline · R box · F fib · L/S pos · M magnet
-                </span>
-              </>
-            )}
+            ) : isSplitMode ? (
+              <span className="split-active-pill">
+                Active: <strong>{activePane === 'left' ? `A · ${leftSetup.instrument}` : `B · ${rightSetup?.instrument || leftSetup.instrument}`}</strong>
+              </span>
+            ) : liveSignalMode ? (
+              <span className="tv-active-tool-pill" role="status">
+                Drag Entry, Stop, TP1, TP2 lines directly on chart
+              </span>
+            ) : null}
           </div>
         </div>
 
-        {/* Tier 3 & 4: Full Telemetry Strips in Single-Chart Mode */}
-        {!isSplitMode && isResolved && (
+        {/* Tier 3 & 4: Full Telemetry Strips in Single-Chart Mode (hidden during Live Signal Builder for max canvas) */}
+        {!isSplitMode && !liveSignalMode && isResolved && (
           <div className="trade-review-audit-strip">
             <div className="audit-card entry-card">
               <div className="audit-card-title">
@@ -1078,7 +1429,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
           </div>
         )}
 
-        {!isSplitMode && !isResolved && (
+        {!isSplitMode && !liveSignalMode && !isResolved && primaryEntryPrice > 0 && (
           <div className="level-legend-bar" aria-label="Trade price levels">
             <div className="level-metric tf-metric">
               <span className="metric-label">VIEW</span>
@@ -1131,7 +1482,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
           </div>
         )}
 
-        {!isSplitMode && isMannaSnd && (
+        {!isSplitMode && !liveSignalMode && isMannaSnd && (
           <div className="manna-snd-legend-bar" aria-label="Manna SnD indicators">
             <span className="snd-badge">MANNA SND</span>
             <span className="snd-item curve">
@@ -1190,9 +1541,9 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
             className={`chart-panes-grid${isSplitMode ? ' is-dual' : ' is-single'}${isResizingSplit ? ' is-resizing' : ''}`}
             style={
               isSplitMode
-                ? ({
-                    gridTemplateColumns: `minmax(0, ${splitRatio}%) 6px minmax(0, ${100 - splitRatio}%)`,
-                  } as React.CSSProperties)
+                ? (isStackedSplit
+                    ? ({ gridTemplateRows: `minmax(0, ${splitRatio}%) 6px minmax(0, ${100 - splitRatio}%)` } as React.CSSProperties)
+                    : ({ gridTemplateColumns: `minmax(0, ${splitRatio}%) 6px minmax(0, ${100 - splitRatio}%)` } as React.CSSProperties))
                 : undefined
             }
           >
@@ -1208,6 +1559,9 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                 setLeftSetup(next);
                 announce(`Chart A switched to ${next.instrument}`);
               }}
+              onMaximizePane={isSplitMode ? () => handleExitSplitMode('left') : undefined}
+              liveSignalDraft={liveSignalMode ? liveSignalDraft : null}
+              onLiveSignalDraftChange={setLiveSignalDraft}
               theme={theme}
               selectedTz={selectedTz}
               showBidAsk={showBidAsk}
@@ -1264,6 +1618,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                     setRightSetup(next);
                     announce(`Chart B switched to ${next.instrument}`);
                   }}
+                  onMaximizePane={() => handleExitSplitMode('right')}
                   theme={theme}
                   selectedTz={selectedTz}
                   showBidAsk={showBidAsk}
@@ -1285,10 +1640,198 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
               </>
             )}
           </div>
+
+          {/* Admin Interactive Live Signal Publish Drawer */}
+          {isAdmin && liveSignalMode && !isSplitMode && (
+            <aside className="live-signal-drawer font-mono" aria-label="Create Live Signal">
+              <div className="lsd-header">
+                <div className="lsd-title-row">
+                  <IconBroadcast />
+                  <h3>Create Live Signal</h3>
+                </div>
+                <p className="lsd-sub">Drag the colored lines on the chart or fine-tune exact prices below.</p>
+              </div>
+
+              <form className="lsd-form" onSubmit={handlePublishLiveSignal}>
+                <label className="lsd-field">
+                  <span className="lsd-label">ASSET</span>
+                  <select
+                    className="lsd-select"
+                    value={leftSetup.instrument}
+                    onChange={(e) => handleSwitchLiveBuilderAsset(e.target.value)}
+                  >
+                    <optgroup label="Futures">
+                      {instrumentsCatalog.futures.map((sym) => (
+                        <option key={sym} value={sym}>{sym}</option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Forex & Metals">
+                      {instrumentsCatalog.forex.map((sym) => (
+                        <option key={sym} value={sym}>{sym}</option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
+
+                <div className="lsd-two-col">
+                  <div className="lsd-field">
+                    <span className="lsd-label">DIRECTION</span>
+                    <div className="lsd-seg">
+                      <button
+                        type="button"
+                        className={`lsd-seg-btn long${(liveSignalDraft?.bias || 'long') === 'long' ? ' is-active' : ''}`}
+                        onClick={() => handleFlipDraftBias('long')}
+                      >
+                        LONG
+                      </button>
+                      <button
+                        type="button"
+                        className={`lsd-seg-btn short${liveSignalDraft?.bias === 'short' ? ' is-active' : ''}`}
+                        onClick={() => handleFlipDraftBias('short')}
+                      >
+                        SHORT
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="lsd-field">
+                    <span className="lsd-label">ORDER</span>
+                    <div className="lsd-seg">
+                      <button
+                        type="button"
+                        className={`lsd-seg-btn${draftOrderType === 'limit' ? ' is-active' : ''}`}
+                        onClick={() => setDraftOrderType('limit')}
+                      >
+                        LIMIT
+                      </button>
+                      <button
+                        type="button"
+                        className={`lsd-seg-btn${draftOrderType === 'market' ? ' is-active' : ''}`}
+                        onClick={() => setDraftOrderType('market')}
+                      >
+                        MARKET
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {liveSignalDraft ? (() => {
+                  const risk = Math.abs(liveSignalDraft.entry - liveSignalDraft.stop);
+                  const r1 = risk > 0 ? (Math.abs(liveSignalDraft.tp1 - liveSignalDraft.entry) / risk).toFixed(2) : '--';
+                  const r2 = liveSignalDraft.tp2 && risk > 0 ? (Math.abs(liveSignalDraft.tp2 - liveSignalDraft.entry) / risk).toFixed(2) : '--';
+                  const stepStr = String(minMove);
+                  return (
+                    <>
+                      <div className="lsd-levels-grid">
+                        <label className="lsd-field">
+                          <span className="lsd-label entry">ENTRY</span>
+                          <input
+                            type="number"
+                            step={stepStr}
+                            className="lsd-input"
+                            value={liveSignalDraft.entry}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (Number.isFinite(val)) setLiveSignalDraft({ ...liveSignalDraft, entry: val });
+                            }}
+                            required
+                          />
+                        </label>
+                        <label className="lsd-field">
+                          <span className="lsd-label stop">STOP LOSS (-1R)</span>
+                          <input
+                            type="number"
+                            step={stepStr}
+                            className="lsd-input"
+                            value={liveSignalDraft.stop}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (Number.isFinite(val)) setLiveSignalDraft({ ...liveSignalDraft, stop: val });
+                            }}
+                            required
+                          />
+                        </label>
+                        <label className="lsd-field">
+                          <span className="lsd-label tp">TP1 (+{r1}R)</span>
+                          <input
+                            type="number"
+                            step={stepStr}
+                            className="lsd-input"
+                            value={liveSignalDraft.tp1}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (Number.isFinite(val)) setLiveSignalDraft({ ...liveSignalDraft, tp1: val });
+                            }}
+                            required
+                          />
+                        </label>
+                        <label className="lsd-field">
+                          <span className="lsd-label tp">TP2 (+{r2}R)</span>
+                          <input
+                            type="number"
+                            step={stepStr}
+                            className="lsd-input"
+                            value={liveSignalDraft.tp2 ?? ''}
+                            placeholder="Optional"
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              const val = raw === '' ? undefined : Number(raw);
+                              if (val === undefined || Number.isFinite(val)) {
+                                setLiveSignalDraft({ ...liveSignalDraft, tp2: val });
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      <button type="button" className="lsd-snap-btn" onClick={handleSnapDraftToLive}>
+                        Reset Lines to Live Price
+                      </button>
+                    </>
+                  );
+                })() : (
+                  <div className="lsd-waiting">Waiting for live price quote to place draggable lines…</div>
+                )}
+
+                <label className="lsd-field">
+                  <span className="lsd-label">COACH NOTE (OPTIONAL)</span>
+                  <textarea
+                    rows={2}
+                    maxLength={240}
+                    className="lsd-textarea"
+                    placeholder="e.g. Clean 15m liquidity sweep into NY AM demand…"
+                    value={draftCoachNote}
+                    onChange={(e) => setDraftCoachNote(e.target.value)}
+                  />
+                </label>
+
+                <label className="lsd-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={draftSendTelegram}
+                    onChange={(e) => setDraftSendTelegram(e.target.checked)}
+                  />
+                  <span>Also broadcast to Telegram</span>
+                </label>
+
+                <p className="lsd-dest-note">
+                  Publishes directly to <strong>Signal Cards</strong> and today&apos;s <strong>Coaches Picks</strong>.
+                </p>
+
+                <button
+                  type="submit"
+                  className="lsd-publish-btn"
+                  disabled={!liveSignalDraft || publishingSignal}
+                >
+                  {publishingSignal ? 'Publishing Signal…' : 'Publish Live Signal'}
+                </button>
+              </form>
+            </aside>
+          )}
         </div>
 
-        {/* Bottom Terminal Status Bar (Single-Chart Mode keeps full bar; Split Mode keeps lean global clock/sync bar) */}
-        {!isSplitMode ? (
+        {/* Bottom Terminal Status Bar (Single-Chart Mode only — Split Mode uses each pane's own footer to reclaim canvas space) */}
+        {!isSplitMode && (
           <footer className="tv-chart-footer tl-bottom-bar" aria-label="Chart status and scale controls">
             <div className="tv-footer-left">
               {activeTool !== 'cursor' ? (
@@ -1318,7 +1861,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
 
                   <span className="tv-footer-sep" aria-hidden="true" />
                   <span className="tv-footer-clock" title="Live chart clock in selected timezone">
-                    {leftQuoteSummary.clockText || '--:--:--'}
+                    {leftQuoteSummary.clockText || '--:--:--'} {getTimezoneBadge(selectedTz)}
                   </span>
                 </>
               )}
@@ -1363,22 +1906,6 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                 </button>
               </div>
 
-              <span className="tv-footer-sep" aria-hidden="true" />
-
-              <label className="tl-footer-tz" title="Chart display timezone">
-                <IconGlobe />
-                <select
-                  aria-label="Footer chart timezone"
-                  className="tl-footer-tz-select"
-                  value={selectedTz}
-                  onChange={(e) => setSelectedTz(e.target.value)}
-                >
-                  {TIMEZONE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{getTimezoneBadge(opt.value)}</option>
-                  ))}
-                </select>
-              </label>
-
               {!isResolved && effectivePrice > 0 && (
                 <div className="tl-live-quote-pills" aria-label="Live sell and buy prices">
                   <span className="tl-quote-pill sell" title="Live Bid Price">
@@ -1391,23 +1918,6 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                   </span>
                 </div>
               )}
-            </div>
-          </footer>
-        ) : (
-          <footer className="tv-chart-footer tl-bottom-bar split-global-footer" aria-label="Dual chart workspace status">
-            <div className="tv-footer-left">
-              <span className="tl-stream-badge live">
-                ACTIVE: {activePane === 'left' ? `A · ${leftSetup.instrument}` : `B · ${rightSetup?.instrument || leftSetup.instrument}`}
-              </span>
-              <span className="tv-footer-sep" aria-hidden="true" />
-              <span className="split-footer-hint">
-                {activeTool !== 'cursor'
-                  ? TOOL_LABELS[activeTool]
-                  : `Crosshair ${syncCrosshair ? 'SYNCED' : 'INDEPENDENT'} · Drawings saved per signal`}
-              </span>
-            </div>
-            <div className="tv-footer-right">
-              <span className="tv-footer-clock">{leftQuoteSummary.clockText || '--:--:--'} {getTimezoneBadge(selectedTz)}</span>
             </div>
           </footer>
         )}

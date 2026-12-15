@@ -520,3 +520,20 @@ CREATE TABLE IF NOT EXISTS telegram_dispatch_audit (
 CREATE INDEX IF NOT EXISTS idx_tg_audit_created ON telegram_dispatch_audit(created_at);
 
 
+
+CREATE TABLE IF NOT EXISTS coach_picks (
+    id TEXT PRIMARY KEY,
+    setup_id TEXT NOT NULL,
+    setup_market TEXT NOT NULL DEFAULT 'futures',
+    instrument TEXT NOT NULL,
+    bias TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'selected_card',
+    coach_note TEXT,
+    picked_by_email TEXT NOT NULL,
+    picked_by_name TEXT,
+    pick_day TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(setup_id, pick_day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_coach_picks_day ON coach_picks(pick_day, created_at DESC);

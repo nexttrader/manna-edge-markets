@@ -161,7 +161,7 @@
   color: #34d399;
   border: 1px solid rgba(16, 185, 129, 0.3);
   padding: 3px 8px;
-  border-radius: 20px;
+  border-radius: 6px;
   letter-spacing: 0.5px;
 }
 
@@ -213,7 +213,7 @@
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: rgba(16, 185, 129, 0.16);
   border: 1px solid rgba(16, 185, 129, 0.45);
   color: #6ee7b7;

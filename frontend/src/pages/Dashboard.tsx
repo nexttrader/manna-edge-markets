@@ -15,6 +15,8 @@ import { FaqModal } from '../components/FaqModal';
 import { AssetDecisionMatrix } from '../components/AssetDecisionMatrix';
 import { PositionCalculatorModal } from '../components/PositionCalculatorModal';
 import { RunnersPanel } from '../components/RunnersPanel';
+import { CoachesPicksPanel } from '../components/CoachesPicksPanel';
+import { useCoachPicks } from '../hooks/useCoachPicks';
 import type { EdgeSetup } from '../types';
 
 type MarketFilter = 'all' | 'futures' | 'forex' | 'watchlist';
@@ -71,8 +73,10 @@ export const Dashboard: React.FC = () => {
   }
 
   const isSuperAdmin = effectiveRole === 'super_admin' && !isImpersonating;
+  const isAdmin = effectiveRole === 'admin' || effectiveRole === 'super_admin';
 
   const { setups, runnerSetups, allRunnerSetups, loading, refetch } = useSetups();
+  const coachPicks = useCoachPicks();
   const { watchlistIds, toggleWatchlist, isWatchlisted } = useWatchlist();
   const { isTagged, toggleTag } = useTaggedSignals();
   const { canAccessEdgeFinder } = useEdgeFinderAccess();
@@ -101,6 +105,8 @@ export const Dashboard: React.FC = () => {
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [showCompareTray, setShowCompareTray] = useState(false);
   const [compareModalPair, setCompareModalPair] = useState<{ left: EdgeSetup; right: EdgeSetup } | null>(null);
+  const [coachChartSetup, setCoachChartSetup] = useState<EdgeSetup | null>(null);
+  const [liveBuilderSetup, setLiveBuilderSetup] = useState<EdgeSetup | null>(null);
 
   // ── Persist filter changes to localStorage ───────────────────────────────
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -248,6 +254,37 @@ export const Dashboard: React.FC = () => {
     setCompareModalPair({ left: first, right: second });
   }, [compareSetupA, compareSetupB, sortedSetups]);
 
+  const handleLaunchLiveSignalChart = useCallback((instrument: string, market: 'futures' | 'forex') => {
+    const existing = allAvailableSetups.find((s) => s.instrument.toUpperCase() === instrument.toUpperCase());
+    if (existing) {
+      prefetchSetupChart(existing);
+      setLiveBuilderSetup(existing);
+      return;
+    }
+    const draftSetup: EdgeSetup = {
+      id: `coach_draft_${instrument.replace(/[^A-Z0-9]/gi, '_')}_${Date.now()}`,
+      instrument,
+      market,
+      bias: 'long',
+      signal_state: 'awaiting_entry',
+      killzone_origin: 'ny_am',
+      strategy_id: 'coach_live',
+      entry_zone_low: 0,
+      entry_zone_high: 0,
+      entry_zone_mid: 0,
+      stop: 0,
+      tp1: 0,
+      metadata: JSON.stringify({ source: 'coach_draft', entry_timeframe: '15m' }),
+    };
+    prefetchSetupChart(draftSetup);
+    setLiveBuilderSetup(draftSetup);
+  }, [allAvailableSetups]);
+
+  const handleSignalPublished = useCallback(() => {
+    refetch();
+    coachPicks.refetch();
+  }, [refetch, coachPicks]);
+
   const resetFilters = () => {
     setMarketFilter('all');
     setStateFilter('all');
@@ -285,79 +322,113 @@ export const Dashboard: React.FC = () => {
               loading={loading}
               autoExpand={stateFilter === 'runner'}
             />
-            {canAccessEdgeFinder && (
-              <Link
-                to="/edge-finder"
-                className="dashboard-edgefinder-cta"
-              >
-                <span className="dashboard-ef-cta-left">
-                  <span className="dashboard-ef-cta-icon" aria-hidden="true">🧭</span>
-                  <span className="dashboard-ef-cta-copy">
-                    <span className="dashboard-ef-cta-title-row">
-                      <span className="dashboard-ef-cta-title font-mono">MANNA EDGEFINDER PRO</span>
-                      <span className="dashboard-ef-cta-pill font-mono">INSTITUTIONAL MATRIX</span>
-                    </span>
-                    <span className="dashboard-ef-cta-sub">
-                      Macro Fundamentals, COT Smart Money, Retail Contrarian &amp; Multi-Timeframe Confluence Scorecards
-                    </span>
-                  </span>
-                </span>
-                <span className="dashboard-ef-cta-action font-mono">
-                  LAUNCH EDGEFINDER <span className="dashboard-ef-cta-arrow" aria-hidden="true">→</span>
-                </span>
-              </Link>
-            )}
-            {canAccessConfluenceAnalytics && (
-              <button
-                type="button"
-                onClick={() => setShowConfluenceLab((prev) => !prev)}
-                className="dashboard-edgefinder-cta"
-                style={{ width: '100%', textAlign: 'left', cursor: 'pointer', borderColor: showConfluenceLab ? '#00e676' : undefined }}
-                aria-expanded={showConfluenceLab}
-              >
-                <span className="dashboard-ef-cta-left">
-                  <span className="dashboard-ef-cta-icon" aria-hidden="true">📊</span>
-                  <span className="dashboard-ef-cta-copy">
-                    <span className="dashboard-ef-cta-title-row">
-                      <span className="dashboard-ef-cta-title font-mono">CONFLUENCE PERFORMANCE LAB</span>
-                      <span className="dashboard-ef-cta-pill font-mono" style={{ borderColor: 'rgba(0, 230, 118, 0.5)', color: '#69f0ae' }}>
-                        MATHEMATICAL PROOF
+            <CoachesPicksPanel
+              picks={coachPicks.picks}
+              tradingDay={coachPicks.tradingDay}
+              loading={coachPicks.loading}
+              isAdmin={isAdmin}
+              supportedInstruments={coachPicks.supportedInstruments}
+              onOpenChart={(s) => {
+                prefetchSetupChart(s);
+                setCoachChartSetup(s);
+              }}
+              onOpenSideBySide={(left, right) => {
+                prefetchSetupChart(left);
+                prefetchSetupChart(right);
+                setCompareModalPair({ left, right });
+              }}
+              onLaunchLiveSignalChart={isAdmin ? handleLaunchLiveSignalChart : undefined}
+              onRemovePick={isAdmin ? coachPicks.removeCoachPick : undefined}
+              onClearAll={isAdmin ? coachPicks.clearCoachPicks : undefined}
+            />
+            {(canAccessEdgeFinder || canAccessConfluenceAnalytics || hasRecordWall) && (
+              <div className="dashboard-tools-strip" role="region" aria-label="Research and Analytics Tools">
+                {canAccessEdgeFinder && (
+                  <Link
+                    to="/edge-finder"
+                    className="dashboard-tool-tile is-gold"
+                  >
+                    <span className="tool-tile-lead">
+                      <span className="tool-tile-icon is-gold" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
+                          <polygon points="10.8,5.2 9.1,9.1 5.2,10.8 6.9,6.9" fill="currentColor" />
+                        </svg>
+                      </span>
+                      <span className="tool-tile-copy">
+                        <span className="tool-tile-title-row">
+                          <span className="tool-tile-title font-mono">EDGEFINDER PRO</span>
+                          <span className="tool-tile-tag is-gold font-mono">INSTITUTIONAL MATRIX</span>
+                        </span>
+                        <span className="tool-tile-sub">
+                          Macro fundamentals, COT positioning, retail sentiment &amp; confluence scorecards
+                        </span>
                       </span>
                     </span>
-                    <span className="dashboard-ef-cta-sub">
-                      Compare Strong Confluence (3/3 TF), EdgeFinder Agrees, Partial &amp; Counter Macro Bias win rates + November historical audit
+                    <span className="tool-tile-action is-gold font-mono">
+                      Launch <span className="dashboard-ef-cta-arrow" aria-hidden="true">→</span>
                     </span>
-                  </span>
-                </span>
-                <span className="dashboard-ef-cta-action font-mono">
-                  {showConfluenceLab ? 'HIDE LAB ▲' : 'OPEN LAB ▾'}
-                </span>
-              </button>
-            )}
-            {hasRecordWall && (
-              <Link
-                to="/record-wall"
-                className="dashboard-edgefinder-cta"
-                style={{ borderColor: 'rgba(0, 229, 255, 0.4)' }}
-              >
-                <span className="dashboard-ef-cta-left">
-                  <span className="dashboard-ef-cta-icon" aria-hidden="true">🏛️</span>
-                  <span className="dashboard-ef-cta-copy">
-                    <span className="dashboard-ef-cta-title-row">
-                      <span className="dashboard-ef-cta-title font-mono">VERIFIED TRADE RECORD WALL</span>
-                      <span className="dashboard-ef-cta-pill font-mono" style={{ borderColor: 'rgba(0, 229, 255, 0.5)', color: '#00e5ff' }}>
-                        {recordWallData?.publishedDayCount ?? 0} VERIFIED DAYS
+                  </Link>
+                )}
+
+                {canAccessConfluenceAnalytics && (
+                  <button
+                    type="button"
+                    onClick={() => setShowConfluenceLab((prev) => !prev)}
+                    className={`dashboard-tool-tile is-emerald${showConfluenceLab ? ' is-open' : ''}`}
+                    aria-expanded={showConfluenceLab}
+                  >
+                    <span className="tool-tile-lead">
+                      <span className="tool-tile-icon is-emerald" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                          <path d="M2.5 13.5h11M4.5 11V7.5M8 11V4.5M11.5 11V6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                        </svg>
+                      </span>
+                      <span className="tool-tile-copy">
+                        <span className="tool-tile-title-row">
+                          <span className="tool-tile-title font-mono">CONFLUENCE LAB</span>
+                          <span className="tool-tile-tag is-emerald font-mono">LIVE AUDIT</span>
+                        </span>
+                        <span className="tool-tile-sub">
+                          Win rates by 3/3 TF alignment, EdgeFinder agreement &amp; historical audit
+                        </span>
                       </span>
                     </span>
-                    <span className="dashboard-ef-cta-sub">
-                      Daily audited list of all published trades, realized R outcomes, and superseded signals — downloadable CSV ledger
+                    <span className="tool-tile-action is-emerald font-mono">
+                      {showConfluenceLab ? 'Hide Lab ▲' : 'Open Lab ▾'}
                     </span>
-                  </span>
-                </span>
-                <span className="dashboard-ef-cta-action font-mono" style={{ color: '#00e5ff' }}>
-                  VIEW RECORD WALL <span className="dashboard-ef-cta-arrow" aria-hidden="true">→</span>
-                </span>
-              </Link>
+                  </button>
+                )}
+
+                {hasRecordWall && (
+                  <Link
+                    to="/record-wall"
+                    className="dashboard-tool-tile is-cyan"
+                  >
+                    <span className="tool-tile-lead">
+                      <span className="tool-tile-icon is-cyan" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                          <path d="M3 13h10M4 13V6.5M8 13V6.5M12 13V6.5M2.5 6.5L8 3l5.5 3.5H2.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </span>
+                      <span className="tool-tile-copy">
+                        <span className="tool-tile-title-row">
+                          <span className="tool-tile-title font-mono">RECORD WALL</span>
+                          <span className="tool-tile-tag is-cyan font-mono">
+                            {recordWallData?.publishedDayCount ?? 0} VERIFIED DAYS
+                          </span>
+                        </span>
+                        <span className="tool-tile-sub">
+                          Daily audited trade ledger, realized R outcomes &amp; CSV exports
+                        </span>
+                      </span>
+                    </span>
+                    <span className="tool-tile-action is-cyan font-mono">
+                      View <span className="dashboard-ef-cta-arrow" aria-hidden="true">→</span>
+                    </span>
+                  </Link>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -523,17 +594,18 @@ export const Dashboard: React.FC = () => {
               {sortedSetups.length >= 2 && (
                 <button
                   type="button"
-                  className={`compare-charts-trigger font-mono${showCompareTray || compareIds.length > 0 ? ' is-active' : ''}`}
+                  className={`compare-charts-trigger font-mono${showCompareTray ? ' is-active' : ''}`}
+                  aria-pressed={showCompareTray}
                   onClick={() => {
-                    if (compareSetupA && compareSetupB) {
-                      handleOpenDualChart();
-                    } else {
-                      setShowCompareTray((prev) => !prev);
-                    }
+                    setShowCompareTray((prev) => !prev);
                   }}
-                  title="Select any 2 signals and open them side-by-side on the live chart"
+                  title="Select any two signals to view side-by-side on the live chart"
                 >
-                  <span>⊞ Compare 2 Charts</span>
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="1.75" y="2.5" width="12.5" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+                    <path d="M8 2.5V13.5" stroke="currentColor" strokeWidth="1.5" />
+                  </svg>
+                  <span>Side-by-Side Charts</span>
                   {compareIds.length > 0 && <span className="compare-count-pill">{compareIds.length}/2</span>}
                 </button>
               )}
@@ -742,15 +814,16 @@ export const Dashboard: React.FC = () => {
             <ResearchBanner />
 
             {/* Side-by-Side Dual Chart Selector Bar */}
-            {(showCompareTray || compareIds.length > 0) && allAvailableSetups.length > 0 && (
-              <div className="dual-compare-bar glass-card font-mono" role="region" aria-label="Compare two signals side-by-side">
+            {showCompareTray && allAvailableSetups.length > 0 && (
+              <div className="dual-compare-bar glass-card font-mono" role="region" aria-label="Select two charts to view side-by-side">
                 <div className="dual-compare-slots">
-                  <span className="dual-compare-title">SIDE-BY-SIDE LIVE CHARTS</span>
+                  <span className="dual-compare-title">SIDE-BY-SIDE CHARTS</span>
+                  <span className="dual-compare-hint">Pick from dropdowns or click "+ Select Chart" on any two cards</span>
 
                   <label className="dual-slot-picker">
                     <span className="dual-slot-badge">A</span>
                     <select
-                      aria-label="Select Signal A for side-by-side chart"
+                      aria-label="Select Chart A for side-by-side view"
                       value={compareSetupA?.id || ''}
                       onChange={(e) => {
                         const id = e.target.value;
@@ -763,7 +836,7 @@ export const Dashboard: React.FC = () => {
                         });
                       }}
                     >
-                      <option value="">Pick Signal A…</option>
+                      <option value="">Select Chart A…</option>
                       {allAvailableSetups.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.instrument} · {(s.bias || 'long').toUpperCase()} ({(s.signal_state || 'pending').replace('_', ' ')})
@@ -777,7 +850,7 @@ export const Dashboard: React.FC = () => {
                   <label className="dual-slot-picker">
                     <span className="dual-slot-badge">B</span>
                     <select
-                      aria-label="Select Signal B for side-by-side chart"
+                      aria-label="Select Chart B for side-by-side view"
                       value={compareSetupB?.id || ''}
                       onChange={(e) => {
                         const id = e.target.value;
@@ -790,7 +863,7 @@ export const Dashboard: React.FC = () => {
                         });
                       }}
                     >
-                      <option value="">Pick Signal B…</option>
+                      <option value="">Select Chart B…</option>
                       {allAvailableSetups.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.instrument} · {(s.bias || 'long').toUpperCase()} ({(s.signal_state || 'pending').replace('_', ' ')})
@@ -809,7 +882,7 @@ export const Dashboard: React.FC = () => {
                     title={
                       compareSetupA && compareSetupB
                         ? `Open ${compareSetupA.instrument} and ${compareSetupB.instrument} side-by-side`
-                        : 'Select two signals (or click 2-Chart on any two cards) to compare side-by-side'
+                        : 'Select two charts above or click "+ Select Chart" on any two signal cards'
                     }
                   >
                     Open Side-by-Side ({(compareSetupA ? 1 : 0) + (compareSetupB ? 1 : 0)}/2)
@@ -822,7 +895,7 @@ export const Dashboard: React.FC = () => {
                       setShowCompareTray(false);
                     }}
                   >
-                    Clear
+                    Done
                   </button>
                 </div>
               </div>
@@ -841,8 +914,12 @@ export const Dashboard: React.FC = () => {
                     onToggleWatchlist={toggleWatchlist}
                     isTagged={isTagged(setup.id)}
                     onToggleTag={toggleTag}
+                    compareMode={showCompareTray}
                     compareSlot={compareSlot}
                     onToggleCompare={handleToggleCompare}
+                    isCoachPick={coachPicks.pickedSetupIds.has(setup.id)}
+                    onToggleCoachPick={isAdmin ? coachPicks.toggleCoachPick : undefined}
+                    onSignalPublished={handleSignalPublished}
                     onInvalidate={styleTab === 'intraday' ? refetch : mtfDesk.refreshDesk}
                   />
                 );
@@ -864,7 +941,26 @@ export const Dashboard: React.FC = () => {
           setup={allAvailableSetups.find((s) => s.id === compareModalPair.left.id) || compareModalPair.left}
           secondarySetup={allAvailableSetups.find((s) => s.id === compareModalPair.right.id) || compareModalPair.right}
           availableSetups={allAvailableSetups}
+          onSignalPublished={handleSignalPublished}
           onClose={() => setCompareModalPair(null)}
+        />
+      )}
+      {coachChartSetup && (
+        <SetupChartModal
+          setup={allAvailableSetups.find((s) => s.id === coachChartSetup.id) || coachChartSetup}
+          availableSetups={allAvailableSetups}
+          onSignalPublished={handleSignalPublished}
+          onClose={() => setCoachChartSetup(null)}
+        />
+      )}
+      {liveBuilderSetup && (
+        <SetupChartModal
+          setup={liveBuilderSetup}
+          availableSetups={allAvailableSetups}
+          initialLiveSignalMode={true}
+          supportedInstruments={coachPicks.supportedInstruments}
+          onSignalPublished={handleSignalPublished}
+          onClose={() => setLiveBuilderSetup(null)}
         />
       )}
     </div>

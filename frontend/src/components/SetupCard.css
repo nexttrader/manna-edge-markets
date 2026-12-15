@@ -2017,3 +2017,69 @@ html[data-theme="light"] .sc-actions .btn-compare--active {
   border-color: #2962ff !important;
   color: #ffffff !important;
 }
+
+
+/* ── Coaches Picks & Side-by-Side Selection States ── */
+.setup-card.is-compare-picked {
+  border-color: rgba(41, 98, 255, 0.72) !important;
+  box-shadow: 0 0 0 1px rgba(41, 98, 255, 0.35), 0 8px 24px rgba(41, 98, 255, 0.14);
+}
+
+.sc-coach-pick-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 0.63rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.strategy-badge.strat-coach_live {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.btn-coach-pick {
+  background: rgba(251, 191, 36, 0.08);
+  border-color: rgba(251, 191, 36, 0.32);
+  color: #fde68a;
+}
+
+.btn-coach-pick:hover {
+  background: rgba(251, 191, 36, 0.18) !important;
+  border-color: #f59e0b !important;
+  color: #ffffff !important;
+}
+
+.btn-coach-pick--active {
+  background: rgba(245, 158, 11, 0.24) !important;
+  border-color: #f59e0b !important;
+  color: #fef3c7 !important;
+  font-weight: 800;
+}
+
+html[data-theme="light"] .sc-coach-pick-badge,
+html[data-theme="light"] .strategy-badge.strat-coach_live {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+
+html[data-theme="light"] .sc-actions .btn-coach-pick {
+  background: #fffbeb;
+  border-color: rgba(217, 119, 6, 0.4);
+  color: #b45309;
+}
+
+html[data-theme="light"] .sc-actions .btn-coach-pick--active {
+  background: #d97706 !important;
+  border-color: #d97706 !important;
+  color: #ffffff !important;
+}

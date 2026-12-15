@@ -126,6 +126,16 @@ export interface PaneDrawingStats {
   canUndo: boolean;
 }
 
+export interface LiveSignalDraft {
+  bias: 'long' | 'short';
+  entry: number;
+  stop: number;
+  tp1: number;
+  tp2?: number;
+}
+
+type DraftLineKey = 'entry' | 'stop' | 'tp1' | 'tp2';
+
 export interface LiveChartPaneHandle {
   zoom: (zoomIn: boolean) => void;
   fitAll: () => void;
@@ -173,6 +183,9 @@ export interface LiveChartPaneProps {
   ) => void;
   onScaleStateChange?: (paneId: 'left' | 'right', state: { autoScale: boolean; scaleMode: 'normal' | 'log' | 'percent' }) => void;
   onAnnounce: (msg: string) => void;
+  onMaximizePane?: () => void;
+  liveSignalDraft?: LiveSignalDraft | null;
+  onLiveSignalDraftChange?: (next: LiveSignalDraft) => void;
   containerId?: string;
 }
 
@@ -185,6 +198,12 @@ const IconJumpLatest = () => (
 const IconMiniFit = () => (
   <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
     <path d="M2.5 5.5V2.5H5.5M10.5 2.5H13.5V5.5M13.5 10.5V13.5H10.5M5.5 13.5H2.5V10.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const IconMaximize = () => (
+  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M9.5 2.5H13.5V6.5M6.5 13.5H2.5V9.5M13.5 2.5L9.25 6.75M2.5 13.5L6.75 9.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
@@ -218,6 +237,9 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
     onLiveQuoteSummary,
     onScaleStateChange,
     onAnnounce,
+    onMaximizePane,
+    liveSignalDraft = null,
+    onLiveSignalDraftChange,
     containerId,
   },
   ref
@@ -263,6 +285,12 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
   const selectedTzRef = useRef<string>(selectedTz);
   const activeToolRef = useRef<DrawingTool>(activeTool);
   const activeColorRef = useRef<string>(activeColor);
+  const liveSignalDraftRef = useRef<LiveSignalDraft | null>(liveSignalDraft);
+  liveSignalDraftRef.current = liveSignalDraft;
+  const onLiveSignalDraftChangeRef = useRef(onLiveSignalDraftChange);
+  onLiveSignalDraftChangeRef.current = onLiveSignalDraftChange;
+  const draftLineDragRef = useRef<DraftLineKey | null>(null);
+  const hoveredDraftLineRef = useRef<DraftLineKey | null>(null);
   const magnetModeRef = useRef<boolean>(magnetMode);
   const timeframeRef = useRef<ChartTimeframe>(timeframe);
   const isApplyingExternalCrosshairRef = useRef<boolean>(false);
@@ -952,6 +980,88 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
         ctx.restore();
       }
     }
+
+    // 7. Admin Interactive Live Signal Draft Lines (Draggable Entry / SL / TP1 / TP2)
+    const draft = liveSignalDraftRef.current;
+    if (draft && draft.entry > 0 && draft.stop > 0 && draft.tp1 > 0) {
+      const yEntry = getY(draft.entry);
+      const yStop = getY(draft.stop);
+      const yTp1 = getY(draft.tp1);
+      const yTp2 = draft.tp2 && draft.tp2 > 0 ? getY(draft.tp2) : null;
+      const risk = Math.abs(draft.entry - draft.stop);
+
+      // Shaded Risk & Reward zones
+      if (yEntry !== null && yStop !== null) {
+        ctx.save();
+        ctx.fillStyle = isLight ? 'rgba(242, 54, 69, 0.08)' : 'rgba(242, 54, 69, 0.11)';
+        ctx.fillRect(0, Math.min(yEntry, yStop), plotRightEdge, Math.abs(yStop - yEntry));
+        ctx.restore();
+      }
+      const rewardFarY = yTp2 !== null ? yTp2 : yTp1;
+      if (yEntry !== null && rewardFarY !== null) {
+        ctx.save();
+        ctx.fillStyle = isLight ? 'rgba(8, 153, 129, 0.08)' : 'rgba(8, 153, 129, 0.11)';
+        ctx.fillRect(0, Math.min(yEntry, rewardFarY), plotRightEdge, Math.abs(rewardFarY - yEntry));
+        ctx.restore();
+      }
+
+      const drawDraftLevel = (
+        key: DraftLineKey,
+        y: number | null,
+        label: string,
+        color: string,
+        dashed: boolean
+      ) => {
+        if (y === null || y < 2 || y > height - 24) return;
+        const isActiveLine = draftLineDragRef.current === key || hoveredDraftLineRef.current === key;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isActiveLine ? 2.5 : 1.75;
+        if (dashed) ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(plotRightEdge, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Tactile draggable handle pill on the right edge
+        ctx.font = '700 11px "JetBrains Mono", ui-monospace, monospace';
+        const pillText = `⋮⋮ ${label}`;
+        const textW = ctx.measureText(pillText).width;
+        const pillW = textW + 16;
+        const pillH = 22;
+        const pillX = Math.max(8, plotRightEdge - pillW - 10);
+        const pillY = Math.max(4, Math.min(height - 30 - pillH, y - pillH / 2));
+
+        ctx.fillStyle = isActiveLine ? color : (isLight ? 'rgba(255,255,255,0.96)' : 'rgba(19, 23, 34, 0.94)');
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isActiveLine ? 2 : 1.4;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(pillX, pillY, pillW, pillH, 5);
+        } else {
+          ctx.rect(pillX, pillY, pillW, pillH);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isActiveLine ? '#0f172a' : color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pillText, pillX + 8, pillY + pillH / 2 + 0.5);
+        ctx.restore();
+      };
+
+      const r1Label = risk > 0 ? ` +${(Math.abs(draft.tp1 - draft.entry) / risk).toFixed(2)}R` : '';
+      const r2Label = draft.tp2 && risk > 0 ? ` +${(Math.abs(draft.tp2 - draft.entry) / risk).toFixed(2)}R` : '';
+
+      drawDraftLevel('stop', yStop, `STOP -1.0R · ${formatPrice(draft.stop, decimals)}`, '#f23645', false);
+      drawDraftLevel('entry', yEntry, `ENTRY (${draft.bias.toUpperCase()}) · ${formatPrice(draft.entry, decimals)}`, '#f59e0b', false);
+      drawDraftLevel('tp1', yTp1, `TP1${r1Label} · ${formatPrice(draft.tp1, decimals)}`, '#089981', false);
+      if (draft.tp2 && draft.tp2 > 0) {
+        drawDraftLevel('tp2', yTp2, `TP2${r2Label} · ${formatPrice(draft.tp2, decimals)}`, '#10b981', true);
+      }
+    }
   }, [
     isMannaSnd, entryLow, entryHigh, entryMid, entryTfLabel, contextTfLabel, timeframe,
     isLong, isResolved, isPending, metadata, actualEntryTimestamp, signalCreatedTimestamp,
@@ -959,12 +1069,13 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
     decimals, activeDemandProx, activeDemandDist, activeDemandTime,
     activeSupplyProx, activeSupplyDist, activeSupplyTime, setup.created_at,
     setup.createdAt, setup.invalidation_reason, setup.outcome_type, setup.instrument,
+    liveSignalDraft,
   ]);
 
   useEffect(() => {
     drawOverlayRef.current = drawOverlay;
     scheduleDrawOverlay();
-  }, [drawOverlay, drawings, selectedDrawingId, scheduleDrawOverlay]);
+  }, [drawOverlay, drawings, selectedDrawingId, liveSignalDraft, scheduleDrawOverlay]);
 
   // 1. Initialize Lightweight Charts canvas ONCE on mount
   useEffect(() => {
@@ -1966,6 +2077,44 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
       const tool = activeToolRef.current;
       const candles = displayCandlesRef.current;
 
+      // Mode 0: Admin Live Signal Draft Line Dragging (highest priority when active)
+      const draft = liveSignalDraftRef.current;
+      if (draft && tool === 'cursor') {
+        const candidates: Array<{ key: DraftLineKey; price: number }> = [
+          { key: 'entry', price: draft.entry },
+          { key: 'stop', price: draft.stop },
+          { key: 'tp1', price: draft.tp1 },
+        ];
+        if (draft.tp2 && draft.tp2 > 0) candidates.push({ key: 'tp2', price: draft.tp2 });
+
+        let bestKey: DraftLineKey | null = null;
+        let bestDist = 11;
+        for (const item of candidates) {
+          const y = series.priceToCoordinate(item.price);
+          if (y !== null) {
+            const dist = Math.abs(localY - y);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestKey = item.key;
+            }
+          }
+        }
+        if (bestKey) {
+          e.stopPropagation();
+          e.preventDefault();
+          draftLineDragRef.current = bestKey;
+          hoveredDraftLineRef.current = bestKey;
+          setHoverCursor('ns-resize');
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+          scheduleDrawOverlay();
+          return;
+        }
+      }
+
       // Mode 1: Cursor / Select / Drag Existing Drawings
       if (tool === 'cursor') {
         const hit = hitTestDrawings(
@@ -2116,6 +2265,20 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
       const plotRightEdge = getPlotRightEdge();
       const candles = displayCandlesRef.current;
 
+      // Active drag of Admin Live Signal Draft line
+      if (draftLineDragRef.current && liveSignalDraftRef.current) {
+        const rawPrice = series.coordinateToPrice(localY);
+        if (rawPrice !== null && Number.isFinite(rawPrice) && rawPrice > 0) {
+          const snapped = Number((Math.round(rawPrice / minMove) * minMove).toFixed(decimals));
+          const key = draftLineDragRef.current;
+          const nextDraft: LiveSignalDraft = { ...liveSignalDraftRef.current, [key]: snapped };
+          liveSignalDraftRef.current = nextDraft;
+          onLiveSignalDraftChangeRef.current?.(nextDraft);
+          scheduleDrawOverlay();
+        }
+        return;
+      }
+
       // Active drag of existing drawing or anchor handle
       if (dragStateRef.current) {
         const drag = dragStateRef.current;
@@ -2198,6 +2361,34 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
         return;
       }
 
+      // Hover check on Admin Live Signal Draft lines
+      if (activeToolRef.current === 'cursor' && liveSignalDraftRef.current) {
+        const draft = liveSignalDraftRef.current;
+        const candidates: Array<{ key: DraftLineKey; price: number }> = [
+          { key: 'entry', price: draft.entry },
+          { key: 'stop', price: draft.stop },
+          { key: 'tp1', price: draft.tp1 },
+        ];
+        if (draft.tp2 && draft.tp2 > 0) candidates.push({ key: 'tp2', price: draft.tp2 });
+        let hitKey: DraftLineKey | null = null;
+        let bestDist = 10;
+        for (const item of candidates) {
+          const y = series.priceToCoordinate(item.price);
+          if (y !== null && Math.abs(localY - y) < bestDist) {
+            bestDist = Math.abs(localY - y);
+            hitKey = item.key;
+          }
+        }
+        if (hoveredDraftLineRef.current !== hitKey) {
+          hoveredDraftLineRef.current = hitKey;
+          scheduleDrawOverlay();
+        }
+        if (hitKey) {
+          setHoverCursor('ns-resize');
+          return;
+        }
+      }
+
       // Hover highlight in cursor mode
       if (activeToolRef.current === 'cursor' && drawingsRef.current.length > 0) {
         const hit = hitTestDrawings(
@@ -2224,6 +2415,17 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
   );
 
   const handleViewportPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (draftLineDragRef.current) {
+      draftLineDragRef.current = null;
+      setHoverCursor('default');
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      scheduleDrawOverlay();
+      return;
+    }
     if (!dragStateRef.current) return;
     dragStateRef.current = null;
     setHoverCursor('grab');
@@ -2523,6 +2725,17 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
             >
               <IconMiniFit />
             </button>
+            {onMaximizePane && (
+              <button
+                type="button"
+                className="split-pane-icon-btn"
+                onClick={onMaximizePane}
+                title={`Expand ${setup.instrument} to full screen`}
+                aria-label={`Expand ${setup.instrument} to full screen`}
+              >
+                <IconMaximize />
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -2578,12 +2791,14 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
           const hud = (crosshairOhlc || latestBarOhlc)!;
           const sign = hud.changePct >= 0 ? '+' : '';
           return (
-            <div className="chart-ohlc-hud tl-legend-pill" aria-hidden="true">
-              <div className="tl-legend-identity">
-                <span className="tl-legend-symbol">{setup.instrument}</span>
-                <span className="tl-legend-tf">({timeframe.toUpperCase()})</span>
-                <span className="tl-legend-time">{hud.timeStr}</span>
-              </div>
+            <div className={`chart-ohlc-hud tl-legend-pill${isSplitMode ? ' is-split-compact' : ''}`} aria-hidden="true">
+              {!isSplitMode && (
+                <div className="tl-legend-identity">
+                  <span className="tl-legend-symbol">{setup.instrument}</span>
+                  <span className="tl-legend-tf">({timeframe.toUpperCase()})</span>
+                  <span className="tl-legend-time">{hud.timeStr}</span>
+                </div>
+              )}
               <div className="tl-legend-ohlc">
                 <span className="tl-ohlc-cell"><span className="tl-ohlc-k">O</span><span className="tl-ohlc-v">{hud.open.toFixed(decimals)}</span></span>
                 <span className="tl-ohlc-cell"><span className="tl-ohlc-k">H</span><span className="tl-ohlc-v">{hud.high.toFixed(decimals)}</span></span>
