@@ -953,6 +953,11 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
         ? { cls: 'active', short: 'ACTIVE', full: 'ACTIVE TRADE · IN POSITION' }
         : { cls: 'resolved', short: 'RESOLVED', full: 'RESOLVED TRADE · REVIEW' };
 
+  const feedLabelFull = leftFeedProvider || (leftSetup.instrument?.includes('/') ? 'IC MARKETS RAW ECN' : 'FUTURES FEED');
+  const feedLabelShort = leftFeedProvider
+    ? leftFeedProvider.replace(/\s*RAW\s*ECN/i, '').trim()
+    : (leftSetup.instrument?.includes('/') ? 'IC MARKETS' : 'FUTURES');
+
   const handleCopyTradeId = async () => {
     try {
       await navigator.clipboard.writeText(tradeTelegramId);
@@ -976,15 +981,15 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
       <div className="chart-modal-content">
         <p role="status" className="sr-only">{liveStatusMsg}</p>
 
-        {/* Tier 1: Primary Identity, Clean Layout Switcher, Live Signal CTA & Window Controls */}
+        {/* Row 1: Unified TradingView-Style Header & Controls Bar */}
         <header className="chart-modal-header">
-          <div className="header-left">
-            {isSplitMode ? (
-              <>
+          <div className="cm-header-left">
+            <div className="cm-identity-group">
+              {isSplitMode ? (
                 <h2 id={headingId} className="chart-symbol">
                   {isSameInstrumentSplit ? (
                     <>
-                      {leftSetup.instrument} <span className="split-vs-sep">· Multi-Timeframe</span>
+                      {leftSetup.instrument} <span className="split-vs-sep">· MTF</span>
                     </>
                   ) : (
                     <>
@@ -992,53 +997,181 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                     </>
                   )}
                 </h2>
-              </>
-            ) : (
-              <>
-                <h2 id={headingId} className="chart-symbol">{leftSetup.instrument}</h2>
-                {!liveSignalMode && (
-                  <>
-                    <span className={`bias-tag ${isLong ? 'long' : 'short'}`}>
-                      <IconArrowBias isLong={isLong} />
-                      <span>{isLong ? 'LONG' : 'SHORT'}</span>
-                    </span>
-                    {!leftSetup.id?.startsWith('coach_draft_') && (
-                      <button
-                        type="button"
-                        className={`chart-trade-id-badge ${copiedTradeId ? 'is-copied' : ''}`}
-                        title={`Trade ID: ${leftSetup.id} — Click to copy ${tradeTelegramId}`}
-                        onClick={handleCopyTradeId}
-                      >
-                        <IconCopy copied={copiedTradeId} />
-                        <span>{copiedTradeId ? 'COPIED' : tradeTelegramId}</span>
-                      </button>
-                    )}
-                    <span className={`state-status-tag ${statusMeta.cls}`} title={statusMeta.full}>
-                      <span className="status-dot" aria-hidden="true" />
-                      <span className="full-label">{statusMeta.full}</span>
-                      <span className="short-label">{statusMeta.short}</span>
-                    </span>
-                    <div className="context-chips" aria-label="Market context">
-                      <span className="ctx-chip">{(leftSetup.market || 'futures').toUpperCase()}</span>
-                      <span className="ctx-chip feed-chip">
-                        <span className="live-pulse" aria-hidden="true" />
-                        <span className="full-label">{leftFeedProvider || (leftSetup.instrument?.includes('/') ? 'IC MARKETS RAW ECN' : 'FUTURES FEED')}</span>
-                        <span className="short-label">{leftFeedProvider || (leftSetup.instrument?.includes('/') ? 'IC MARKETS' : 'FUTURES')}</span>
+              ) : (
+                <>
+                  <h2 id={headingId} className="chart-symbol">{leftSetup.instrument}</h2>
+                  {!liveSignalMode ? (
+                    <>
+                      <span className={`bias-tag ${isLong ? 'long' : 'short'}`}>
+                        <IconArrowBias isLong={isLong} />
+                        <span>{isLong ? 'LONG' : 'SHORT'}</span>
                       </span>
-                    </div>
-                  </>
-                )}
-                {liveSignalMode && (
-                  <span className="state-status-tag live-builder-tag">
-                    <span className="status-dot" aria-hidden="true" />
-                    <span>COACH LIVE SIGNAL BUILDER</span>
-                  </span>
-                )}
-              </>
-            )}
+                      <span className={`state-status-tag ${statusMeta.cls}`} title={statusMeta.full}>
+                        <span className="status-dot" aria-hidden="true" />
+                        <span>{statusMeta.short}</span>
+                      </span>
+                      {!leftSetup.id?.startsWith('coach_draft_') && (
+                        <button
+                          type="button"
+                          className={`chart-trade-id-badge ${copiedTradeId ? 'is-copied' : ''}`}
+                          title={`Trade ID: ${leftSetup.id} — Click to copy ${tradeTelegramId}`}
+                          onClick={handleCopyTradeId}
+                        >
+                          <IconCopy copied={copiedTradeId} />
+                          <span>{copiedTradeId ? 'COPIED' : tradeTelegramId}</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="state-status-tag live-builder-tag">
+                      <span className="status-dot" aria-hidden="true" />
+                      <span>LIVE SIGNAL BUILDER</span>
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+
+            <span role="separator" aria-orientation="vertical" className="toolbar-sep" />
+
+            <div
+              ref={toolbarRef}
+              role="toolbar"
+              aria-label="Chart controls"
+              aria-controls={workspaceId}
+              {...toolbarFocusGroupAttrs}
+              className="cm-controls-group"
+            >
+              {!isSplitMode && (
+                <>
+                  <div role="group" aria-label="Timeframe" className="tf-selector">
+                    {TIMEFRAMES.map((tf) => {
+                      const isEntryStandard = tf.id === defaultEntryTf;
+                      return (
+                        <button
+                          key={tf.id}
+                          type="button"
+                          aria-pressed={leftDisplayTf === tf.id}
+                          onClick={() => {
+                            setLeftDisplayTf(tf.id);
+                            leftPaneRef.current?.setTimeframeDirect(tf.id);
+                          }}
+                          title={isEntryStandard ? `${tf.title} (Setup Entry Timeframe)` : tf.title}
+                        >
+                          <span>{tf.label}</span>
+                          {isEntryStandard && <span className="tf-star" aria-label="Entry standard">★</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span role="separator" aria-orientation="vertical" className="toolbar-sep" />
+                </>
+              )}
+
+              <div role="group" aria-label="Chart zoom and fit" className="zoom-toolbar">
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  aria-label="Zoom in"
+                  onClick={() => getActivePaneHandle()?.zoom(true)}
+                  title="Zoom In (+)"
+                >
+                  <IconZoomIn />
+                </button>
+                <button
+                  type="button"
+                  className="zoom-btn"
+                  aria-label="Zoom out"
+                  onClick={() => getActivePaneHandle()?.zoom(false)}
+                  title="Zoom Out (-)"
+                >
+                  <IconZoomOut />
+                </button>
+                <button
+                  type="button"
+                  className="reset-view-btn"
+                  onClick={() => getActivePaneHandle()?.fitAll()}
+                  title="Fit all candles & levels on active chart"
+                >
+                  <IconFitAll />
+                  <span>Fit</span>
+                </button>
+              </div>
+
+              {isSplitMode && (
+                <>
+                  <span role="separator" aria-orientation="vertical" className="toolbar-sep" />
+                  <div role="group" aria-label="Split sync tools" className="tv-tools-group">
+                    <button
+                      type="button"
+                      className="tv-tool-btn"
+                      aria-pressed={syncCrosshair}
+                      onClick={() => {
+                        setSyncCrosshair((prev) => {
+                          const next = !prev;
+                          if (!next) {
+                            setLeftCrosshairTime(null);
+                            setRightCrosshairTime(null);
+                          }
+                          announce(next ? 'Synced crosshair enabled across both charts' : 'Independent crosshairs enabled');
+                          return next;
+                        });
+                      }}
+                      title="Sync crosshair timestamp across both charts"
+                    >
+                      <IconSyncCrosshair />
+                      <span>Sync</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="tv-tool-btn"
+                      aria-pressed={syncTimeframe}
+                      onClick={() => {
+                        setSyncTimeframe((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            const currentTf = getActivePaneHandle()?.getTimeframe() || defaultEntryTf;
+                            setSyncedTf(currentTf);
+                          } else {
+                            setSyncedTf(null);
+                          }
+                          announce(next ? 'Timeframes locked across both charts' : 'Independent timeframes enabled');
+                          return next;
+                        });
+                      }}
+                      title="Keep both charts on the same timeframe"
+                    >
+                      <span>Sync TF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="tv-tool-btn"
+                      onClick={handleSwapPanes}
+                      title="Swap left and right charts"
+                    >
+                      <IconSwap />
+                      <span>Swap</span>
+                    </button>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="button"
+                className="bid-ask-toggle-btn"
+                aria-pressed={showBidAsk}
+                onClick={toggleBidAsk}
+                title={showBidAsk ? 'Hide Bid & Ask lines (B)' : 'Show Bid & Ask lines on chart (B)'}
+              >
+                <IconBidAsk />
+                <span>Bid/Ask</span>
+              </button>
+            </div>
           </div>
 
-          <div className="header-right">
+          <div className="cm-header-right">
             {isAdmin && (
               <button
                 type="button"
@@ -1048,7 +1181,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                 title="Draw Entry, Stop Loss, and TP lines directly on this chart and publish as a live signal"
               >
                 <IconBroadcast />
-                <span>{liveSignalMode ? 'Exit Live Builder' : '+ Live Signal'}</span>
+                <span>{liveSignalMode ? 'Exit Builder' : '+ Signal'}</span>
               </button>
             )}
 
@@ -1071,7 +1204,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                 title="Compare two charts side-by-side"
               >
                 <IconSplitView />
-                <span>Side-by-Side</span>
+                <span>Split</span>
               </button>
             </div>
 
@@ -1082,7 +1215,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                 onClick={handleMtfSplit}
                 title={`View ${leftSetup.instrument} on two timeframes side-by-side`}
               >
-                <span>MTF Split</span>
+                <span>MTF</span>
               </button>
             )}
 
@@ -1096,7 +1229,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                 title="Chart timezone, right margin & keyboard shortcuts"
               >
                 <IconSettings />
-                <span className="full-label">{getTimezoneBadge(selectedTz)}</span>
+                <span>{getTimezoneBadge(selectedTz)}</span>
               </button>
 
               {showSettingsMenu && (
@@ -1163,23 +1296,23 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
 
             <button
               type="button"
-              className="header-action-btn"
+              className="header-action-btn icon-only-btn"
+              aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
               aria-pressed={theme === 'dark'}
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`}
             >
               {theme === 'dark' ? <IconSun /> : <IconMoon />}
-              <span className="full-label">{theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
 
             <button
               type="button"
               className="close-btn"
+              aria-label="Close chart (ESC)"
               onClick={handleRequestClose}
               title="Close Chart (ESC)"
             >
               <IconClose />
-              <span>Close</span>
               <kbd className="esc-kbd">ESC</kbd>
             </button>
           </div>
@@ -1199,164 +1332,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
           </div>
         )}
 
-        {/* Tier 2: Accessible Chart Toolbar */}
-        <div className="chart-modal-toolbar">
-          <div
-            ref={toolbarRef}
-            role="toolbar"
-            aria-label="Chart controls"
-            aria-controls={workspaceId}
-            {...toolbarFocusGroupAttrs}
-            className="toolbar-left"
-          >
-            {!isSplitMode && (
-              <>
-                <div role="group" aria-label="Timeframe" className="tf-selector">
-                  {TIMEFRAMES.map((tf) => {
-                    const isEntryStandard = tf.id === defaultEntryTf;
-                    return (
-                      <button
-                        key={tf.id}
-                        type="button"
-                        aria-pressed={leftDisplayTf === tf.id}
-                        onClick={() => {
-                          setLeftDisplayTf(tf.id);
-                          leftPaneRef.current?.setTimeframeDirect(tf.id);
-                        }}
-                        title={isEntryStandard ? `${tf.title} (Setup Entry Timeframe)` : tf.title}
-                      >
-                        <span>{tf.label}</span>
-                        {isEntryStandard && <span className="tf-star" aria-label="Entry standard">★</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-                <span role="separator" aria-orientation="vertical" className="toolbar-sep" />
-              </>
-            )}
-
-            <div role="group" aria-label="Chart zoom and fit" className="zoom-toolbar">
-              <button
-                type="button"
-                className="zoom-btn"
-                aria-label="Zoom in"
-                onClick={() => getActivePaneHandle()?.zoom(true)}
-                title="Zoom In (+)"
-              >
-                <IconZoomIn />
-              </button>
-              <button
-                type="button"
-                className="zoom-btn"
-                aria-label="Zoom out"
-                onClick={() => getActivePaneHandle()?.zoom(false)}
-                title="Zoom Out (-)"
-              >
-                <IconZoomOut />
-              </button>
-              <button
-                type="button"
-                className="reset-view-btn"
-                onClick={() => getActivePaneHandle()?.fitAll()}
-                title="Fit all candles & levels on active chart"
-              >
-                <IconFitAll />
-                <span>Fit All</span>
-              </button>
-            </div>
-
-            <span role="separator" aria-orientation="vertical" className="toolbar-sep" />
-
-            <div role="group" aria-label="Display and sync tools" className="tv-tools-group">
-              {isSplitMode && (
-                <>
-                  <button
-                    type="button"
-                    className="tv-tool-btn"
-                    aria-pressed={syncCrosshair}
-                    onClick={() => {
-                      setSyncCrosshair((prev) => {
-                        const next = !prev;
-                        if (!next) {
-                          setLeftCrosshairTime(null);
-                          setRightCrosshairTime(null);
-                        }
-                        announce(next ? 'Synced crosshair enabled across both charts' : 'Independent crosshairs enabled');
-                        return next;
-                      });
-                    }}
-                    title="Sync crosshair timestamp across both charts"
-                  >
-                    <IconSyncCrosshair />
-                    <span>Sync Crosshair</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="tv-tool-btn"
-                    aria-pressed={syncTimeframe}
-                    onClick={() => {
-                      setSyncTimeframe((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          const currentTf = getActivePaneHandle()?.getTimeframe() || defaultEntryTf;
-                          setSyncedTf(currentTf);
-                        } else {
-                          setSyncedTf(null);
-                        }
-                        announce(next ? 'Timeframes locked across both charts' : 'Independent timeframes enabled');
-                        return next;
-                      });
-                    }}
-                    title="Keep both charts on the same timeframe"
-                  >
-                    <span>Sync TF</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="tv-tool-btn"
-                    onClick={handleSwapPanes}
-                    title="Swap left and right charts"
-                  >
-                    <IconSwap />
-                    <span>Swap</span>
-                  </button>
-                </>
-              )}
-
-              <button
-                type="button"
-                className="bid-ask-toggle-btn"
-                aria-pressed={showBidAsk}
-                onClick={toggleBidAsk}
-                title={showBidAsk ? 'Hide Bid & Ask lines (B)' : 'Show Bid & Ask lines on chart (B)'}
-              >
-                <IconBidAsk />
-                <span>Bid / Ask</span>
-                <span className="toggle-pill">{showBidAsk ? 'ON' : 'OFF'}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="toolbar-right">
-            {activeTool !== 'cursor' ? (
-              <span className="tv-active-tool-pill" role="status">
-                {TOOL_LABELS[activeTool]} · ESC to cancel
-              </span>
-            ) : isSplitMode ? (
-              <span className="split-active-pill">
-                Active: <strong>{activePane === 'left' ? `A · ${leftSetup.instrument}` : `B · ${rightSetup?.instrument || leftSetup.instrument}`}</strong>
-              </span>
-            ) : liveSignalMode ? (
-              <span className="tv-active-tool-pill" role="status">
-                Drag Entry, Stop, TP1, TP2 lines directly on chart
-              </span>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Tier 3 & 4: Full Telemetry Strips in Single-Chart Mode (hidden during Live Signal Builder for max canvas) */}
+        {/* Row 2: Resolved Trade Audit Strip OR Single Unified Setup Telemetry Bar (Zero Duplication) */}
         {!isSplitMode && !liveSignalMode && isResolved && (
           <div className="trade-review-audit-strip">
             <div className="audit-card entry-card">
@@ -1429,89 +1405,86 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
           </div>
         )}
 
-        {!isSplitMode && !liveSignalMode && !isResolved && primaryEntryPrice > 0 && (
-          <div className="level-legend-bar" aria-label="Trade price levels">
-            <div className="level-metric tf-metric">
-              <span className="metric-label">VIEW</span>
-              <span className="metric-value">
-                {leftDisplayTf.toUpperCase()}
-                {leftDisplayTf === defaultEntryTf && <span className="metric-tag">EXEC STD</span>}
-              </span>
-            </div>
-            <div className="level-metric entry">
-              <span className="metric-dot" aria-hidden="true" />
-              <span className="metric-label">{isPending ? 'PENDING ZONE' : 'ENTRY ZONE'}</span>
-              <span className="metric-value">{formatPrice(entryLow, decimals)} – {formatPrice(entryHigh, decimals)}</span>
-            </div>
-            {(actualEntryTimestamp || signalCreatedTimestamp) && (
-              <div className="level-metric">
-                <span className="metric-label">{actualEntryTimestamp ? 'ENTERED' : 'SENT'}</span>
-                <span className="metric-value">
-                  {formatTzTime(
-                    Math.floor(new Date((actualEntryTimestamp || signalCreatedTimestamp)!).getTime() / 1000),
-                    selectedTz,
-                    false
-                  )} {getTimezoneBadge(selectedTz)}
-                </span>
+        {!isSplitMode && !liveSignalMode && !isResolved && (primaryEntryPrice > 0 || isMannaSnd) && (
+          <div className="cm-telemetry-bar" aria-label="Trade levels and market structure">
+            {primaryEntryPrice > 0 && (
+              <div className="cm-telemetry-group">
+                <div className="level-metric entry" title={isPending ? 'Pending entry zone' : 'Active entry zone'}>
+                  <span className="metric-dot" aria-hidden="true" />
+                  <span className="metric-label">{isPending ? 'ZONE' : 'ENTRY'}</span>
+                  <span className="metric-value">{formatPrice(entryLow, decimals)}–{formatPrice(entryHigh, decimals)}</span>
+                </div>
+                {(actualEntryTimestamp || signalCreatedTimestamp) && (
+                  <div className="level-metric">
+                    <span className="metric-label">{actualEntryTimestamp ? 'FILLED' : 'SENT'}</span>
+                    <span className="metric-value">
+                      {formatTzTime(
+                        Math.floor(new Date((actualEntryTimestamp || signalCreatedTimestamp)!).getTime() / 1000),
+                        selectedTz,
+                        false
+                      )} {getTimezoneBadge(selectedTz)}
+                    </span>
+                  </div>
+                )}
+                <div className={`level-metric ${isBeStop ? 'be' : 'stop'}`}>
+                  <span className="metric-dot" aria-hidden="true" />
+                  <span className="metric-label">{isBeStop ? 'BE' : 'SL'}</span>
+                  <span className="metric-value">{formatPrice(stopVal, decimals)}</span>
+                </div>
+                <div className="level-metric tp">
+                  <span className="metric-dot" aria-hidden="true" />
+                  <span className="metric-label">TP1{isRunner ? ' ✓' : ''}</span>
+                  <span className="metric-value">
+                    {formatPrice(tp1Val, decimals)}
+                    <span className="metric-r">+{leftSetup.r_multiple_1 || 2.0}R</span>
+                  </span>
+                </div>
+                {tp2Val && tp2Val > 0 && (
+                  <div className="level-metric tp">
+                    <span className="metric-dot" aria-hidden="true" />
+                    <span className="metric-label">TP2</span>
+                    <span className="metric-value">
+                      {formatPrice(tp2Val, decimals)}
+                      <span className="metric-r">+{leftSetup.r_multiple_2 || 3.0}R</span>
+                    </span>
+                  </div>
+                )}
               </div>
             )}
-            <div className={`level-metric ${isBeStop ? 'be' : 'stop'}`}>
-              <span className="metric-dot" aria-hidden="true" />
-              <span className="metric-label">{isBeStop ? 'BE STOP' : 'STOP LOSS'}</span>
-              <span className="metric-value">{formatPrice(stopVal, decimals)}</span>
-            </div>
-            <div className="level-metric tp">
-              <span className="metric-dot" aria-hidden="true" />
-              <span className="metric-label">TP1 (+{leftSetup.r_multiple_1 || 2.0}R){isRunner ? ' ✓' : ''}</span>
-              <span className="metric-value">{formatPrice(tp1Val, decimals)}</span>
-            </div>
-            {tp2Val && tp2Val > 0 && (
-              <div className="level-metric tp">
-                <span className="metric-dot" aria-hidden="true" />
-                <span className="metric-label">TP2 (+{leftSetup.r_multiple_2 || 3.0}R)</span>
-                <span className="metric-value">{formatPrice(tp2Val, decimals)}</span>
-              </div>
-            )}
-            {effectivePrice > 0 && (
-              <div className="level-metric live">
-                <span className="metric-dot" aria-hidden="true" />
-                <span className="metric-label">LIVE PRICE</span>
-                <span className="metric-value">{formatPrice(effectivePrice, decimals)}</span>
-              </div>
-            )}
-          </div>
-        )}
 
-        {!isSplitMode && !liveSignalMode && isMannaSnd && (
-          <div className="manna-snd-legend-bar" aria-label="Manna SnD indicators">
-            <span className="snd-badge">MANNA SND</span>
-            <span className="snd-item curve">
-              <span className="snd-k">{contextTfLabel} CURVE</span>
-              <strong>{curveLocation.toUpperCase()}</strong>
-            </span>
-            {activeDemandProx > 0 && (
-              <span className="snd-item demand">
-                <span className="snd-dot" aria-hidden="true" />
-                <span className="snd-k">{contextTfLabel} DEMAND</span>
-                <span>{formatPrice(activeDemandProx, decimals)} – {formatPrice(activeDemandDist, decimals)}</span>
-              </span>
+            {isMannaSnd && (
+              <>
+                {primaryEntryPrice > 0 && <span className="cm-telemetry-sep" aria-hidden="true" />}
+                <div className="cm-telemetry-group cm-snd-group">
+                  <span className="snd-badge">SND</span>
+                  <span className="snd-item curve">
+                    <span className="snd-k">{contextTfLabel} CURVE</span>
+                    <strong>{curveLocation.toUpperCase()}</strong>
+                  </span>
+                  <span className="snd-item trend">
+                    <span className="snd-k">{entryTfLabel} TREND</span>
+                    <strong>{trend15m.toUpperCase()}</strong>
+                  </span>
+                  <span className="snd-item zone" title={`${entryTfLabel} ${formation}`}>
+                    <strong>{formation}</strong>
+                  </span>
+                  {activeDemandProx > 0 && (
+                    <span className="snd-item demand" title={`${contextTfLabel} Demand Zone`}>
+                      <span className="snd-dot" aria-hidden="true" />
+                      <span className="snd-k">{contextTfLabel} DEM</span>
+                      <span>{formatPrice(activeDemandProx, decimals)}–{formatPrice(activeDemandDist, decimals)}</span>
+                    </span>
+                  )}
+                  {activeSupplyProx > 0 && (
+                    <span className="snd-item supply" title={`${contextTfLabel} Supply Zone`}>
+                      <span className="snd-dot" aria-hidden="true" />
+                      <span className="snd-k">{contextTfLabel} SUP</span>
+                      <span>{formatPrice(activeSupplyProx, decimals)}–{formatPrice(activeSupplyDist, decimals)}</span>
+                    </span>
+                  )}
+                </div>
+              </>
             )}
-            {activeSupplyProx > 0 && (
-              <span className="snd-item supply">
-                <span className="snd-dot" aria-hidden="true" />
-                <span className="snd-k">{contextTfLabel} SUPPLY</span>
-                <span>{formatPrice(activeSupplyProx, decimals)} – {formatPrice(activeSupplyDist, decimals)}</span>
-              </span>
-            )}
-            <span className="snd-item trend">
-              <span className="snd-k">{entryTfLabel} TREND</span>
-              <strong>{trend15m.toUpperCase()}</strong>
-            </span>
-            <span className="snd-item zone">
-              <span className="snd-k">{entryTfLabel} ZONE</span>
-              <strong>{formation}</strong>
-              <span className="snd-range">({formatPrice(entryLow, decimals)} – {formatPrice(entryHigh, decimals)})</span>
-            </span>
           </div>
         )}
 
@@ -1830,34 +1803,26 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
           )}
         </div>
 
-        {/* Bottom Terminal Status Bar (Single-Chart Mode only — Split Mode uses each pane's own footer to reclaim canvas space) */}
+        {/* Bottom Terminal Status Bar (Single-Chart Mode only — zero duplicate bid/ask) */}
         {!isSplitMode && (
           <footer className="tv-chart-footer tl-bottom-bar" aria-label="Chart status and scale controls">
             <div className="tv-footer-left">
               {activeTool !== 'cursor' ? (
                 <span className="tv-measure-hint">
-                  {TOOL_LABELS[activeTool].toUpperCase()} · PRESS ESC TO EXIT TOOL
+                  {TOOL_LABELS[activeTool]} · ESC to exit
+                </span>
+              ) : liveSignalMode ? (
+                <span className="tv-measure-hint">
+                  Drag Entry, Stop, TP1, TP2 lines directly on the chart
                 </span>
               ) : (
                 <>
-                  <span className={`tl-stream-badge ${isResolved ? 'review' : (leftMarketOpen ? 'live' : 'closed')}`}>
-                    {isResolved ? 'REVIEW MODE' : (leftMarketOpen ? 'LIVE STREAM' : 'MARKET CLOSED')}
+                  <span
+                    className={`tl-stream-badge ${isResolved ? 'review' : (leftMarketOpen ? 'live' : 'closed')}`}
+                    title={feedLabelFull}
+                  >
+                    {isResolved ? 'REVIEW' : (leftMarketOpen ? `LIVE · ${feedLabelShort}` : 'MARKET CLOSED')}
                   </span>
-
-                  {effectivePrice > 0 && (
-                    <div className="tl-bid-ask-strip" aria-label="Live bid, ask, and spread">
-                      <span className="tl-quote-bid">Bid: {liveBidAsk.bid.toFixed(liveBidAsk.decimals)}</span>
-                      <span className="tl-quote-sep">|</span>
-                      <span className="tl-quote-ask">Ask: {liveBidAsk.ask.toFixed(liveBidAsk.decimals)}</span>
-                      <span className="tl-quote-sep">|</span>
-                      <span className="tl-quote-spr">
-                        Spr: {(leftSetup.instrument.includes('/')
-                          ? (liveBidAsk.spread / (leftSetup.instrument.toUpperCase().includes('JPY') ? 0.01 : 0.0001)).toFixed(1)
-                          : liveBidAsk.spread.toFixed(liveBidAsk.decimals)
-                        )}{leftSetup.instrument.includes('/') ? 'p' : ` ${liveBidAsk.unit}`}
-                      </span>
-                    </div>
-                  )}
 
                   <span className="tv-footer-sep" aria-hidden="true" />
                   <span className="tv-footer-clock" title="Live chart clock in selected timezone">
@@ -1907,16 +1872,25 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
               </div>
 
               {!isResolved && effectivePrice > 0 && (
-                <div className="tl-live-quote-pills" aria-label="Live sell and buy prices">
-                  <span className="tl-quote-pill sell" title="Live Bid Price">
-                    <span className="tl-pill-side">SELL</span>
-                    <span className="tl-pill-px">{liveBidAsk.bid.toFixed(liveBidAsk.decimals)}</span>
-                  </span>
-                  <span className="tl-quote-pill buy" title="Live Ask Price">
-                    <span className="tl-pill-side">BUY</span>
-                    <span className="tl-pill-px">{liveBidAsk.ask.toFixed(liveBidAsk.decimals)}</span>
-                  </span>
-                </div>
+                <>
+                  <span className="tv-footer-sep" aria-hidden="true" />
+                  <div className="tl-live-quote-pills" aria-label="Live bid, ask, and spread">
+                    <span className="tl-quote-pill sell" title="Live Bid Price">
+                      <span className="tl-pill-side">BID</span>
+                      <span className="tl-pill-px">{liveBidAsk.bid.toFixed(liveBidAsk.decimals)}</span>
+                    </span>
+                    <span className="tl-quote-pill buy" title="Live Ask Price">
+                      <span className="tl-pill-side">ASK</span>
+                      <span className="tl-pill-px">{liveBidAsk.ask.toFixed(liveBidAsk.decimals)}</span>
+                    </span>
+                    <span className="tl-quote-spr" title="Current Spread">
+                      Spr {(leftSetup.instrument.includes('/')
+                        ? (liveBidAsk.spread / (leftSetup.instrument.toUpperCase().includes('JPY') ? 0.01 : 0.0001)).toFixed(1)
+                        : liveBidAsk.spread.toFixed(liveBidAsk.decimals)
+                      )}{leftSetup.instrument.includes('/') ? 'p' : ` ${liveBidAsk.unit}`}
+                    </span>
+                  </div>
+                </>
               )}
             </div>
           </footer>

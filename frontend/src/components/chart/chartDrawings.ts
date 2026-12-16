@@ -126,32 +126,35 @@ export function timeToCanvasX(
   const lastTime = candles[lastIdx].time as number;
 
   let logicalIndex: number;
-  if (unixSec <= firstTime) {
+  if (lastIdx === 0 || unixSec <= firstTime) {
     logicalIndex = (unixSec - firstTime) / tfSec;
   } else if (unixSec >= lastTime) {
     logicalIndex = lastIdx + (unixSec - lastTime) / tfSec;
   } else {
-    // Binary search surrounding candles and interpolate
+    // Binary search surrounding candles and interpolate smoothly
     let lo = 0;
     let hi = lastIdx;
+    let exactIdx = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
       const t = candles[mid].time as number;
       if (t === unixSec) {
-        logicalIndex = mid;
-        lo = mid;
-        hi = mid - 1;
+        exactIdx = mid;
         break;
       }
       if (t < unixSec) lo = mid + 1;
       else hi = mid - 1;
     }
-    const rightIdx = Math.min(lastIdx, Math.max(1, lo));
-    const leftIdx = rightIdx - 1;
-    const tL = candles[leftIdx].time as number;
-    const tR = candles[rightIdx].time as number;
-    const frac = tR > tL ? (unixSec - tL) / (tR - tL) : 0;
-    logicalIndex = leftIdx + frac;
+    if (exactIdx !== -1) {
+      logicalIndex = exactIdx;
+    } else {
+      const rightIdx = Math.min(lastIdx, Math.max(1, lo));
+      const leftIdx = rightIdx - 1;
+      const tL = candles[leftIdx].time as number;
+      const tR = candles[rightIdx].time as number;
+      const frac = tR > tL ? (unixSec - tL) / (tR - tL) : 0;
+      logicalIndex = leftIdx + frac;
+    }
   }
 
   try {

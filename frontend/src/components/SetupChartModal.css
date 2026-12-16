@@ -169,25 +169,48 @@
   outline-offset: 2px;
 }
 
-/* ── Tier 1: Primary Header (TradersLab compact terminal density) ───────── */
+/* ── Row 1: Unified TradingView-Style Header & Controls Bar ─────────────── */
 .chart-modal-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  padding: 5px 14px;
+  padding: 5px 12px;
   gap: 6px 10px;
   background: var(--cm-bg-header);
   border-bottom: 1px solid var(--cm-border);
   min-width: 0;
 }
 
-.chart-modal-header .header-left {
+.cm-header-left {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 6px 8px;
   min-width: 0;
+  order: 0;
+}
+
+.cm-identity-group,
+.cm-controls-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cm-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  order: 1;
+}
+
+.header-action-btn.icon-only-btn {
+  padding: 4px 7px;
+  justify-content: center;
 }
 
 .chart-symbol {
@@ -565,18 +588,19 @@
 .bid-ask-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-inline-size: 28px;
-  min-block-size: 30px;
-  padding: 3px 10px;
+  min-block-size: 28px;
+  padding: 3px 9px;
   border-radius: 6px;
   border: 1px solid var(--cm-border-strong);
   background: var(--cm-bg-elevated);
   color: var(--cm-text-secondary);
   font-family: var(--font-mono, monospace);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .bid-ask-toggle-btn .toggle-pill {
@@ -654,7 +678,53 @@
   white-space: nowrap;
 }
 
-/* ── Tier 3b: Compact Levels Telemetry Strip ────────────────────────────── */
+/* ── Row 2: Single Unified Trade Telemetry & SnD Context Bar ────────────── */
+.cm-telemetry-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  background: var(--cm-bg-strip);
+  border-bottom: 1px solid var(--cm-border);
+  font-family: var(--font-mono, monospace);
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.cm-telemetry-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.cm-telemetry-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.cm-snd-group {
+  gap: 11px;
+  font-size: 0.72rem;
+}
+
+.cm-telemetry-sep {
+  display: inline-block;
+  inline-size: 1px;
+  block-size: 15px;
+  background: var(--cm-border-strong);
+  flex-shrink: 0;
+  margin-inline: 2px;
+}
+
+.chart-modal-dialog .metric-r {
+  font-size: 0.67rem;
+  font-weight: 600;
+  opacity: 0.82;
+}
+
+/* Legacy strip classes kept for backwards compatibility */
 .level-legend-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1028,26 +1098,40 @@
   opacity: 0.85;
 }
 
-/* ── TradersLab Floating Top-Left OHLC Legend Pill ──────────────────────── */
+/* ── Clean TradingView-Style Top-Left OHLC Legend ───────────────────────── */
 .tl-legend-pill {
   top: 8px;
-  left: 14px;
+  left: 12px;
   z-index: 15;
-  padding: 5px 12px;
-  gap: 6px 14px;
+  padding: 4px 10px;
+  gap: 6px 10px;
   flex-wrap: wrap;
   max-width: calc(100% - 104px);
   border-radius: 6px;
-  background: rgba(19, 23, 34, 0.9);
-  border: 1px solid #2a2e39;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(8px);
+  background: rgba(19, 23, 34, 0.72);
+  border: 1px solid rgba(42, 46, 57, 0.7);
+  backdrop-filter: blur(6px);
+}
+
+.tl-legend-pill.is-clean {
+  background: color-mix(in oklab, var(--cm-bg-canvas) 74%, transparent);
+  border-color: color-mix(in oklab, var(--cm-border) 65%, transparent);
+  box-shadow: none;
+}
+
+.tl-legend-pill.is-clean .tl-legend-ohlc {
+  padding-left: 8px;
+}
+
+.tl-legend-pill.is-clean:not(:has(.tl-legend-time)) .tl-legend-ohlc {
+  padding-left: 0;
+  border-left: none;
 }
 
 .chart-modal-dialog.theme-light .tl-legend-pill {
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.85);
   border-color: #d1d4dc;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  box-shadow: none;
 }
 
 .tl-legend-identity {
@@ -1518,10 +1602,22 @@
 
 @media (max-width: 768px) {
   .chart-modal-header {
-    padding: 8px 12px;
-    gap: 8px;
+    padding: 6px 10px;
+    gap: 6px;
   }
 
+  .cm-header-left {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .cm-header-left::-webkit-scrollbar {
+    display: none;
+  }
+
+  .cm-header-right,
   .header-right {
     width: 100%;
     justify-content: space-between;
