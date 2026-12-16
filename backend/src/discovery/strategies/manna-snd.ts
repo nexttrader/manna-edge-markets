@@ -5,8 +5,14 @@ import { computeATR } from '../atr';
 import { 
   computeMannaSndConvictionScore,
   computeLiquidityScore, 
-  computeRMultiple
+  computeRMultiple,
+  evaluateSignalEdgeQualityTags
 } from '../scoring';
+import { getCachedEdgeFinderScorecardSync } from '../../edge-finder/edge-finder-service';
+import {
+  getDynamicAssetStatusSync,
+  getDynamicSessionStatusSync
+} from '../../analytics/dynamic-performance-tracker';
 
 import { getInstrumentDecimals, getLogicalStopDistance, getTimeframeStopDistance } from '../stop-loss-rules';
 import { getInstrumentSpread } from '../spread-helper';
@@ -476,10 +482,11 @@ export class MannaSndStrategy implements IStrategyEngine {
   }
 
   /**
-   * Determine 15M Trend Direction (30 candle lookback)
+   * Determine Entry-Timeframe Trend Direction (30 candle lookback).
+   * Requires at least a 2-step directional lead so near-tie choppy charts are labeled 'sideways'.
    */
-  private get15mTrend(candles15m: Candle[]): 'up' | 'down' | 'sideways' {
-    if (candles15m.length < 5) return 'sideways';
+  private get15mTrendInfo(candles15m: Candle[]): { trend: 'up' | 'down' | 'sideways'; stepMargin: number } {
+    if (candles15m.length < 5) return { trend: 'sideways', stepMargin: 0 };
     const recent = candles15m.slice(-30);
 
     let higherHighs = 0;
@@ -493,9 +500,14 @@ export class MannaSndStrategy implements IStrategyEngine {
       }
     }
 
-    if (higherHighs > lowerLows) return 'up';
-    if (lowerLows > higherHighs) return 'down';
-    return 'sideways';
+    const diff = higherHighs - lowerLows;
+    if (diff >= 2) return { trend: 'up', stepMargin: diff };
+    if (diff <= -2) return { trend: 'down', stepMargin: Math.abs(diff) };
+    return { trend: 'sideways', stepMargin: Math.abs(diff) };
+  }
+
+  private get15mTrend(candles15m: Candle[]): 'up' | 'down' | 'sideways' {
+    return this.get15mTrendInfo(candles15m).trend;
   }
 
   public async evaluateSetups(
@@ -531,12 +543,8 @@ export class MannaSndStrategy implements IStrategyEngine {
 
     for (const instrument of instruments) {
       try {
-        // Session-Specific Asset Alignment:
-        // Exclude USD/CAD during London open (02:00-05:00 EST / 06:00-09:00 UTC)
-        // Canadian and US interbank desks are offline, generating 0% WR illiquid chop in London.
-        if (market === 'forex' && (killzone.killzone || '').toLowerCase().includes('london') && instrument === 'USD/CAD') {
-          continue;
-        }
+        // All Forex & Futures assets remain live across all sessions (London, NY, Asia) —
+        // performance warnings are handled dynamically without hard-blocking any asset or session.
 
         const rawLtf = await fetchCandles(instrument, ltf, ltf === '4h' ? 120 : 50);
         const rawHtf = await fetchCandles(instrument, htf, 120);
@@ -558,7 +566,9 @@ export class MannaSndStrategy implements IStrategyEngine {
         const selectedHtfZone = curveInfo.htfZone;
         const htfDemand = curveInfo.htfDemand;
         const htfSupply = curveInfo.htfSupply;
-        const trendLtf = this.get15mTrend(candlesLtf);
+        const trendInfo = this.get15mTrendInfo(candlesLtf);
+        const trendLtf = trendInfo.trend;
+        const trendStepMargin = trendInfo.stepMargin;
 
         // Enforce: Current Price & LTF Trend MUST be strictly inside the HTF Curve Channel
         if (currentPrice < htfDemand.distal || currentPrice > htfSupply.distal) {
@@ -590,11 +600,14 @@ export class MannaSndStrategy implements IStrategyEngine {
         const ltfZones = this.findZonesWithIndex(candlesLtf);
         const isLong = allowedAction === 'BUY';
 
-        // Verified Scalping Rule 2: 5M LTF trend must strictly agree with signal bias
-        // (eliminates sideways / counter-5M-trend whipsaws without impacting Intraday or Swing)
+        // Verified Trend Clarity Rule:
+        // - SCALP: 5M trend must strictly match signal direction (no sideways or counter-5M whipsaws).
+        // - INTRADAY & SWING: Block deadlocked 'sideways' entry charts (0/12 historical wins on Intraday).
         if (tfConfig?.tradingStyle === 'SCALP') {
           const ltfTrendAgrees = isLong ? trendLtf === 'up' : trendLtf === 'down';
           if (!ltfTrendAgrees) continue;
+        } else if (trendLtf === 'sideways') {
+          continue;
         }
 
         let selectedZone: Zone | null = null;
@@ -610,7 +623,10 @@ export class MannaSndStrategy implements IStrategyEngine {
           );
 
           if (demandInCurve.length > 0) {
-            selectedZone = demandInCurve.reduce((closest, z) => z.proximal > closest.proximal ? z : closest, demandInCurve[0]);
+            // Prefer continuation demand zones (Rally-Base-Rally) when available in curve
+            const contDemand = demandInCurve.filter(z => z.formation === 'Rally-Base-Rally');
+            const pool = contDemand.length > 0 ? contDemand : demandInCurve;
+            selectedZone = pool.reduce((closest, z) => z.proximal > closest.proximal ? z : closest, pool[0]);
           } else {
             // HTF Fallback Refinement: Search for an LTF demand zone nested INSIDE the HTF demand area [htfDemand.distal, htfDemand.proximal]
             const nestedDemand = ltfZones.filter(z =>
@@ -635,7 +651,10 @@ export class MannaSndStrategy implements IStrategyEngine {
           );
 
           if (supplyInCurve.length > 0) {
-            selectedZone = supplyInCurve.reduce((closest, z) => z.proximal < closest.proximal ? z : closest, supplyInCurve[0]);
+            // Prefer continuation supply zones (Drop-Base-Drop) when available in curve
+            const contSupply = supplyInCurve.filter(z => z.formation === 'Drop-Base-Drop');
+            const pool = contSupply.length > 0 ? contSupply : supplyInCurve;
+            selectedZone = pool.reduce((closest, z) => z.proximal < closest.proximal ? z : closest, pool[0]);
           } else {
             // HTF Fallback Refinement: Search for an LTF supply zone nested INSIDE the HTF supply area [htfSupply.proximal, htfSupply.distal]
             const nestedSupply = ltfZones.filter(z =>
@@ -814,6 +833,29 @@ export class MannaSndStrategy implements IStrategyEngine {
 
         const now = new Date();
         const hourET = parseInt(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hour12: false }).format(now), 10);
+        const resolvedStyle: 'SCALP' | 'INTRADAY' | 'SWING' =
+          tfConfig?.tradingStyle === 'SCALP' ? 'SCALP' : tfConfig?.tradingStyle === 'SWING' ? 'SWING' : 'INTRADAY';
+
+        const cachedScorecard = getCachedEdgeFinderScorecardSync(instrument);
+        const styleProfileScore = cachedScorecard
+          ? resolvedStyle === 'SCALP'
+            ? cachedScorecard.timeframes?.SCALP?.score ?? cachedScorecard.totalScore
+            : resolvedStyle === 'SWING'
+            ? cachedScorecard.timeframes?.SWING?.score ?? cachedScorecard.totalScore
+            : cachedScorecard.timeframes?.INTRADAY?.score ?? cachedScorecard.totalScore
+          : null;
+
+        const edgeTags = evaluateSignalEdgeQualityTags({
+          tradingStyle: resolvedStyle,
+          bias,
+          formation: zone.formation,
+          adrPct: cachedScorecard?.technical?.dayRangePctOfAtr ?? null,
+          trendScore: cachedScorecard?.trendScore ?? null,
+          styleScore: styleProfileScore
+        });
+
+        const assetPerf = getDynamicAssetStatusSync(instrument, resolvedStyle);
+        const sessionPerf = getDynamicSessionStatusSync(killzone.killzone);
 
         const conviction_score = computeMannaSndConvictionScore({
           curveLocation,
@@ -826,7 +868,13 @@ export class MannaSndStrategy implements IStrategyEngine {
           tp1: roundedTp1,
           candles1h: candlesHtf,
           candles15m: candlesLtf,
-          now
+          now,
+          tradingStyle: resolvedStyle,
+          trendStepMargin,
+          edgeAdrPct: edgeTags.edge_adr_pct,
+          edgeTrendAligned: edgeTags.edge_trend_aligned,
+          edgeStyleScore: edgeTags.edge_style_score,
+          assetPerfState: assetPerf?.state ?? null
         });
 
         const spread = currentPrice * (market === 'futures' ? 0.0001 : 0.0002);
@@ -881,7 +929,21 @@ export class MannaSndStrategy implements IStrategyEngine {
           entry_zone_proximal: Number(zone.proximal.toFixed(decimals)),
           entry_zone_distal: Number(zone.distal.toFixed(decimals)),
           entry_zone_formation: zone.formation,
-          entry_zone_base_time: zone.timestamp
+          entry_zone_base_time: zone.timestamp,
+          trend_step_margin: trendStepMargin,
+          prime_edge: edgeTags.prime_edge,
+          low_range_warning: edgeTags.low_range_warning,
+          edge_adr_pct: edgeTags.edge_adr_pct,
+          edge_trend_aligned: edgeTags.edge_trend_aligned,
+          edge_style_score: edgeTags.edge_style_score,
+          scalp_tier: edgeTags.scalp_tier,
+          scalp_tier_reason: edgeTags.scalp_tier_reason,
+          asset_perf_status: assetPerf?.state || 'normal',
+          asset_perf_badge: assetPerf?.badgeText || null,
+          asset_perf_detail: assetPerf?.plainExplanation || null,
+          session_perf_status: sessionPerf?.state || 'normal',
+          session_perf_badge: sessionPerf?.badgeText || null,
+          session_perf_detail: sessionPerf?.plainExplanation || null
         };
 
         candidates.push({

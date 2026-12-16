@@ -2,6 +2,12 @@ import { isPg, queryDb } from '../db/database';
 import * as queries from '../db/queries';
 import { publishEvents } from '../publish-gate/publish-gate';
 import { computeBlendedRealizedR } from '../analytics/r-accounting';
+import {
+  getDynamicAssetStatusSync,
+  getDynamicSessionStatusSync,
+  refreshDynamicPerformanceTracker
+} from '../analytics/dynamic-performance-tracker';
+import { checkAndFlagInAppBiasFlip } from '../analytics/in-app-bias-flip-monitor';
 import { computeATR } from './atr';
 import type { MtfStyleSetup, SwingPairMode, TradingStyleMode } from './mtf-style-signals';
 import type { AssetEdgeScorecard, EdgeBiasLabel } from '../edge-finder/edge-finder-service';
@@ -1394,12 +1400,33 @@ export async function syncMtfSetupsAndGetLiveBoard(
         continue;
       }
 
+      const existingIsHighRisk = (() => {
+        try {
+          return JSON.parse(existing.metadata || '{}')?.scalp_tier === 'high_risk';
+        } catch {
+          return false;
+        }
+      })();
+      const candidateIsHighRisk = (() => {
+        try {
+          return JSON.parse(c.metadata || '{}')?.scalp_tier === 'high_risk';
+        } catch {
+          return false;
+        }
+      })();
+
+      // Never downgrade an awaiting Top-Section Scalp to a High-Risk Scalp
+      if (tradingStyle === 'SCALP' && !existingIsHighRisk && candidateIsHighRisk) {
+        continue;
+      }
+
       // Existing is awaiting_entry — check if same zone first
       const priceEps = c.market === 'forex' ? (c.instrument.includes('JPY') ? 0.005 : 0.00005) : 0.05;
       const sameZone =
         existing.bias === c.bias &&
         Math.abs(existing.entry_zone_mid - c.entry_zone_mid) <= priceEps &&
-        Math.abs(existing.stop - c.stop) <= priceEps;
+        Math.abs(existing.stop - c.stop) <= priceEps &&
+        existingIsHighRisk === candidateIsHighRisk;
 
       if (sameZone) {
         // Refresh conviction & live price without recreating/resetting created_at
@@ -1505,13 +1532,35 @@ export async function syncMtfSetupsAndGetLiveBoard(
     }
 
     if (existing) {
+      const existingIsHighRisk = (() => {
+        try {
+          return JSON.parse(existing.metadata || '{}')?.scalp_tier === 'high_risk';
+        } catch {
+          return false;
+        }
+      })();
+      const candidateIsHighRisk = (() => {
+        try {
+          return JSON.parse(c.metadata || '{}')?.scalp_tier === 'high_risk';
+        } catch {
+          return false;
+        }
+      })();
+      const upgradingHighRiskToStandard =
+        tradingStyle === 'SCALP' && existingIsHighRisk && !candidateIsHighRisk;
       const opposingHigher =
         existing.bias !== c.bias && (c.conviction_score || 0) >= (existing.conviction_score || 0);
       const sameDirNewerZone = existing.bias === c.bias;
 
-      if (opposingHigher || sameDirNewerZone) {
-        const reason = opposingHigher ? 'opposing_signal' : 'superseded';
-        const detail = opposingHigher
+      if (upgradingHighRiskToStandard || opposingHigher || sameDirNewerZone) {
+        const reason = upgradingHighRiskToStandard
+          ? 'upgraded_to_standard_scalp'
+          : opposingHigher
+          ? 'opposing_signal'
+          : 'superseded';
+        const detail = upgradingHighRiskToStandard
+          ? `Replaced High-Risk Scalp with stronger Top-Section ${c.bias.toUpperCase()} Scalp (${c.conviction_score}%)`
+          : opposingHigher
           ? `Superseded by opposing ${c.bias.toUpperCase()} setup (${c.conviction_score}%)`
           : `Superseded by fresher ${c.entry_tf} zone @ ${c.entry_zone_mid}`;
 
@@ -1651,8 +1700,52 @@ export async function syncMtfSetupsAndGetLiveBoard(
     }
   }
 
-  // 3. Read final live board + recent history for this style & swingMode
+  // 3. Live in-app Macro Bias Flip check on active MTF positions + live dynamic performance badge stamping
+  if (process.env.NODE_ENV !== 'test') {
+    await refreshDynamicPerformanceTracker(false).catch(() => null);
+  }
   const openRows = Array.from(stillOpenByInst.values());
+  for (const r of openRows) {
+    if (r.signal_state === 'active') {
+      const sc = edgeScorecards?.get((r.instrument || '').toUpperCase()) || null;
+      const flipCheck = await checkAndFlagInAppBiasFlip({
+        setupId: r.id,
+        instrument: r.instrument,
+        bias: r.bias,
+        tradingStyle: r.trading_style,
+        metadataStr: r.metadata,
+        scorecard: sc,
+        nowIso
+      }).catch(() => null);
+      if (flipCheck?.flippedNow && flipCheck.updatedMetadata) {
+        r.metadata = flipCheck.updatedMetadata;
+        await queryDb(
+          `UPDATE mtf_style_setups SET metadata = ?, updated_at = ? WHERE id = ?`,
+          [r.metadata, nowIso, r.id]
+        ).catch(() => {});
+      }
+    }
+    // Stamp fresh non-blocking rolling performance status onto metadata for display
+    const assetPerf = getDynamicAssetStatusSync(r.instrument, r.trading_style);
+    const sessionPerf = getDynamicSessionStatusSync(r.killzone_origin);
+    if (assetPerf || sessionPerf) {
+      try {
+        const m = r.metadata ? JSON.parse(r.metadata) : {};
+        if (assetPerf) {
+          m.asset_perf_status = assetPerf.state;
+          m.asset_perf_badge = assetPerf.badgeText;
+          m.asset_perf_detail = assetPerf.plainExplanation;
+        }
+        if (sessionPerf) {
+          m.session_perf_status = sessionPerf.state;
+          m.session_perf_badge = sessionPerf.badgeText;
+          m.session_perf_detail = sessionPerf.plainExplanation;
+        }
+        r.metadata = JSON.stringify(m);
+      } catch {}
+    }
+  }
+
   const activeAndPending = openRows
     .filter((r) => r.signal_state === 'awaiting_entry' || r.signal_state === 'active')
     .map(rowToMtfSetup)

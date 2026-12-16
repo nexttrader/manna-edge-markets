@@ -130,14 +130,26 @@ export function calculateAssetMatrixItem(
   }
 
   if (isMannaSnd) {
-    // Manna SnD Factor Tuning:
-    // Curve Confirmation: Buying Curve Low (Discount) or Selling Curve High (Premium)
-    if (curveLocation) {
-      if ((bias === 'long' && curveLocation === 'low') || (bias === 'short' && curveLocation === 'high')) {
-        S_conviction = Math.min(100, S_conviction + 5);
-      } else if ((bias === 'long' && curveLocation === 'high') || (bias === 'short' && curveLocation === 'low')) {
-        S_conviction = Math.max(0, S_conviction - 20);
-      }
+    // Manna SnD Calibrated Scoring:
+    // Reward Prime Edge (active daily range + trend aligned) and continuation zones;
+    // gently penalize dead-range days, sideways chop, or currently underperforming assets.
+    if (meta.prime_edge === true) {
+      S_conviction = Math.min(100, S_conviction + 8);
+    } else if (meta.low_range_warning === true) {
+      S_conviction = Math.max(0, S_conviction - 10);
+    }
+    if (formation === 'Drop-Base-Drop' || formation === 'Rally-Base-Rally') {
+      S_conviction = Math.min(100, S_conviction + 6);
+    } else if (formation === 'Drop-Base-Rally' || formation === 'Rally-Base-Drop') {
+      S_conviction = Math.max(0, S_conviction - 8);
+    }
+    if (trend15m === 'sideways') {
+      S_conviction = Math.max(0, S_conviction - 25);
+    }
+    if (meta.asset_perf_status === 'underperforming') {
+      S_conviction = Math.max(0, S_conviction - 8);
+    } else if (meta.asset_perf_status === 'strong' || meta.asset_perf_status === 'recovering') {
+      S_conviction = Math.min(100, S_conviction + 4);
     }
   } else {
     // Manna Elite (sentinel_v2) Factor Tuning:
@@ -194,12 +206,15 @@ export function calculateAssetMatrixItem(
     }
   }
 
-  // 3. Liquidity Sweep Validation (Weight: 15%)
+  // 3. Zone & Departure Quality (Weight: 15%)
+  // Note: Empirical Intraday audit proved raw volume liquidity_score was inverted on Manna SnD;
+  // for Manna SnD we score continuation departure + active ADR instead of raw tick volume.
   let rawLiquidity = setup.liquidity_score ?? 80;
   if (isMannaSnd) {
-    // Continuation zones (RBR/DBD) exhibit high institutional departure urgency
-    if (formation === 'Rally-Base-Rally' || formation === 'Drop-Base-Drop') {
-      rawLiquidity = Math.max(rawLiquidity, 95);
+    if (formation === 'Drop-Base-Drop' || formation === 'Rally-Base-Rally') {
+      rawLiquidity = meta.prime_edge === true ? 96 : 88;
+    } else {
+      rawLiquidity = meta.prime_edge === true ? 78 : 66;
     }
   } else {
     if (isIndexFutures && poiType === 'FVG') {
@@ -231,8 +246,13 @@ export function calculateAssetMatrixItem(
   }
 
   let timingKzScore = kz.score;
-  if (isForex && kz.name === 'asia') {
-    // Off-hours Asian chop penalty for European majors
+  if (isMannaSnd) {
+    // Calibrated to live Manna SnD session results while keeping all sessions active:
+    if (kz.name === 'ny_pm') timingKzScore = 95;
+    else if (kz.name === 'asia') timingKzScore = 90;
+    else if (kz.name === 'ny_am') timingKzScore = 82;
+    else if (kz.name === 'london') timingKzScore = 78;
+  } else if (isForex && kz.name === 'asia') {
     const isEuMajor = ['EUR/USD', 'GBP/USD', 'EUR/GBP', 'USD/CAD'].includes(instrument.toUpperCase());
     if (isEuMajor) timingKzScore = Math.min(timingKzScore, 50);
   }

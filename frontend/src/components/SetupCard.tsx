@@ -33,6 +33,12 @@ import { TelegramResendModal } from './TelegramResendModal';
 import { API_BASE } from '../config';
 import { useAuth } from '../context/AuthContext';
 import { useEdgeFinderSignalConfluence } from '../hooks/useEdgeFinder';
+import { useEdgeFinderBridgeAccess } from '../hooks/useEdgeFinderBridge';
+import {
+  copyTextWithFallback,
+  formatCleanTradeTicket,
+  formatTradingViewPineCode,
+} from '../utils/tradeTicketFormatter';
 
 interface SetupCardProps {
   setup: EdgeSetup;
@@ -46,6 +52,7 @@ interface SetupCardProps {
   onToggleCompare?: (setup: EdgeSetup) => void;
   isCoachPick?: boolean;
   onToggleCoachPick?: (setup: EdgeSetup) => void;
+  isHighlighted?: boolean;
   onSignalPublished?: () => void;
   onInvalidate?: (id: string) => void;
 }
@@ -62,12 +69,14 @@ export const SetupCard: React.FC<SetupCardProps> = ({
   onToggleCompare,
   isCoachPick = false,
   onToggleCoachPick,
+  isHighlighted = false,
   onSignalPublished,
   onInvalidate,
 }) => {
   const { isImpersonating, effectiveRole } = useAuth();
   const isSuperAdmin = effectiveRole === 'super_admin' && !isImpersonating;
   const isAdmin = effectiveRole === 'admin' || effectiveRole === 'super_admin';
+  const { canAccessBridge } = useEdgeFinderBridgeAccess();
   const {
     canAccessEdgeFinder,
     loading: edgeFinderLoading,
@@ -79,6 +88,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [edgeFinderExpanded, setEdgeFinderExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedTvPlot, setCopiedTvPlot] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [showChart, setShowChart] = useState(false);
   const [showTelegramResend, setShowTelegramResend] = useState(false);
@@ -212,11 +222,22 @@ export const SetupCard: React.FC<SetupCardProps> = ({
 
   const telegramId = formatTelegramTradeId(setup);
 
-  const handleCopy = () => {
-    const text = `Trade ID: ${telegramId}\n${setup.instrument} ${biasRaw.toUpperCase()}\nEntry: ${entryLow} - ${entryHigh}\nStop: ${stopVal}\nTP1: ${tp1Val} (${r1}R)${tp2Val ? `\nTP2: ${tp2Val} (${r2}R)` : ''}`;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    const text = formatCleanTradeTicket(setup);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const tvPineCode = formatTradingViewPineCode(setup);
+  const handleCopyTvPlot = async () => {
+    const ok = await copyTextWithFallback(tvPineCode);
+    if (ok) {
+      setCopiedTvPlot(true);
+      setTimeout(() => setCopiedTvPlot(false), 2000);
+    }
   };
 
   const signalSentTime = setup.created_at || setup.createdAt || setup.validatedAt;
@@ -282,11 +303,11 @@ export const SetupCard: React.FC<SetupCardProps> = ({
     strategyId === 'coach_live'
       ? 'COACH LIVE'
       : strategyId === 'manna_snd'
-        ? 'MANNA SND'
+        ? 'INTRADAY'
         : strategyId === 'manna_scalper'
-          ? 'MANNA SND · SCALP (15M · 5M)'
+          ? 'SCALP'
           : strategyId === 'manna_swing'
-            ? `MANNA SND · SWING (${cardHtfLabel} · ${cardLtfLabel})`
+            ? 'SWING'
             : 'MANNA ELITE V1.2';
 
   // Visual Trade Progress Ladder Calculation (0% Stop -> 33% Entry -> 70% TP1 -> 98% TP2)
@@ -323,7 +344,8 @@ export const SetupCard: React.FC<SetupCardProps> = ({
 
   return (
     <article
-      className={`setup-card glass-card state-${stateStr.toLowerCase()} strat-border-${(strategyId).toLowerCase()}${compareMode ? ' is-compare-selectable' : ''}${compareSlot ? ' is-compare-picked' : ''}${isCoachPick ? ' is-coach-pick' : ''}`}
+      id={`setup-card-${setup.id}`}
+      className={`setup-card glass-card state-${stateStr.toLowerCase()} strat-border-${(strategyId).toLowerCase()}${compareMode ? ' is-compare-selectable' : ''}${compareSlot ? ' is-compare-picked' : ''}${isCoachPick ? ' is-coach-pick' : ''}${isHighlighted ? ' is-edgefinder-highlighted' : ''}`}
     >
       {/* Tier 1: Symbol Header + Badges + Conviction */}
       <header className="sc-header">
@@ -696,6 +718,153 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         </div>
       )}
 
+      {/* Plain-English Quality, Dynamic Performance & Risk Badges */}
+      {(metaObj?.prime_edge ||
+        metaObj?.low_range_warning ||
+        metaObj?.scalp_tier === 'high_risk' ||
+        metaObj?.asset_perf_badge ||
+        metaObj?.session_perf_badge) && (
+        <div
+          className="sc-quality-badges font-mono"
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '6px 0 4px' }}
+        >
+          {metaObj?.prime_edge && (
+            <span
+              title="Active moving day (65%+ of normal daily range) and big-picture trend agrees with this trade"
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                background: 'rgba(16, 185, 129, 0.16)',
+                border: '1px solid rgba(16, 185, 129, 0.5)',
+                color: '#34d399'
+              }}
+            >
+              ★ PRIME EDGE{typeof metaObj.edge_adr_pct === 'number' ? ` · ${Math.round(metaObj.edge_adr_pct)}% Day Move` : ''}
+            </span>
+          )}
+          {metaObj?.low_range_warning && (
+            <span
+              title="This pair has moved less than 35% of its normal daily range so far — quiet days have lower win rates"
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                background: 'rgba(245, 158, 11, 0.14)',
+                border: '1px solid rgba(245, 158, 11, 0.45)',
+                color: '#fbbf24'
+              }}
+            >
+              ⏳ QUIET DAY ({typeof metaObj.edge_adr_pct === 'number' ? `${Math.round(metaObj.edge_adr_pct)}%` : '<35%'} Move)
+            </span>
+          )}
+          {metaObj?.scalp_tier === 'high_risk' && (
+            <span
+              title={metaObj.scalp_tier_reason || 'Reversal scalp without strong daily movement — lower conviction score'}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                background: 'rgba(239, 68, 68, 0.14)',
+                border: '1px solid rgba(239, 68, 68, 0.45)',
+                color: '#f87171'
+              }}
+            >
+              ⚠ HIGH-RISK SCALP
+            </span>
+          )}
+          {metaObj?.asset_perf_badge && metaObj?.asset_perf_status === 'underperforming' && (
+            <span
+              title={metaObj.asset_perf_detail || 'This asset has been in a recent slump — still live, use extra care'}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                background: 'rgba(245, 158, 11, 0.14)',
+                border: '1px solid rgba(245, 158, 11, 0.45)',
+                color: '#fbbf24'
+              }}
+            >
+              ⚠ {metaObj.asset_perf_badge}
+            </span>
+          )}
+          {metaObj?.asset_perf_badge && metaObj?.asset_perf_status === 'recovering' && (
+            <span
+              title={metaObj.asset_perf_detail || 'Recent trades turned positive again'}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                background: 'rgba(56, 189, 248, 0.16)',
+                border: '1px solid rgba(56, 189, 248, 0.5)',
+                color: '#38bdf8'
+              }}
+            >
+              ↗ {metaObj.asset_perf_badge}
+            </span>
+          )}
+          {metaObj?.asset_perf_badge && metaObj?.asset_perf_status === 'strong' && (
+            <span
+              title={metaObj.asset_perf_detail || 'Strong winning streak over recent trades'}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '999px',
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                background: 'rgba(16, 185, 129, 0.14)',
+                border: '1px solid rgba(16, 185, 129, 0.4)',
+                color: '#34d399'
+              }}
+            >
+              🔥 {metaObj.asset_perf_badge}
+            </span>
+          )}
+          {metaObj?.session_perf_badge &&
+            (metaObj?.session_perf_status === 'underperforming' || metaObj?.session_perf_status === 'recovering') && (
+              <span
+                title={metaObj.session_perf_detail || 'Rolling 20-day session tracker — all sessions stay live'}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: '999px',
+                  fontSize: '0.66rem',
+                  fontWeight: 600,
+                  background:
+                    metaObj.session_perf_status === 'recovering'
+                      ? 'rgba(56, 189, 248, 0.12)'
+                      : 'rgba(148, 163, 184, 0.14)',
+                  border:
+                    metaObj.session_perf_status === 'recovering'
+                      ? '1px solid rgba(56, 189, 248, 0.4)'
+                      : '1px solid rgba(148, 163, 184, 0.35)',
+                  color: metaObj.session_perf_status === 'recovering' ? '#7dd3fc' : '#cbd5e1'
+                }}
+              >
+                {metaObj.session_perf_badge}
+              </span>
+            )}
+        </div>
+      )}
+
+      {metaObj?.macro_bias_flipped && (
+        <div
+          className="sc-inline-alert is-gold font-mono animate-fade-in"
+          style={{
+            background: 'rgba(239, 68, 68, 0.14)',
+            borderColor: 'rgba(239, 68, 68, 0.5)',
+            color: '#fca5a5'
+          }}
+        >
+          <strong>⚠ Trend Flipped Against Open Trade: </strong>
+          {metaObj.macro_bias_flip_note ||
+            'Big-picture market direction turned against this open trade. Consider protecting your stop.'}
+        </div>
+      )}
+
       {setup.opposing_strategy_warning && (
         <div className="sc-inline-alert is-gold font-mono animate-fade-in">
           {setup.opposing_strategy_warning}
@@ -765,6 +934,26 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         <button type="button" className="btn-action btn-copy" onClick={handleCopy}>
           {copied ? 'Copied ✓' : 'Copy'}
         </button>
+        {canAccessBridge && (
+          <span className="sc-tvplot-group">
+            <button
+              type="button"
+              className={`btn-action btn-tvplot${copiedTvPlot ? ' is-copied' : ''}`}
+              onClick={handleCopyTvPlot}
+              title="Copy 1-line code to auto-plot Entry, Stop Loss, TP1 & TP2 on TradingView"
+            >
+              {copiedTvPlot ? 'TV Copied ✓' : 'TV Plot'}
+            </button>
+            <Link
+              to={`/tradingview-setup?code=${encodeURIComponent(tvPineCode)}`}
+              className="btn-action btn-tvplot-help"
+              aria-label="How to install and use TradingView Auto-Plot Pine Script"
+              title="How to install & use TradingView Auto-Plot levels"
+            >
+              ?
+            </Link>
+          </span>
+        )}
         {onToggleTag && (
           <button
             type="button"

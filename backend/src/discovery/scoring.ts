@@ -171,94 +171,193 @@ export interface MannaSndConvictionParams {
     candles15m?: Candle[];
     opposingZoneDistal?: number;
     now?: Date;
+    tradingStyle?: 'SCALP' | 'INTRADAY' | 'SWING';
+    trendStepMargin?: number;
+    edgeAdrPct?: number | null;
+    edgeTrendAligned?: boolean | null;
+    edgeStyleScore?: number | null;
+    assetPerfState?: 'strong' | 'normal' | 'underperforming' | 'recovering' | null;
+}
+
+export interface SignalEdgeQualityTags {
+    prime_edge: boolean;
+    low_range_warning: boolean;
+    edge_adr_pct: number | null;
+    edge_trend_aligned: boolean | null;
+    edge_style_score: number | null;
+    scalp_tier: 'standard' | 'high_risk';
+    scalp_tier_reason: string | null;
+}
+
+export function isContinuationFormation(formation?: string | null): boolean {
+    const f = String(formation || '').toLowerCase();
+    return f.includes('drop-base-drop') || f.includes('rally-base-rally');
+}
+
+export function isReversalFormation(formation?: string | null): boolean {
+    const f = String(formation || '').toLowerCase();
+    return f.includes('drop-base-rally') || f.includes('rally-base-drop');
 }
 
 /**
- * Institutional Conviction Scoring specifically engineered for Manna SnD (Curve-Trend-Zone).
- * Calibrated against empirical trade outcomes to eliminate inverted ranking on Forex.
+ * Evaluates Prime Edge (active daily range + trend aligned), Low-Range Warning (dead day),
+ * and Scalp Tier (High-Risk Scalps for weak reversal zones without strong Edge Finder backing).
+ */
+export function evaluateSignalEdgeQualityTags(params: {
+    tradingStyle: 'SCALP' | 'INTRADAY' | 'SWING';
+    bias: string;
+    formation?: string | null;
+    adrPct?: number | null;
+    trendScore?: number | null;
+    styleScore?: number | null;
+}): SignalEdgeQualityTags {
+    const dirSign = String(params.bias || 'long').toLowerCase() === 'short' ? -1 : 1;
+    const adr = typeof params.adrPct === 'number' && Number.isFinite(params.adrPct) ? Number(params.adrPct.toFixed(1)) : null;
+    const dirTrend = typeof params.trendScore === 'number' && Number.isFinite(params.trendScore) ? params.trendScore * dirSign : null;
+    const dirStyle = typeof params.styleScore === 'number' && Number.isFinite(params.styleScore) ? Number((params.styleScore * dirSign).toFixed(2)) : null;
+    const trendAligned = dirTrend !== null ? dirTrend > 0 : null;
+
+    const prime_edge = Boolean(adr !== null && adr >= 65 && trendAligned === true);
+    const low_range_warning = Boolean(adr !== null && adr < 35);
+
+    let scalp_tier: 'standard' | 'high_risk' = 'standard';
+    let scalp_tier_reason: string | null = null;
+
+    if (params.tradingStyle === 'SCALP' && isReversalFormation(params.formation)) {
+        const hasStrongBacking = adr !== null && adr >= 55 && dirStyle !== null && dirStyle >= 4.0;
+        if (!hasStrongBacking) {
+            scalp_tier = 'high_risk';
+            scalp_tier_reason =
+                'Reversal scalp without strong daily movement (ADR 55%+) and strong Scalp score (4.0+) — placed in High-Risk Scalps.';
+        }
+    }
+
+    return {
+        prime_edge,
+        low_range_warning,
+        edge_adr_pct: adr,
+        edge_trend_aligned: trendAligned,
+        edge_style_score: dirStyle,
+        scalp_tier,
+        scalp_tier_reason
+    };
+}
+
+/**
+ * Reweighted 100-Point Conviction Score calibrated directly to live Manna Edge Finder Pro outcomes.
+ * Weights (total 100%):
+ *  - 30% Edge Finder Alignment & Active Daily Range (ADR >= 65% + Trend Aligned = top tier)
+ *  - 20% Zone Formation (Continuation DBD/RBR clearly above Reversal DBR/RBD)
+ *  - 15% Entry-Chart Trend Clarity (aligned trend with strong step lead)
+ *  - 15% Dynamic Asset Track Record (adapts automatically as assets heat up or cool off)
+ *  - 10% Curve Location (buy discount / sell premium)
+ *  - 10% Session Context (all sessions stay live — zero London or NY blocks)
  */
 export function computeMannaSndConvictionScore(params: MannaSndConvictionParams): number {
-    const { curveLocation, bias, instrument, market, hourET, formation } = params;
+    const {
+        curveLocation,
+        trend15m,
+        bias,
+        instrument,
+        market,
+        hourET,
+        formation,
+        tradingStyle = 'INTRADAY',
+        trendStepMargin,
+        edgeAdrPct,
+        edgeTrendAligned,
+        edgeStyleScore,
+        assetPerfState
+    } = params;
     const isForex = market === 'forex';
 
-    // 1. Curve Location (25% weight): Buying at Curve Low (Discount) or Selling at Curve High (Premium)
-    let curveScore = 0.85;
+    // 1. Edge Finder Alignment & Active Daily Range (30% weight)
+    let edgeScore = 0.80;
+    const styleThreshold = tradingStyle === 'SWING' ? 1.5 : 4.0;
+    const hasAdr = typeof edgeAdrPct === 'number' && Number.isFinite(edgeAdrPct);
+    const hasStyle = typeof edgeStyleScore === 'number' && Number.isFinite(edgeStyleScore);
+    if (hasAdr && edgeAdrPct! >= 65 && edgeTrendAligned === true) {
+        edgeScore = 0.98; // Prime Edge: active moving day + trend agrees
+    } else if (hasAdr && edgeAdrPct! < 35) {
+        edgeScore = 0.62; // Quiet/dead market day (<35% daily range)
+    } else if (hasStyle && edgeStyleScore! >= styleThreshold && edgeTrendAligned !== false) {
+        edgeScore = 0.90;
+    } else if (edgeTrendAligned === true) {
+        edgeScore = 0.85;
+    } else if (edgeTrendAligned === false || (hasStyle && edgeStyleScore! < 0)) {
+        edgeScore = 0.60;
+    }
+
+    // 2. Zone Formation — Continuation vs. Reversal (20% weight)
+    let formationScore = 0.80;
+    if (formation === 'Drop-Base-Drop') {
+        formationScore = 0.97;
+    } else if (formation === 'Rally-Base-Rally') {
+        formationScore = 0.93;
+    } else if (isReversalFormation(formation)) {
+        // Reversal zones lost -46R overall; keep visible with a clearly lower score
+        formationScore = tradingStyle === 'SCALP' ? 0.64 : 0.70;
+    }
+
+    // 3. Entry-Chart Trend Clarity (15% weight)
+    const trendMatches = (bias === 'long' && trend15m === 'up') || (bias === 'short' && trend15m === 'down');
+    let trendScore = 0.75;
+    if (trend15m === 'sideways') {
+        trendScore = 0.48;
+    } else if (trendMatches) {
+        const margin = typeof trendStepMargin === 'number' ? trendStepMargin : 2;
+        trendScore = margin >= 4 ? 0.96 : 0.89;
+    } else {
+        trendScore = 0.66;
+    }
+
+    // 4. Dynamic Asset Track Record (15% weight — adapts automatically, never blocks any asset)
+    let assetScore = isForex ? 0.86 : 0.80;
+    if (assetPerfState === 'strong') {
+        assetScore = 0.96;
+    } else if (assetPerfState === 'recovering') {
+        assetScore = 0.88; // Rebounding automatically as asset performs again
+    } else if (assetPerfState === 'underperforming') {
+        assetScore = 0.64; // Lower conviction while in a slump
+    } else if (isForex) {
+        // Fallback baseline until enough rolling trades accumulate
+        const upper = instrument.toUpperCase();
+        if (['AUD/USD', 'EUR/JPY', 'EUR/USD', 'USD/JPY', 'GBP/USD'].includes(upper)) assetScore = 0.89;
+        else if (['EUR/GBP', 'GBP/JPY'].includes(upper)) assetScore = 0.76;
+    } else {
+        const upper = instrument.toUpperCase();
+        if (['SI', 'CL', 'ZN'].includes(upper)) assetScore = 0.84;
+    }
+
+    // 5. Curve Location (10% weight)
+    let curveScore = 0.82;
     if ((bias === 'long' && curveLocation === 'low') || (bias === 'short' && curveLocation === 'high')) {
-        curveScore = 0.96;
+        curveScore = 0.93;
     } else if (curveLocation === 'middle') {
-        curveScore = 0.75;
+        curveScore = 0.82;
     } else {
-        curveScore = 0.60;
+        curveScore = 0.72;
     }
 
-    // 2. Session / Killzone Alignment (20% weight):
-    let sessionScore = 0.85;
-    if (isForex) {
-        const isEuMajor = ['EUR/USD', 'GBP/USD', 'EUR/GBP', 'USD/CAD'].includes(instrument);
-        // London Peak (02:00-05:00 ET / 07:00-10:00 UTC)
-        if (hourET >= 2 && hourET <= 5) {
-            sessionScore = 0.98;
-        } else if (hourET >= 8 && hourET <= 11) {
-            // NY AM
-            sessionScore = 0.94;
-        } else if (hourET >= 12 && hourET <= 16) {
-            // NY PM
-            sessionScore = 0.88;
-        } else {
-            // Asian / Overnight (00:00-06:00 UTC)
-            sessionScore = isEuMajor ? 0.60 : 0.82;
-        }
+    // 6. Session Context (10% weight — London & NY stay 100% live, gentle calibration only)
+    let sessionScore = 0.84;
+    if (hourET >= 12 && hourET <= 16) {
+        sessionScore = 0.95; // NY Afternoon
+    } else if (hourET >= 18 || hourET <= 1) {
+        sessionScore = 0.90; // Asia
+    } else if (hourET >= 8 && hourET <= 11) {
+        sessionScore = 0.82; // NY Morning
     } else {
-        // Futures
-        if (hourET === 2 || hourET === 8 || hourET === 13) sessionScore = 0.98;
-        else if ((hourET >= 3 && hourET < 5) || (hourET >= 9 && hourET < 11)) sessionScore = 0.90;
-        else sessionScore = 0.75;
+        sessionScore = 0.78; // London
     }
 
-    // 3. Instrument Baseline Edge (20% weight):
-    let pairScore = 0.85;
-    if (isForex) {
-        if (instrument === 'AUD/USD') pairScore = 0.95;
-        else if (instrument === 'EUR/USD') pairScore = 0.90;
-        else if (instrument === 'USD/JPY') pairScore = 0.88;
-        else if (instrument === 'EUR/GBP') pairScore = 0.84;
-        else if (instrument === 'USD/CAD') pairScore = 0.82;
-        else if (instrument === 'GBP/USD') pairScore = 0.80;
-        else if (instrument === 'GBP/JPY') pairScore = 0.75;
-        else if (instrument === 'EUR/JPY') pairScore = 0.65;
-    } else {
-        pairScore = 0.90;
-    }
-
-    // 4. Zone Formation / Departure Velocity (15% weight):
-    // RBR / DBD represent continuation imbalances with higher institutional urgency
-    let departureScore = 0.88;
-    if (formation === 'Rally-Base-Rally' || formation === 'Drop-Base-Drop') {
-        departureScore = 0.94;
-    } else if (formation === 'Drop-Base-Rally' || formation === 'Rally-Base-Drop') {
-        departureScore = 0.88;
-    }
-
-    // 5. Runway to Target (15% weight)
-    const runwayScore = 0.90;
-
-    // 6. Trend Structure Factor (5% weight)
-    const structureScore = 0.85;
-
-    // Day of Week Modifier (based on institutional flow: Tuesdays chop, Fridays trend)
-    const day = params.dayOfWeek || (new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'America/New_York' }).format(params.now || new Date()));
-    let dayModifier = 0;
-    if (day === 'Tuesday') dayModifier = -0.05;
-    else if (day === 'Friday') dayModifier = +0.04;
-
-    const baseScore = 
-        (curveScore * 0.25) +
-        (sessionScore * 0.20) +
-        (pairScore * 0.20) +
-        (departureScore * 0.15) +
-        (runwayScore * 0.15) +
-        (structureScore * 0.05) +
-        dayModifier;
+    const baseScore =
+        (edgeScore * 0.30) +
+        (formationScore * 0.20) +
+        (trendScore * 0.15) +
+        (assetScore * 0.15) +
+        (curveScore * 0.10) +
+        (sessionScore * 0.10);
 
     const finalScore = baseScore * 100;
     return Number(Math.min(99.5, Math.max(60.0, finalScore)).toFixed(1));

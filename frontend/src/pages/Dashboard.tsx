@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import './Dashboard.css';
 import { DashboardHeader } from '../components/DashboardHeader';
 import { SetupCard } from '../components/SetupCard';
@@ -34,10 +34,20 @@ import { SessionScanCountdown } from '../components/SessionScanCountdown';
 import { ResearchBanner } from '../components/ResearchBanner';
 import { useTaggedSignals } from '../hooks/useTaggedSignals';
 import {
+  resolveEdgeFinderInstrument,
   useConfluenceAnalyticsAccess,
   useEdgeFinderAccess,
 } from '../hooks/useEdgeFinder';
+import {
+  type DeskSignalEntry,
+  useAllDeskSignals,
+  useEdgeFinderBridgeAccess,
+  useEdgeFinderWatchlist,
+} from '../hooks/useEdgeFinderBridge';
+import { EdgeFinderWatchlistStrip } from '../components/edge-finder/EdgeFinderWatchlistStrip';
 import { ConfluencePerformanceTracker } from '../components/edge-finder/ConfluencePerformanceTracker';
+import { ExpandableCalendar } from '../components/ExpandableCalendar';
+import { API_BASE } from '../config';
 import { useStrategies } from '../hooks/useAdmin';
 import { useRecordWall } from '../hooks/useRecordWall';
 import {
@@ -81,6 +91,17 @@ export const Dashboard: React.FC = () => {
   const { isTagged, toggleTag } = useTaggedSignals();
   const { canAccessEdgeFinder } = useEdgeFinderAccess();
   const { canAccessConfluenceAnalytics } = useConfluenceAnalyticsAccess();
+  const { canAccessBridge } = useEdgeFinderBridgeAccess();
+  const {
+    watchlist: efWatchlist,
+    removeAsset: removeEfWatchlistAsset,
+  } = useEdgeFinderWatchlist();
+  const {
+    signalsByEdgeSymbol: allDeskSignalsByEdgeSymbol,
+  } = useAllDeskSignals(canAccessEdgeFinder && canAccessBridge && efWatchlist.length > 0);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [efSymbolFilter, setEfSymbolFilter] = useState<string | null>(null);
+  const [highlightedSetupId, setHighlightedSetupId] = useState<string | null>(null);
   const { isAvailable: hasRecordWall, data: recordWallData } = useRecordWall();
   const [showConfluenceLab, setShowConfluenceLab] = useState(false);
   const { strategies: visibleStrategies } = useStrategies();
@@ -107,6 +128,99 @@ export const Dashboard: React.FC = () => {
   const [compareModalPair, setCompareModalPair] = useState<{ left: EdgeSetup; right: EdgeSetup } | null>(null);
   const [coachChartSetup, setCoachChartSetup] = useState<EdgeSetup | null>(null);
   const [liveBuilderSetup, setLiveBuilderSetup] = useState<EdgeSetup | null>(null);
+  const [clientCalendarVisible, setClientCalendarVisible] = useState<boolean>(false);
+  const [clientCalendarData, setClientCalendarData] = useState<{ outcomes: any[]; mtfOutcomes: any[] }>({
+    outcomes: [],
+    mtfOutcomes: []
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_BASE}/api/edge-finder/calendar-visibility`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.visibility) {
+          setClientCalendarVisible(Boolean(data.visibility.clients));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!clientCalendarVisible) return;
+    let cancelled = false;
+    Promise.all([
+      fetch(`${API_BASE}/api/admin/analytics?strategy_id=manna_snd`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${API_BASE}/api/mtf-signals/outcomes`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    ]).then(([an, mtf]) => {
+      if (cancelled) return;
+      setClientCalendarData({
+        outcomes: Array.isArray(an?.recentOutcomes) ? an.recentOutcomes : [],
+        mtfOutcomes: Array.isArray(mtf?.outcomes) ? mtf.outcomes : []
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientCalendarVisible]);
+
+  // Deep-link support from EdgeFinder Pro (?desk=scalp|intraday|swing&swingMode=...&highlight=<setupId>)
+  useEffect(() => {
+    const deskParam = searchParams.get('desk') as DashboardStyleTab | null;
+    const swingParam = searchParams.get('swingMode') as SwingPairMode | null;
+    const highlightParam = searchParams.get('highlight');
+    if (!deskParam && !swingParam && !highlightParam) return;
+
+    if (deskParam === 'scalp' || deskParam === 'intraday' || deskParam === 'swing') {
+      setStyleTab(deskParam);
+    }
+    if (swingParam === 'd1_h4' || swingParam === 'h4_h1') {
+      setSwingMode(swingParam);
+    }
+    if (highlightParam) {
+      setHighlightedSetupId(highlightParam);
+      setMarketFilter('all');
+      setStateFilter('all');
+      setBiasFilter('all');
+      setOrderTypeFilter('all');
+      setStrategyFilter('all');
+      setEfSymbolFilter(null);
+    }
+    const cleaned = new URLSearchParams(searchParams);
+    cleaned.delete('desk');
+    cleaned.delete('swingMode');
+    cleaned.delete('highlight');
+    setSearchParams(cleaned, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  // Smoothly scroll to & pulse highlighted setup card when available in DOM
+  useEffect(() => {
+    if (!highlightedSetupId) return;
+    const el = document.getElementById(`setup-card-${highlightedSetupId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const timer = window.setTimeout(() => setHighlightedSetupId(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedSetupId, styleTab, swingMode, setups.length, mtfDesk.setups.length]);
+
+  const handleSelectEfWatchlistSignal = useCallback((entry: DeskSignalEntry) => {
+    if (entry.desk !== styleTab) {
+      setStyleTab(entry.desk);
+    }
+    if (entry.desk === 'swing' && entry.swingMode && entry.swingMode !== swingMode) {
+      setSwingMode(entry.swingMode);
+    }
+    setMarketFilter('all');
+    setStateFilter('all');
+    setBiasFilter('all');
+    setOrderTypeFilter('all');
+    setStrategyFilter('all');
+    setEfSymbolFilter((prev) => (prev === entry.edgeFinderSymbol ? null : entry.edgeFinderSymbol));
+    setHighlightedSetupId(entry.setup.id);
+  }, [styleTab, swingMode]);
 
   // ── Persist filter changes to localStorage ───────────────────────────────
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -148,6 +262,11 @@ export const Dashboard: React.FC = () => {
     const entryLow = setup.entry_zone_low ?? setup.levels?.entryMin ?? 0;
     const entryHigh = setup.entry_zone_high ?? setup.levels?.entryMax ?? 0;
     const isInZone = Boolean(currentPrice && currentPrice >= entryLow && currentPrice <= entryHigh);
+
+    // 0. EdgeFinder Watchlist Ticker Strip Filter (when a ticker chip is selected)
+    if (efSymbolFilter) {
+      if (resolveEdgeFinderInstrument(setup.instrument) !== efSymbolFilter) return false;
+    }
 
     // 1. Market / Watchlist Filter
     if (marketFilter === 'watchlist') {
@@ -292,10 +411,11 @@ export const Dashboard: React.FC = () => {
     setOrderTypeFilter('all');
     setStrategyFilter('all');
     setSortBy('conviction');
+    setEfSymbolFilter(null);
     saveFilters({});
   };
 
-  const hasActiveFilter = marketFilter !== 'all' || stateFilter !== 'all' || biasFilter !== 'all' || orderTypeFilter !== 'all' || strategyFilter !== 'all' || sortBy !== 'conviction';
+  const hasActiveFilter = marketFilter !== 'all' || stateFilter !== 'all' || biasFilter !== 'all' || orderTypeFilter !== 'all' || strategyFilter !== 'all' || sortBy !== 'conviction' || efSymbolFilter !== null;
 
   return (
     <div className={`dashboard style-theme-${styleTab}`}>
@@ -570,6 +690,19 @@ export const Dashboard: React.FC = () => {
             )}
           </div>
         </section>
+
+        {/* EdgeFinder Pro Synced Watchlist Ticker Strip (Gated by Super Admin Rollout Toggle) */}
+        {!showMaintenanceLock && canAccessEdgeFinder && canAccessBridge && efWatchlist.length > 0 && (
+          <EdgeFinderWatchlistStrip
+            watchlist={efWatchlist}
+            signalsByEdgeSymbol={allDeskSignalsByEdgeSymbol}
+            activeStyleTab={styleTab}
+            selectedSymbolFilter={efSymbolFilter}
+            onSelectTickerSignal={handleSelectEfWatchlistSignal}
+            onToggleSymbolFilter={setEfSymbolFilter}
+            onRemoveTicker={removeEfWatchlistAsset}
+          />
+        )}
 
         {/* Collapsible Obsidian Command Filter Bar (Collapsed by Default) */}
         <section className={`filter-bar glass-card font-mono ${filtersExpanded ? 'is-expanded' : 'is-collapsed'}`} aria-label="Signal Filters">
@@ -901,8 +1034,24 @@ export const Dashboard: React.FC = () => {
               </div>
             )}
 
-            <div className="setups-grid">
-              {sortedSetups.map(setup => {
+            {(() => {
+              const isHighRiskScalp = (s: EdgeSetup): boolean => {
+                if (styleTab !== 'scalp') return false;
+                try {
+                  const m = typeof s.metadata === 'string' ? JSON.parse(s.metadata || '{}') : (s.metadata || {});
+                  return m?.scalp_tier === 'high_risk';
+                } catch {
+                  return false;
+                }
+              };
+              const topSectionSetups = styleTab === 'scalp'
+                ? sortedSetups.filter((s) => !isHighRiskScalp(s))
+                : sortedSetups;
+              const highRiskScalps = styleTab === 'scalp'
+                ? sortedSetups.filter((s) => isHighRiskScalp(s))
+                : [];
+
+              const renderCard = (setup: EdgeSetup) => {
                 const compareSlot =
                   compareIds[0] === setup.id ? 'A' : compareIds[1] === setup.id ? 'B' : null;
                 return (
@@ -919,13 +1068,82 @@ export const Dashboard: React.FC = () => {
                     onToggleCompare={handleToggleCompare}
                     isCoachPick={coachPicks.pickedSetupIds.has(setup.id)}
                     onToggleCoachPick={isAdmin ? coachPicks.toggleCoachPick : undefined}
+                    isHighlighted={highlightedSetupId === setup.id}
                     onSignalPublished={handleSignalPublished}
                     onInvalidate={styleTab === 'intraday' ? refetch : mtfDesk.refreshDesk}
                   />
                 );
-              })}
-            </div>
+              };
+
+              return (
+                <>
+                  {topSectionSetups.length > 0 && (
+                    <div className="setups-grid">
+                      {topSectionSetups.map(renderCard)}
+                    </div>
+                  )}
+
+                  {highRiskScalps.length > 0 && (
+                    <section
+                      className="high-risk-scalps-section"
+                      style={{
+                        marginTop: '28px',
+                        paddingTop: '18px',
+                        borderTop: '1px dashed rgba(248, 113, 113, 0.35)'
+                      }}
+                    >
+                      <div style={{ marginBottom: '12px' }}>
+                        <h3
+                          className="font-mono"
+                          style={{
+                            margin: 0,
+                            fontSize: '0.95rem',
+                            fontWeight: 800,
+                            color: '#fca5a5',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px'
+                          }}
+                        >
+                          <span>⚠ HIGH-RISK SCALPS</span>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: 'rgba(239, 68, 68, 0.16)',
+                              border: '1px solid rgba(239, 68, 68, 0.4)'
+                            }}
+                          >
+                            {highRiskScalps.length}
+                          </span>
+                        </h3>
+                        <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'rgba(226, 232, 240, 0.78)' }}>
+                          These are reversal scalps without strong daily movement yet. They stay visible here with a lower score—and if a stronger top-section scalp forms on the same pair, it automatically replaces these.
+                        </p>
+                      </div>
+                      <div className="setups-grid">
+                        {highRiskScalps.map(renderCard)}
+                      </div>
+                    </section>
+                  )}
+                </>
+              );
+            })()}
           </>
+        )}
+
+        {/* Simplified Client Performance Calendar — hidden by default until Super Admin turns it ON */}
+        {clientCalendarVisible && (
+          <div style={{ marginTop: '28px' }}>
+            <ExpandableCalendar
+              outcomes={clientCalendarData.outcomes}
+              mtfOutcomes={clientCalendarData.mtfOutcomes}
+              strategyFilter="manna_snd"
+              enableStyleToggle={true}
+              viewerMode="compact"
+            />
+          </div>
         )}
       </main>
 

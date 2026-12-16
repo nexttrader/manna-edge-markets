@@ -6,6 +6,7 @@ import { createLogger } from '../telemetry/logger';
 import * as queries from '../db/queries';
 import { buildEdgeFinderSnapshot, findEdgeFinderScorecard } from '../edge-finder/edge-finder-service';
 import { evaluateSignalCardConfluenceGate } from '../edge-finder/confluence-analytics';
+import { refreshDynamicPerformanceTracker } from '../analytics/dynamic-performance-tracker';
 
 const logger = createLogger('UnifiedDiscovery');
 
@@ -21,6 +22,9 @@ export async function discoverUnifiedSetups(
   bypassSessionFilter: boolean = false,
   onlyTargetInstruments?: string[]
 ): Promise<{ futures: CandidateSetup[]; forex: CandidateSetup[] }> {
+  if (process.env.NODE_ENV !== 'test') {
+    await refreshDynamicPerformanceTracker(false).catch(() => null);
+  }
   // 1. Single Source of Truth: Compute Unified Biases ONCE for all target instruments
   let allInstruments = marketScope === 'forex'
     ? [...FOREX_INSTRUMENTS]

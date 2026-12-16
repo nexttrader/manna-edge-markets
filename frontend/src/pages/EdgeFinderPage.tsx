@@ -28,6 +28,15 @@ import {
   useEdgeFinderData
 } from '../hooks/useEdgeFinder';
 import { ConfluencePerformanceTracker } from '../components/edge-finder/ConfluencePerformanceTracker';
+import { FloatingSignalCard } from '../components/edge-finder/FloatingSignalCard';
+import { SetupChartModal } from '../components/SetupChartModal';
+import {
+  useAllDeskSignals,
+  useEdgeFinderBridgeAccess,
+  useEdgeFinderWatchlist,
+} from '../hooks/useEdgeFinderBridge';
+import { prefetchSetupChart } from '../utils/chartDataCache';
+import type { EdgeSetup } from '../types';
 import './EdgeFinderPage.css';
 
 type WorkspaceTab =
@@ -45,6 +54,7 @@ type WorkspaceTab =
 
 type AssetFilterMode =
   | 'ALL'
+  | 'LIVE_SIGNALS'
   | 'FOREX'
   | 'FUTURES'
   | 'CRYPTO'
@@ -69,7 +79,6 @@ type SortKey =
 type CarrySortKey = 'instrument' | 'rateSpreadPct' | 'carryAtrRatio' | 'assetTotalScore';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const WATCHLIST_STORAGE_KEY = 'manna_edge_finder_watchlist_v1';
 
 const HORIZON_OPTIONS: Array<{
   id: TraderHorizon;
@@ -207,17 +216,6 @@ function seasonalityCellStyle(val: number, isWinRate: boolean): React.CSSPropert
   return { background: 'var(--ef-surface-chip, rgba(255, 255, 255, 0.04))', color: 'var(--ef-text-secondary, #cfc5e8)' };
 }
 
-function loadWatchlist(): string[] {
-  try {
-    const raw = localStorage.getItem(WATCHLIST_STORAGE_KEY);
-    if (!raw) return ['EUR/USD', 'GC', 'NQ'];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : ['EUR/USD', 'GC', 'NQ'];
-  } catch {
-    return ['EUR/USD', 'GC', 'NQ'];
-  }
-}
-
 export const EdgeFinderPage: React.FC = () => {
   const {
     isSuperAdmin,
@@ -228,6 +226,21 @@ export const EdgeFinderPage: React.FC = () => {
     updateRollout
   } = useEdgeFinderAccess();
   const { canAccessConfluenceAnalytics } = useConfluenceAnalyticsAccess();
+  const {
+    canAccessBridge,
+    rollout: bridgeRollout,
+    updatingRollout: updatingBridgeRollout,
+    updateRollout: updateBridgeRollout,
+  } = useEdgeFinderBridgeAccess();
+  const {
+    watchlist,
+    toggleAsset: toggleWatchlistAsset,
+    isWatchlisted
+  } = useEdgeFinderWatchlist();
+  const {
+    allLiveSetups,
+    signalsByEdgeSymbol
+  } = useAllDeskSignals(canAccessBridge);
 
   const visibleTabs = useMemo(
     () => TAB_ITEMS.filter((t) => t.id !== 'confluence_perf' || canAccessConfluenceAnalytics),
@@ -259,7 +272,8 @@ export const EdgeFinderPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortKey, setSortKey] = useState<SortKey>('totalScore');
   const [sortDir, setSortDir] = useState<'ascending' | 'descending'>('descending');
-  const [watchlist, setWatchlist] = useState<string[]>(loadWatchlist);
+  const [floatingSignalAsset, setFloatingSignalAsset] = useState<{ symbol: string; setupId?: string } | null>(null);
+  const [chartModalSetup, setChartModalSetup] = useState<EdgeSetup | null>(null);
   const [seasonalityMetric, setSeasonalityMetric] = useState<'return' | 'winRate'>('return');
   const [showCorrelations, setShowCorrelations] = useState<boolean>(false);
   const [carrySortKey, setCarrySortKey] = useState<CarrySortKey>('carryAtrRatio');
@@ -291,19 +305,23 @@ export const EdgeFinderPage: React.FC = () => {
     setActiveKbTopicId(topicId);
   };
 
-  const toggleWatchlist = (instrument: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setWatchlist((prev) => {
-      const next = prev.includes(instrument)
-        ? prev.filter((item) => item !== instrument)
-        : [...prev, instrument];
-      try {
-        localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage quota errors
-      }
-      return next;
-    });
+  const toggleWatchlist = (instrument: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    toggleWatchlistAsset(instrument);
+  };
+
+  const handleOpenFloatingSignal = (edgeSymbol: string, setupId?: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const matches = signalsByEdgeSymbol.get(edgeSymbol);
+    if (!matches || matches.length === 0) return;
+    setSelectedSymbol(edgeSymbol);
+    setFloatingSignalAsset({ symbol: edgeSymbol, setupId: setupId || matches[0].setup.id });
+    prefetchSetupChart(matches[0].setup);
+  };
+
+  const handleOpenLiveChart = (setup: EdgeSetup) => {
+    prefetchSetupChart(setup);
+    setChartModalSetup(setup);
   };
 
   const handleCarrySort = (key: CarrySortKey) => {
@@ -350,6 +368,20 @@ export const EdgeFinderPage: React.FC = () => {
     }
   };
 
+  const handleToggleBridgeRollout = async (field: 'visibleToAdmins' | 'visibleToTraders') => {
+    try {
+      const nextVal = !bridgeRollout[field];
+      const updated = await updateBridgeRollout({ [field]: nextVal });
+      const label = field === 'visibleToAdmins' ? 'Admins' : 'All Clients';
+      setBannerNotice(
+        `Signal Bridge, Watchlist Strip & TradingView Auto-Plot are now ${updated[field] ? 'ENABLED' : 'LOCKED'} for ${label}.`
+      );
+      window.setTimeout(() => setBannerNotice(null), 4500);
+    } catch (err: any) {
+      setBannerNotice(err?.message || 'Signal Bridge rollout update failed.');
+    }
+  };
+
   const handleSelectAssetForDeepDive = (instrument: string) => {
     setSelectedSymbol(instrument);
     setActiveTab('scorecard');
@@ -362,6 +394,8 @@ export const EdgeFinderPage: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     const list = scorecards.filter((sc) => {
       const hScore = getHorizonProfile(sc, selectedHorizon).score;
+      const liveMatches = signalsByEdgeSymbol.get(resolveEdgeFinderInstrument(sc.instrument)) || [];
+      if (filterMode === 'LIVE_SIGNALS' && liveMatches.length === 0) return false;
       if (filterMode === 'FOREX' && sc.assetClass !== 'forex') return false;
       if (filterMode === 'FUTURES' && sc.assetClass !== 'futures') return false;
       if (filterMode === 'CRYPTO' && sc.assetClass !== 'crypto' && sc.category !== 'Crypto') return false;
@@ -369,7 +403,7 @@ export const EdgeFinderPage: React.FC = () => {
       if (filterMode === 'EXTREME_COT' && sc.cot.extremeFlag === 'NONE') return false;
       if (filterMode === 'ALIGNED' && sc.killzoneAlignment.alignmentStatus !== 'ALIGNED') return false;
       if (filterMode === 'STRONG' && Math.abs(hScore) < 5) return false;
-      if (filterMode === 'WATCHLIST' && !watchlist.includes(sc.instrument)) return false;
+      if (filterMode === 'WATCHLIST' && !isWatchlisted(sc.instrument)) return false;
       if (q) {
         const hay = `${sc.instrument} ${sc.displayName} ${sc.category} ${sc.assetClass}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -390,7 +424,7 @@ export const EdgeFinderPage: React.FC = () => {
       }
       return sortDir === 'ascending' ? cmp : -cmp;
     });
-  }, [scorecards, filterMode, searchQuery, sortKey, sortDir, watchlist, selectedHorizon]);
+  }, [scorecards, filterMode, searchQuery, sortKey, sortDir, isWatchlisted, selectedHorizon, signalsByEdgeSymbol]);
 
   const sortedCarryTrades = useMemo(() => {
     const list = (snapshot?.carryTrades || []).filter((ct) => {
@@ -448,6 +482,13 @@ export const EdgeFinderPage: React.FC = () => {
   const forexCount = useMemo(() => scorecards.filter((s) => s.assetClass === 'forex').length, [scorecards]);
   const futuresCount = useMemo(() => scorecards.filter((s) => s.assetClass === 'futures').length, [scorecards]);
   const cryptoCount = useMemo(() => scorecards.filter((s) => s.assetClass === 'crypto').length, [scorecards]);
+  const liveSignalsAssetCount = useMemo(
+    () =>
+      scorecards.filter(
+        (s) => (signalsByEdgeSymbol.get(resolveEdgeFinderInstrument(s.instrument))?.length || 0) > 0
+      ).length,
+    [scorecards, signalsByEdgeSymbol]
+  );
   const tfAlignedCount = useMemo(() => scorecards.filter((s) => s.timeframeConfluence?.allAligned).length, [scorecards]);
 
   const alignedCount = useMemo(
@@ -590,6 +631,28 @@ export const EdgeFinderPage: React.FC = () => {
               >
                 <span className="ef-toggle-dot" />
                 All Clients Access: {rollout.visibleToTraders ? 'ON' : 'OFF'}
+              </button>
+
+              <button
+                type="button"
+                className={`ef-toggle-pill ${bridgeRollout.visibleToAdmins ? 'is-on' : ''}`}
+                onClick={() => handleToggleBridgeRollout('visibleToAdmins')}
+                disabled={updatingBridgeRollout}
+                title="Toggle Floating Signal Cards, Dashboard Watchlist Strip, TradingView Auto-Plot & Setup Guide for Admins"
+              >
+                <span className="ef-toggle-dot" />
+                Signal Bridge + TV Plot (Admins): {bridgeRollout.visibleToAdmins ? 'ON' : 'OFF'}
+              </button>
+
+              <button
+                type="button"
+                className={`ef-toggle-pill ${bridgeRollout.visibleToTraders ? 'is-on' : ''}`}
+                onClick={() => handleToggleBridgeRollout('visibleToTraders')}
+                disabled={updatingBridgeRollout}
+                title="Toggle Floating Signal Cards, Dashboard Watchlist Strip, TradingView Auto-Plot & Setup Guide for All Clients"
+              >
+                <span className="ef-toggle-dot" />
+                Signal Bridge + TV Plot (Clients): {bridgeRollout.visibleToTraders ? 'ON' : 'OFF'}
               </button>
             </div>
           </section>
@@ -1038,6 +1101,7 @@ export const EdgeFinderPage: React.FC = () => {
                         {(
                           [
                             ['ALL', `All (${scorecards.length})`],
+                            ...(canAccessBridge ? ([['LIVE_SIGNALS', `⚡ Live Signals (${liveSignalsAssetCount})`]] as Array<[AssetFilterMode, string]>) : []),
                             ['FOREX', `Forex (${forexCount})`],
                             ['FUTURES', `Futures (${futuresCount})`],
                             ['CRYPTO', `Crypto (${cryptoCount})`],
@@ -1175,12 +1239,17 @@ export const EdgeFinderPage: React.FC = () => {
                         </thead>
                         <tbody>
                           {filteredScorecards.map((sc) => {
-                            const isStarred = watchlist.includes(sc.instrument);
+                            const isStarred = isWatchlisted(sc.instrument);
                             const isSelected = activeScorecard?.instrument === sc.instrument;
                             const hp = getHorizonProfile(sc, selectedHorizon);
                             const scalp = getHorizonProfile(sc, 'SCALP');
                             const intra = getHorizonProfile(sc, 'INTRADAY');
                             const swing = getHorizonProfile(sc, 'SWING');
+                            const canonicalSym = resolveEdgeFinderInstrument(sc.instrument);
+                            const liveSignals = canAccessBridge ? (signalsByEdgeSymbol.get(canonicalSym) || []) : [];
+                            const uniqueDesks = Array.from(new Set(liveSignals.map((s) => s.deskShort)));
+                            const primaryLive = liveSignals[0] || null;
+                            const primaryLiveLong = primaryLive ? (primaryLive.setup.bias || 'long').toLowerCase() === 'long' : true;
                             return (
                               <tr
                                 key={sc.instrument}
@@ -1193,7 +1262,16 @@ export const EdgeFinderPage: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={(e) => toggleWatchlist(sc.instrument, e)}
-                                      aria-label={isStarred ? `Remove ${sc.instrument} from watchlist` : `Add ${sc.instrument} to watchlist`}
+                                      aria-label={
+                                        isStarred
+                                          ? `Remove ${sc.instrument} from EdgeFinder & Dashboard watchlist`
+                                          : `Pin ${sc.instrument} to EdgeFinder & Dashboard watchlist`
+                                      }
+                                      title={
+                                        isStarred
+                                          ? 'Pinned to your Dashboard Signal Radar — click to remove'
+                                          : 'Pin to Watchlist (also appears in a ticker line on your Dashboard front page)'
+                                      }
                                       style={{
                                         background: 'transparent',
                                         border: 'none',
@@ -1206,7 +1284,20 @@ export const EdgeFinderPage: React.FC = () => {
                                       {isStarred ? '★' : '☆'}
                                     </button>
                                     <div>
-                                      <div style={{ fontWeight: 700, color: 'var(--ef-text-primary, #ffffff)' }}>{sc.instrument}</div>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <span style={{ fontWeight: 700, color: 'var(--ef-text-primary, #ffffff)' }}>{sc.instrument}</span>
+                                        {liveSignals.length > 0 && (
+                                          <button
+                                            type="button"
+                                            className={`ef-live-sig-badge ${primaryLiveLong ? 'is-long' : 'is-short'}`}
+                                            onClick={(e) => handleOpenFloatingSignal(canonicalSym, primaryLive?.setup.id, e)}
+                                            title={`Open floating signal card for ${sc.instrument} (${uniqueDesks.join(' / ')})`}
+                                          >
+                                            <span className="ef-live-sig-dot" aria-hidden="true" />
+                                            <span>{uniqueDesks.join('·')}</span>
+                                          </button>
+                                        )}
+                                      </div>
                                       <div style={{ fontSize: '0.68rem', color: 'var(--ef-text-subtle, #9f91c2)', fontWeight: 400 }}>
                                         {sc.category}
                                       </div>
@@ -1275,19 +1366,31 @@ export const EdgeFinderPage: React.FC = () => {
                                   </span>
                                 </td>
                                 <td>
-                                  <span
-                                    className={`ef-kz-pill ${
-                                      sc.killzoneAlignment.alignmentStatus === 'ALIGNED'
-                                        ? 'ef-kz-aligned'
-                                        : sc.killzoneAlignment.alignmentStatus === 'CONFLICT'
-                                          ? 'ef-kz-conflict'
-                                          : 'ef-kz-standby'
-                                    }`}
-                                  >
-                                    {sc.killzoneAlignment.activeSetupCount > 0
-                                      ? `${sc.killzoneAlignment.direction} · ${sc.killzoneAlignment.killzone}`
-                                      : sc.seasonality.bestKillzone}
-                                  </span>
+                                  {liveSignals.length > 0 && primaryLive ? (
+                                    <button
+                                      type="button"
+                                      className={`ef-kz-live-trigger ${primaryLiveLong ? 'is-long' : 'is-short'}`}
+                                      onClick={(e) => handleOpenFloatingSignal(canonicalSym, primaryLive.setup.id, e)}
+                                      title={`Open floating signal levels for ${sc.instrument} (${liveSignals.map((x) => x.deskLabel).join(', ')})`}
+                                    >
+                                      <span>⚡ {primaryLiveLong ? 'LONG' : 'SHORT'}</span>
+                                      <span className="ef-kz-live-desks">{uniqueDesks.join('/')}</span>
+                                    </button>
+                                  ) : (
+                                    <span
+                                      className={`ef-kz-pill ${
+                                        sc.killzoneAlignment.alignmentStatus === 'ALIGNED'
+                                          ? 'ef-kz-aligned'
+                                          : sc.killzoneAlignment.alignmentStatus === 'CONFLICT'
+                                            ? 'ef-kz-conflict'
+                                            : 'ef-kz-standby'
+                                      }`}
+                                    >
+                                      {sc.killzoneAlignment.activeSetupCount > 0
+                                        ? `${sc.killzoneAlignment.direction} · ${sc.killzoneAlignment.killzone}`
+                                        : sc.seasonality.bestKillzone}
+                                    </span>
+                                  )}
                                 </td>
                                 <td>
                                   <span className={biasBadgeClass(hp.biasLabel)}>{hp.biasLabel}</span>
@@ -1303,6 +1406,9 @@ export const EdgeFinderPage: React.FC = () => {
                   {/* Right 38%: Pinned Asset Scorecard Quick Inspector */}
                   {activeScorecard && (() => {
                     const inspHp = getHorizonProfile(activeScorecard, selectedHorizon);
+                    const inspCanonical = resolveEdgeFinderInstrument(activeScorecard.instrument);
+                    const inspLiveSignals = canAccessBridge ? (signalsByEdgeSymbol.get(inspCanonical) || []) : [];
+                    const inspStarred = isWatchlisted(activeScorecard.instrument);
                     return (
                       <aside className="ef-card ef-pinned-inspector" aria-label={`${activeScorecard.instrument} Pinned Scorecard Inspector`}>
                         <div className="ef-card-header" style={{ marginBottom: 0 }}>
@@ -1321,15 +1427,58 @@ export const EdgeFinderPage: React.FC = () => {
                               · {inspHp.label}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            className="ef-btn ef-btn-gold"
-                            style={{ padding: '5px 10px', fontSize: '0.72rem' }}
-                            onClick={() => handleSelectAssetForDeepDive(activeScorecard.instrument)}
-                          >
-                            Deep-Dive →
-                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            {canAccessBridge && (
+                              <button
+                                type="button"
+                                className={`ef-btn ${inspStarred ? 'ef-btn-gold' : ''}`}
+                                style={{ padding: '5px 9px', fontSize: '0.72rem' }}
+                                onClick={(e) => toggleWatchlist(activeScorecard.instrument, e)}
+                                title={inspStarred ? 'Pinned to Dashboard front-page watchlist' : 'Pin asset to Dashboard front-page watchlist'}
+                              >
+                                {inspStarred ? '★ Watchlist' : '☆ Watch'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="ef-btn ef-btn-gold"
+                              style={{ padding: '5px 10px', fontSize: '0.72rem' }}
+                              onClick={() => handleSelectAssetForDeepDive(activeScorecard.instrument)}
+                            >
+                              Deep-Dive →
+                            </button>
+                          </div>
                         </div>
+
+                        {inspLiveSignals.length > 0 && (
+                          <div className="ef-inspector-live-strip">
+                            <div className="ef-inspector-live-info">
+                              <span className="ef-live-sig-dot" aria-hidden="true" />
+                              <span>
+                                <strong>{inspLiveSignals.length} Live Signal{inspLiveSignals.length > 1 ? 's' : ''}</strong>{' '}
+                                ({Array.from(new Set(inspLiveSignals.map((x) => x.deskLabel))).join(' · ')})
+                              </span>
+                            </div>
+                            <div className="ef-inspector-live-actions">
+                              <button
+                                type="button"
+                                className="ef-btn ef-btn-gold"
+                                style={{ padding: '4px 9px', fontSize: '0.7rem' }}
+                                onClick={(e) => handleOpenFloatingSignal(inspCanonical, inspLiveSignals[0].setup.id, e)}
+                              >
+                                ⚡ Float Card
+                              </button>
+                              <button
+                                type="button"
+                                className="ef-btn"
+                                style={{ padding: '4px 9px', fontSize: '0.7rem' }}
+                                onClick={() => handleOpenLiveChart(inspLiveSignals[0].setup)}
+                              >
+                                📈 Chart
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         <ScoreGaugeSvg score={inspHp.score} biasLabel={inspHp.biasLabel} />
 
@@ -1497,6 +1646,9 @@ export const EdgeFinderPage: React.FC = () => {
               const scalpHp = getHorizonProfile(activeScorecard, 'SCALP');
               const intraHp = getHorizonProfile(activeScorecard, 'INTRADAY');
               const swingHp = getHorizonProfile(activeScorecard, 'SWING');
+              const deepCanonical = resolveEdgeFinderInstrument(activeScorecard.instrument);
+              const deepLiveSignals = canAccessBridge ? (signalsByEdgeSymbol.get(deepCanonical) || []) : [];
+              const deepStarred = isWatchlisted(activeScorecard.instrument);
               return (
                 <div
                   role="tabpanel"
@@ -1524,6 +1676,36 @@ export const EdgeFinderPage: React.FC = () => {
                         </button>
                       ))}
                     </div>
+
+                    {canAccessBridge && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className={`ef-btn ${deepStarred ? 'ef-btn-gold' : ''}`}
+                          onClick={(e) => toggleWatchlist(activeScorecard.instrument, e)}
+                        >
+                          {deepStarred ? '★ On Dashboard Watchlist' : '☆ Add to Dashboard Watchlist'}
+                        </button>
+                        {deepLiveSignals.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className="ef-btn ef-btn-gold"
+                              onClick={(e) => handleOpenFloatingSignal(deepCanonical, deepLiveSignals[0].setup.id, e)}
+                            >
+                              ⚡ Live Signal Card ({Array.from(new Set(deepLiveSignals.map((x) => x.deskShort))).join('·')})
+                            </button>
+                            <button
+                              type="button"
+                              className="ef-btn"
+                              onClick={() => handleOpenLiveChart(deepLiveSignals[0].setup)}
+                            >
+                              📈 Open Live Chart
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="ef-toolbar">
@@ -3116,6 +3298,29 @@ export const EdgeFinderPage: React.FC = () => {
             </div>
           </form>
         </div>
+      )}
+      {/* Top-Left Floating Mini Signal Card */}
+      {canAccessBridge && floatingSignalAsset && (() => {
+        const activeSignals = signalsByEdgeSymbol.get(floatingSignalAsset.symbol) || [];
+        if (activeSignals.length === 0) return null;
+        return (
+          <FloatingSignalCard
+            edgeFinderSymbol={floatingSignalAsset.symbol}
+            signals={activeSignals}
+            initialSetupId={floatingSignalAsset.setupId}
+            onOpenChart={handleOpenLiveChart}
+            onClose={() => setFloatingSignalAsset(null)}
+          />
+        );
+      })()}
+
+      {/* Built-in Interactive Live Chart Modal right inside EdgeFinder Pro */}
+      {chartModalSetup && (
+        <SetupChartModal
+          setup={chartModalSetup}
+          availableSetups={allLiveSetups}
+          onClose={() => setChartModalSetup(null)}
+        />
       )}
     </div>
   );

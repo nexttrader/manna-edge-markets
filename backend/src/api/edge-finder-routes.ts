@@ -5,10 +5,13 @@ import {
   buildEdgeFinderSnapshot,
   canRoleAccessConfluenceAnalytics,
   canRoleAccessEdgeFinder,
+  canRoleAccessEdgeFinderBridge,
   EconomyCode,
   getConfluenceAnalyticsRollout,
+  getEdgeFinderBridgeRollout,
   getEdgeFinderRollout,
   updateConfluenceAnalyticsRollout,
+  updateEdgeFinderBridgeRollout,
   updateEdgeFinderRollout,
   updateMacroEconomy
 } from '../edge-finder/edge-finder-service';
@@ -144,6 +147,47 @@ router.post('/rollout', requireSuperAdminHeader, async (req: Request, res: Respo
       email
     );
     await recordRolloutAuditLog(email, 'super_admin', 'UPDATE_EDGE_FINDER_ROLLOUT', rollout);
+    return res.json({ success: true, rollout });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// EdgeFinder <-> Signal Cards Bridge + TradingView Pine Script Auto-Plot rollout status (default OFF for non-super-admins)
+router.get('/bridge/access-status', async (req: Request, res: Response) => {
+  try {
+    const role = resolveRequestRole(req);
+    const rollout = await getEdgeFinderBridgeRollout();
+    const canAccess = canRoleAccessEdgeFinderBridge(role, rollout);
+    return res.json({
+      success: true,
+      canAccess,
+      effectiveRole: role || 'guest',
+      visibleToAdmins: rollout.visibleToAdmins,
+      visibleToTraders: rollout.visibleToTraders,
+      rollout
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/bridge/rollout', requireSuperAdminHeader, async (req: Request, res: Response) => {
+  try {
+    const { visibleToAdmins, visibleToTraders } = req.body || {};
+    if (visibleToAdmins !== undefined && typeof visibleToAdmins !== 'boolean') {
+      return res.status(400).json({ success: false, error: '`visibleToAdmins` must be a boolean.' });
+    }
+    if (visibleToTraders !== undefined && typeof visibleToTraders !== 'boolean') {
+      return res.status(400).json({ success: false, error: '`visibleToTraders` must be a boolean.' });
+    }
+
+    const email = resolveRequestEmail(req) || 'super_admin';
+    const rollout = await updateEdgeFinderBridgeRollout(
+      { visibleToAdmins, visibleToTraders },
+      email
+    );
+    await recordRolloutAuditLog(email, 'super_admin', 'UPDATE_EDGE_FINDER_BRIDGE_ROLLOUT', rollout);
     return res.json({ success: true, rollout });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -488,6 +532,51 @@ router.get('/research/export-matrix', requireSuperAdminHeader, async (req: Reque
       return res.status(400).json({ success: false, error: err.message });
     }
     res.end();
+  }
+});
+
+/**
+ * GET /api/edge-finder/dynamic-performance
+ * Returns non-blocking rolling asset & session performance badges (Underperforming / Performing Again / Hot Streak).
+ */
+router.get('/dynamic-performance', async (req: Request, res: Response) => {
+  try {
+    const force = req.query.refresh === '1' || req.query.refresh === 'true';
+    const { refreshDynamicPerformanceTracker } = await import('../analytics/dynamic-performance-tracker');
+    const snapshot = await refreshDynamicPerformanceTracker(force);
+    return res.json({ success: true, ...snapshot });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to compute dynamic performance' });
+  }
+});
+
+/**
+ * GET /api/edge-finder/calendar-visibility
+ * Returns role-based visibility for the Performance Calendar (default: Super Admin ONLY).
+ */
+router.get('/calendar-visibility', async (_req: Request, res: Response) => {
+  try {
+    const { queryDb } = await import('../db/database');
+    const rows = await queryDb<{ value: string }>(
+      `SELECT value FROM superadmin_strategy_settings WHERE key = 'calendar_visibility_config'`
+    ).catch(() => []);
+    const defaults = { super_admin: true, admins: false, clients: false };
+    if (rows.length > 0 && rows[0].value) {
+      try {
+        const parsed = JSON.parse(rows[0].value);
+        return res.json({
+          success: true,
+          visibility: {
+            super_admin: true,
+            admins: Boolean(parsed.admins),
+            clients: Boolean(parsed.clients)
+          }
+        });
+      } catch {}
+    }
+    return res.json({ success: true, visibility: defaults });
+  } catch (err: any) {
+    return res.json({ success: true, visibility: { super_admin: true, admins: false, clients: false } });
   }
 });
 

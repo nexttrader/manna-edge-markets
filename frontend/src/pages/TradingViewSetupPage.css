@@ -1,0 +1,290 @@
+.tvg-page {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 18% 0%, rgba(124, 58, 237, 0.1), transparent 45%),
+    radial-gradient(circle at 86% 12%, rgba(212, 175, 55, 0.08), transparent 40%),
+    var(--surface-0, #090512);
+  color: #f3efff;
+  padding-bottom: 64px;
+}
+
+.tvg-container {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.tvg-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: rgba(17, 10, 30, 0.92);
+  border: 1px solid rgba(212, 175, 55, 0.34);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.38);
+}
+
+.tvg-hero-copy {
+  max-width: 680px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tvg-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(212, 175, 55, 0.16);
+  border: 1px solid rgba(212, 175, 55, 0.44);
+  color: #DFC46B;
+}
+
+.tvg-title {
+  margin: 0;
+  font-size: 1.48rem;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.tvg-subtitle {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: #cfc5e8;
+}
+
+.tvg-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tvg-btn {
+  min-block-size: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: 1px solid rgba(167, 139, 250, 0.32);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f3efff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.tvg-btn:hover {
+  background: rgba(212, 175, 55, 0.16);
+  border-color: rgba(212, 175, 55, 0.55);
+  transform: translateY(-1px);
+}
+
+.tvg-btn-gold {
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.28), rgba(201, 168, 76, 0.16));
+  border-color: rgba(212, 175, 55, 0.65);
+  color: #DFC46B;
+}
+
+.tvg-btn-gold:hover {
+  color: #ffffff;
+}
+
+.tvg-status-banner {
+  min-height: 22px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #69f0ae;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.tvg-status-banner.is-visible {
+  opacity: 1;
+}
+
+.tvg-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.tvg-step-card {
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: rgba(20, 9, 38, 0.82);
+  border: 1px solid rgba(167, 139, 250, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tvg-step-num {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #DFC46B;
+}
+
+.tvg-step-card h2 {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.tvg-step-card p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #cfc5e8;
+}
+
+.tvg-step-card a {
+  color: #DFC46B;
+  font-weight: 700;
+}
+
+.tvg-step-card code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(212, 175, 55, 0.14);
+  color: #DFC46B;
+}
+
+.tvg-card {
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: rgba(17, 10, 30, 0.9);
+  border: 1px solid rgba(167, 139, 250, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tvg-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tvg-card-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.tvg-card-sub {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: #a99bc9;
+}
+
+.tvg-inline-code {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: rgba(7, 4, 15, 0.88);
+  border: 1px solid rgba(212, 175, 55, 0.34);
+  color: #DFC46B;
+  font-size: 0.82rem;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.tvg-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tvg-legend-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.tvg-legend-pill.is-gold { color: #DFC46B; border-color: rgba(212, 175, 55, 0.42); }
+.tvg-legend-pill.is-red { color: #ff8a80; border-color: rgba(255, 82, 82, 0.42); }
+.tvg-legend-pill.is-green { color: #69f0ae; border-color: rgba(0, 230, 118, 0.42); }
+.tvg-legend-pill.is-blue { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.42); }
+
+.tvg-code-block {
+  margin: 0;
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: rgba(7, 4, 15, 0.94);
+  border: 1px solid rgba(167, 139, 250, 0.24);
+  color: #e4ddf7;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-height: 520px;
+}
+
+/* Light theme support */
+html[data-theme="light"] .tvg-page {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .tvg-hero,
+html[data-theme="light"] .tvg-step-card,
+html[data-theme="light"] .tvg-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+html[data-theme="light"] .tvg-title,
+html[data-theme="light"] .tvg-step-card h2,
+html[data-theme="light"] .tvg-card-title {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .tvg-subtitle,
+html[data-theme="light"] .tvg-step-card p,
+html[data-theme="light"] .tvg-card-sub {
+  color: #475569;
+}
+
+html[data-theme="light"] .tvg-badge,
+html[data-theme="light"] .tvg-step-num,
+html[data-theme="light"] .tvg-step-card a,
+html[data-theme="light"] .tvg-btn-gold {
+  color: #7a5500;
+}
+
+html[data-theme="light"] .tvg-btn {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.15);
+}
+
+html[data-theme="light"] .tvg-inline-code,
+html[data-theme="light"] .tvg-code-block {
+  background: #0f172a;
+  color: #e2e8f0;
+}

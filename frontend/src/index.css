@@ -461,6 +461,42 @@ html[data-theme="light"] .home-nav {
   box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
 }
 
+html[data-theme="light"] .home-nav-sub-bar {
+  background: #f8fafc;
+  border-top-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme="light"] .auth-user-pill {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+html[data-theme="light"] .user-role-tag {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.38);
+}
+
+html[data-theme="light"] .user-email,
+html[data-theme="light"] .home-nav:not(.is-wide) .auth-user-pill .user-email {
+  color: #334155;
+}
+
+html[data-theme="light"] .btn-nav-logout {
+  background: rgba(220, 38, 38, 0.08);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.28);
+}
+
+html[data-theme="light"] .home-nav-logout-item {
+  color: #b91c1c;
+}
+
+html[data-theme="light"] .home-nav-logout-item:hover {
+  color: #991b1b;
+  background: rgba(220, 38, 38, 0.1);
+}
+
 html[data-theme="light"] .logo-text {
   background: linear-gradient(135deg, #0f172a 0%, #334155 58%, #9a6d04 100%) !important;
   -webkit-background-clip: text !important;

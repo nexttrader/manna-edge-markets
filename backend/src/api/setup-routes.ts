@@ -9,6 +9,13 @@ import { outcomeDetector } from '../outcomes/outcome-detector';
 import { getIBKRGatewayStatus, getInMemoryIbkrPriceInfo } from '../discovery/ib-provider';
 import { isCtraderConnected } from '../discovery/ctrader-provider';
 import { findUserByEmail } from '../db/user-store';
+import {
+  getDynamicAssetStatusSync,
+  getDynamicSessionStatusSync,
+  refreshDynamicPerformanceTracker
+} from '../analytics/dynamic-performance-tracker';
+import { buildEdgeFinderSnapshot, findEdgeFinderScorecard } from '../edge-finder/edge-finder-service';
+import { computeSignalCardConfluence } from '../edge-finder/confluence-analytics';
 
 const router = express.Router();
 
@@ -273,15 +280,46 @@ router.get('/accelerate/active-setups', async (req: Request, res: Response) => {
         opposingStrategyWarning = `⚠️ STRATEGY DIVERGENCE: ${oppStratName} currently has an opposing ${oppSetup.bias.toUpperCase()} setup on ${oppSetup.instrument}.`;
       }
 
+      const assetPerf = getDynamicAssetStatusSync(setup.instrument, 'INTRADAY');
+      const sessionPerf = getDynamicSessionStatusSync(setup.killzone_origin);
+      if (assetPerf) {
+        metaObj.asset_perf_status = assetPerf.state;
+        metaObj.asset_perf_badge = assetPerf.badgeText;
+        metaObj.asset_perf_detail = assetPerf.plainExplanation;
+      }
+      if (sessionPerf) {
+        metaObj.session_perf_status = sessionPerf.state;
+        metaObj.session_perf_badge = sessionPerf.badgeText;
+        metaObj.session_perf_detail = sessionPerf.plainExplanation;
+      }
+
       return {
         ...setup,
+        metadata: JSON.stringify(metaObj),
         opposing_strategy_warning: opposingStrategyWarning,
         correlation_note: metaObj.correlation_note || null,
         correlation_penalty_applied: metaObj.correlation_penalty_applied || false
       };
     });
 
+    const edgeSnapshot =
+      process.env.NODE_ENV !== 'test'
+        ? await buildEdgeFinderSnapshot(false).catch(() => null)
+        : null;
+    const edgeScorecards = edgeSnapshot?.scorecards || [];
+
     const filteredActiveSetups = finalSetups.filter((setup: any) => {
+      // Never serve COUNTER_MACRO_BIAS trades on live Signal Cards (they remain tracked in DB & analytics)
+      if (edgeScorecards.length > 0 && setup.instrument && setup.bias) {
+        const sc = findEdgeFinderScorecard(setup.instrument, edgeScorecards);
+        if (sc) {
+          const conf = computeSignalCardConfluence(setup.bias, sc);
+          if (conf.categoryKey === 'COUNTER_MACRO_BIAS') {
+            return false;
+          }
+        }
+      }
+
       if (setup.signal_state !== 'active' || !setup.current_price || !setup.stop) return true;
       const isLong = (setup.bias || 'long').toLowerCase() === 'long';
       const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;

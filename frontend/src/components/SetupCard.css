@@ -23,46 +23,77 @@
   opacity: 0.78;
 }
 
-/* Subtle Strategy Accent Hairlines (Obsidian Bento Discipline) */
+/* Clear Per-Desk Color Outlines & Luminous Glows (Scalp = Emerald · Intraday = Gold · Swing = Sapphire) */
 .setup-card.strat-border-manna_basic {
-  border-color: rgba(56, 189, 248, 0.34);
+  border-color: rgba(56, 189, 248, 0.52);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.14);
 }
 .setup-card.strat-border-manna_basic::before {
-  background: linear-gradient(90deg, #38bdf8 0%, transparent 80%);
+  height: 3px;
+  background: linear-gradient(90deg, #38bdf8 0%, rgba(56, 189, 248, 0.25) 75%, transparent 100%);
+  opacity: 0.95;
 }
 
 .setup-card.strat-border-manna_snd {
-  border-color: rgba(212, 175, 55, 0.34);
+  border: 1.5px solid rgba(212, 175, 55, 0.72);
+  box-shadow: 0 0 22px rgba(212, 175, 55, 0.2), inset 0 0 14px rgba(212, 175, 55, 0.06);
 }
 .setup-card.strat-border-manna_snd::before {
-  background: linear-gradient(90deg, #d4af37 0%, transparent 80%);
+  height: 3px;
+  background: linear-gradient(90deg, #fbbf24 0%, #d4af37 55%, transparent 100%);
+  opacity: 1;
+}
+.setup-card.strat-border-manna_snd:hover {
+  border-color: rgba(251, 191, 36, 0.94);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 28px rgba(212, 175, 55, 0.34);
 }
 
 .setup-card.strat-border-sentinel_v2,
 .setup-card.strat-border-manna_elite_v1 {
-  border-color: rgba(167, 139, 250, 0.34);
+  border-color: rgba(167, 139, 250, 0.55);
 }
 .setup-card.strat-border-sentinel_v2::before,
 .setup-card.strat-border-manna_elite_v1::before {
-  background: linear-gradient(90deg, #a78bfa 0%, rgba(212, 175, 55, 0.5) 55%, transparent 90%);
+  height: 3px;
+  background: linear-gradient(90deg, #a78bfa 0%, rgba(212, 175, 55, 0.55) 55%, transparent 90%);
+  opacity: 0.95;
 }
 
 .setup-card.strat-border-manna_scalper,
 .setup-card.strat-border-scalper {
-  border-color: rgba(16, 185, 129, 0.36);
+  border: 1.5px solid rgba(16, 185, 129, 0.74);
+  box-shadow: 0 0 22px rgba(16, 185, 129, 0.22), inset 0 0 14px rgba(16, 185, 129, 0.07);
 }
 .setup-card.strat-border-manna_scalper::before,
 .setup-card.strat-border-scalper::before {
-  background: linear-gradient(90deg, #10b981 0%, transparent 80%);
+  height: 3px;
+  background: linear-gradient(90deg, #34d399 0%, #10b981 55%, transparent 100%);
+  opacity: 1;
+}
+.setup-card.strat-border-manna_scalper:hover,
+.setup-card.strat-border-scalper:hover {
+  border-color: rgba(52, 211, 153, 0.96);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 28px rgba(16, 185, 129, 0.36);
 }
 
+.setup-card.strat-border-manna_swing,
 .setup-card.strat-border-manna_trend,
 .setup-card.strat-border-swing {
-  border-color: rgba(239, 68, 68, 0.36);
+  border: 1.5px solid rgba(59, 130, 246, 0.76);
+  box-shadow: 0 0 22px rgba(59, 130, 246, 0.24), inset 0 0 14px rgba(59, 130, 246, 0.07);
 }
+.setup-card.strat-border-manna_swing::before,
 .setup-card.strat-border-manna_trend::before,
 .setup-card.strat-border-swing::before {
-  background: linear-gradient(90deg, #ef4444 0%, transparent 80%);
+  height: 3px;
+  background: linear-gradient(90deg, #60a5fa 0%, #3b82f6 55%, transparent 100%);
+  opacity: 1;
+}
+.setup-card.strat-border-manna_swing:hover,
+.setup-card.strat-border-manna_trend:hover,
+.setup-card.strat-border-swing:hover {
+  border-color: rgba(96, 165, 250, 0.96);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 0 28px rgba(59, 130, 246, 0.38);
 }
 
 .setup-card:hover {
@@ -81,6 +112,12 @@
 
 .setup-card.state-awaiting_entry:hover {
   border-color: rgba(212, 175, 55, 0.58);
+}
+
+.setup-card.is-edgefinder-highlighted {
+  border-color: #dfc46b;
+  box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.72), 0 16px 36px rgba(212, 175, 55, 0.22);
+  scroll-margin-top: 96px;
 }
 
 /* Header Section */
@@ -226,11 +263,12 @@
   border: 1px solid rgba(0, 230, 118, 0.4);
 }
 
+.strategy-badge.strat-manna_swing,
 .strategy-badge.strat-manna_trend,
 .strategy-badge.strat-swing {
-  background: rgba(255, 82, 82, 0.15);
-  color: #ff5252;
-  border: 1px solid rgba(255, 82, 82, 0.4);
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.5);
 }
 
 .sc-instrument {
@@ -1604,11 +1642,81 @@ html[data-theme="light"] .strategy-badge.strat-scalper {
   border-color: rgba(5, 150, 105, 0.38);
 }
 
+html[data-theme="light"] .strategy-badge.strat-manna_swing,
 html[data-theme="light"] .strategy-badge.strat-manna_trend,
 html[data-theme="light"] .strategy-badge.strat-swing {
-  background: #fee2e2;
-  color: #991b1b;
-  border-color: rgba(220, 38, 38, 0.36);
+  background: #dbeafe;
+  color: #1d4ed8;
+  border-color: rgba(37, 99, 235, 0.42);
+}
+
+html[data-theme="light"] .setup-card.strat-border-manna_snd {
+  border: 1.5px solid rgba(180, 130, 20, 0.62);
+  box-shadow: 0 4px 18px rgba(180, 130, 20, 0.16);
+}
+
+html[data-theme="light"] .setup-card.strat-border-manna_scalper,
+html[data-theme="light"] .setup-card.strat-border-scalper {
+  border: 1.5px solid rgba(5, 150, 105, 0.62);
+  box-shadow: 0 4px 18px rgba(5, 150, 105, 0.16);
+}
+
+html[data-theme="light"] .setup-card.strat-border-manna_swing,
+html[data-theme="light"] .setup-card.strat-border-manna_trend,
+html[data-theme="light"] .setup-card.strat-border-swing {
+  border: 1.5px solid rgba(37, 99, 235, 0.62);
+  box-shadow: 0 4px 18px rgba(37, 99, 235, 0.16);
+}
+
+/* TradingView Auto-Plot Copy Button + ? Guide Link */
+.sc-tvplot-group {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.btn-action.btn-tvplot {
+  background: rgba(56, 189, 248, 0.13);
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #7dd3fc;
+}
+
+.btn-action.btn-tvplot:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #ffffff;
+}
+
+.btn-action.btn-tvplot.is-copied {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.58);
+  color: #6ee7b7;
+}
+
+.btn-action.btn-tvplot-help {
+  min-inline-size: 28px;
+  padding-inline: 8px;
+  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+  font-weight: 800;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-action.btn-tvplot-help:hover {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: rgba(56, 189, 248, 0.78);
+  color: #ffffff;
+}
+
+html[data-theme="light"] .btn-action.btn-tvplot,
+html[data-theme="light"] .btn-action.btn-tvplot-help {
+  background: #e0f2fe;
+  border-color: rgba(3, 105, 161, 0.38);
+  color: #0369a1;
 }
 
 html[data-theme="light"] .sc-bias.bias-long {

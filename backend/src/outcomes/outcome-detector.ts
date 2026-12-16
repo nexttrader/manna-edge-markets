@@ -8,6 +8,7 @@ import { createLogger } from '../telemetry/logger';
 import { publishEvents } from '../publish-gate/publish-gate';
 import { isTradingSessionActive } from '../scheduler/killzone-mapper';
 import { computeBlendedRealizedR } from '../analytics/r-accounting';
+import { checkAndFlagInAppBiasFlip } from '../analytics/in-app-bias-flip-monitor';
 
 const logger = createLogger('OutcomeDetector');
 
@@ -118,6 +119,24 @@ export class OutcomeDetector {
           continue;
         }
         activeToEvaluate.push(setup);
+      }
+
+      // Live in-app Macro Bias Flip check on active Intraday trades (IN-APP ONLY — zero Telegram!)
+      if (!allowBypassInTest && activeToEvaluate.length > 0) {
+        for (const setup of activeToEvaluate) {
+          const flip = await checkAndFlagInAppBiasFlip({
+            setupId: setup.id,
+            instrument: setup.instrument,
+            bias: setup.bias,
+            tradingStyle: 'INTRADAY',
+            metadataStr: typeof setup.metadata === 'string' ? setup.metadata : JSON.stringify(setup.metadata || {}),
+            nowIso: now.toISOString()
+          }).catch(() => null);
+          if (flip?.flippedNow && flip.updatedMetadata) {
+            const tbl = (setup.market || '').toLowerCase() === 'forex' ? 'forex_edge_setups' : 'edge_setups';
+            await queryDb(`UPDATE ${tbl} SET metadata = ? WHERE id = ?`, [flip.updatedMetadata, setup.id]).catch(() => {});
+          }
+        }
       }
 
       // Partition runner setups (check 5-day expiry first so we don't fetch market data for expired ones)

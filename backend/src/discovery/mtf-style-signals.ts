@@ -15,7 +15,8 @@ import {
   findEdgeFinderScorecard,
   type AssetEdgeScorecard
 } from '../edge-finder/edge-finder-service';
-import { evaluateSignalCardConfluenceGate } from '../edge-finder/confluence-analytics';
+import { computeSignalCardConfluence, evaluateSignalCardConfluenceGate } from '../edge-finder/confluence-analytics';
+import { refreshDynamicPerformanceTracker } from '../analytics/dynamic-performance-tracker';
 import { getCurrentKillzone, isTradingSessionActive } from '../scheduler/killzone-mapper';
 import { newsEngine } from '../news/news-engine';
 import * as queries from '../db/queries';
@@ -242,6 +243,9 @@ export async function getMtfStyleSignals(
     const shouldDiscover = forceRefresh || !existingScan || Date.now() - existingScan.ts >= ttl;
 
     const edgeSnapshot = await buildEdgeFinderSnapshot(false).catch(() => null);
+    if (process.env.NODE_ENV !== 'test') {
+      await refreshDynamicPerformanceTracker(false).catch(() => null);
+    }
     const edgeScorecards: AssetEdgeScorecard[] = edgeSnapshot?.scorecards || [];
     const edgeByInst = new Map<string, AssetEdgeScorecard>();
     for (const sc of edgeScorecards) {
@@ -446,12 +450,21 @@ export async function getMtfStyleSignals(
       didDiscover
     );
 
+    // Never serve COUNTER_MACRO_BIAS setups on live Signal Cards (they stay tracked in mtf_style_setups / outcomes)
+    const displaySetups = hasEdgeData
+      ? board.setups.filter((setup) => {
+          const sc = findEdgeFinderScorecard(setup.instrument, edgeScorecards);
+          if (!sc) return true;
+          return computeSignalCardConfluence(setup.bias, sc).categoryKey !== 'COUNTER_MACRO_BIAS';
+        })
+      : board.setups;
+
     return {
       style,
       swingMode: style === 'swing' ? swingMode : undefined,
       contextTf,
       entryTf,
-      setups: board.setups,
+      setups: displaySetups,
       runnerSetups: board.runnerSetups,
       pastSetups: board.pastSetups,
       generatedAt: new Date().toISOString(),

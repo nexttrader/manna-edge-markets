@@ -98,66 +98,66 @@ const CONFLUENCE_DEGREE_OPTIONS: Array<{
 }> = [
   {
     id: 'STRONG_CONFLUENCE',
-    label: '✓ Strong Confluence',
-    shortLabel: '✓ Strong',
-    badgeText: '✓ STRONG CONFLUENCE',
-    title: 'Strong Confluence (3/3 TF): All 3 EdgeFinder horizons (Scalp + Intraday + Swing) align with signal (click to multi-select)',
+    label: '✓ Strong Agreement',
+    shortLabel: '✓ Strong (3/3)',
+    badgeText: '✓ STRONG AGREEMENT',
+    title: 'All 3 timeframes (Scalp, Intraday, and Swing) agree with this trade direction. Click to turn on or off.',
   },
   {
     id: 'EDGEFINDER_AGREES',
     label: '✓ EdgeFinder Agrees',
-    shortLabel: '✓ EF Agrees',
+    shortLabel: '✓ Agrees',
     badgeText: '✓ EDGEFINDER AGREES',
-    title: 'EdgeFinder Agrees: Intraday EdgeFinder agrees or 2+ horizons agree with 0 opposing (click to multi-select)',
+    title: 'The main daily/intraday trend agrees with this trade direction. Click to turn on or off.',
   },
   {
     id: 'PARTIAL_CONFLUENCE',
-    label: '◐ Partial Confluence',
+    label: '◐ Partial Match',
     shortLabel: '◐ Partial',
-    badgeText: '◐ PARTIAL CONFLUENCE',
-    title: 'Partial Confluence: 1 EdgeFinder horizon agrees while wider horizons are mixed (click to multi-select)',
+    badgeText: '◐ PARTIAL MATCH',
+    title: 'Only 1 timeframe agrees while the bigger picture is mixed. Click to turn on or off.',
   },
   {
     id: 'EDGEFINDER_NEUTRAL',
-    label: '≈ EdgeFinder Neutral',
-    shortLabel: '≈ EF Neutral',
-    badgeText: '≈ EDGEFINDER NEUTRAL',
-    title: 'EdgeFinder Neutral: EdgeFinder macro & flow scores are neutral/balanced (click to multi-select)',
+    label: '≈ Neutral',
+    shortLabel: '≈ Neutral',
+    badgeText: '≈ NEUTRAL',
+    title: 'Big-picture scores are flat with no clear direction. Click to turn on or off.',
   },
   {
     id: 'COUNTER_MACRO_BIAS',
-    label: '! Counter Macro Bias',
-    shortLabel: '! Counter Macro',
-    badgeText: '! COUNTER MACRO BIAS',
-    title: 'Counter Macro Bias: Signal opposes Intraday EdgeFinder or 2+ horizons without support (click to multi-select)',
+    label: '! Against Trend',
+    shortLabel: '! Against Trend',
+    badgeText: '! AGAINST TREND',
+    title: 'This trade went against the big-picture EdgeFinder trend (historically the lowest win rate). Click to turn on or off.',
   },
 ];
 
 const EXIT_PROFILE_OPTIONS: Array<{ id: ExitProfile; label: string; title: string }> = [
   {
     id: 'all_0_5r',
-    label: '⚡ All 0.5R',
-    title: 'Negative R:R (1:0.5) — Risk 1R to make 0.5R; wins when trade hit TP or reached >= 0.5R MFE before SL',
+    label: '⚡ Quick 0.5R',
+    title: 'What if we took profit early at 0.5x risk on every trade?',
   },
   {
     id: 'all_1_5r',
     label: '🎯 All 1.5R',
-    title: 'Simulate closing 100% at 1.5R; wins when trade hit TP or reached >= 1.5R MFE before SL',
+    title: 'What if we closed 100% of every trade at 1.5x risk?',
   },
   {
     id: 'all_2r',
     label: '🎯 All 2R',
-    title: 'Simulate closing 100% of every TP1/TP2 winner at 2R (TP1)',
+    title: 'What if we closed 100% of every winner at Target 1 (2x risk)?',
   },
   {
     id: '80_20',
-    label: '⚖️ 80/20',
-    title: 'Live scale-out rule: 80% off at 2R (TP1) + 20% runner to 3R (TP2) or BE',
+    label: '⚖️ 80/20 Live',
+    title: 'Live rule: take 80% profit at Target 1 (2R) and let 20% run to Target 2 (3R) or break-even.',
   },
   {
     id: 'all_3r',
     label: '🚀 All 3R',
-    title: 'Simulate holding 100% for 3R (TP2); TP1-only trades close at 0R BE',
+    title: 'What if we held every trade all the way to Target 2 (3x risk)?',
   },
 ];
 
@@ -232,6 +232,7 @@ interface ExpandableCalendarProps {
   defaultApplyScalpRules?: boolean;
   defaultIncludeFees?: boolean;
   showDailyTradeCount?: boolean;
+  viewerMode?: 'super_admin' | 'compact';
 }
 
 function getOutcomeMarket(trade: Outcome): 'forex' | 'futures' {
@@ -275,13 +276,19 @@ export function ExpandableCalendar({
   defaultApplyScalpRules = true,
   defaultIncludeFees,
   showDailyTradeCount = false,
+  viewerMode = 'super_admin',
 }: ExpandableCalendarProps) {
+  const isCompactViewer = viewerMode === 'compact';
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [internalMarketFilter, setInternalMarketFilter] = useState<'all' | 'forex' | 'futures'>(propsMarketFilter || 'all');
   const [styleFilter, setStyleFilter] = useState<TradingStyleFilter>('all');
-  const [exitProfile, setExitProfile] = useState<ExitProfile>(defaultExitProfile);
-  const [selectedDegrees, setSelectedDegrees] = useState<ConfluenceDegreeKey[]>(defaultSelectedDegrees);
-  const [applyNewScalpRules, setApplyNewScalpRules] = useState<boolean>(defaultApplyScalpRules);
+  const [exitProfile, setExitProfile] = useState<ExitProfile>(isCompactViewer ? '80_20' : defaultExitProfile);
+  const [selectedDegrees, setSelectedDegrees] = useState<ConfluenceDegreeKey[]>(
+    isCompactViewer ? ['STRONG_CONFLUENCE', 'EDGEFINDER_AGREES'] : defaultSelectedDegrees
+  );
+  const [applyNewScalpRules, setApplyNewScalpRules] = useState<boolean>(isCompactViewer ? false : defaultApplyScalpRules);
+  const [bestCaseMode, setBestCaseMode] = useState<boolean>(false);
+  const [showButtonGuide, setShowButtonGuide] = useState<boolean>(false);
   const [confluenceLookup, setConfluenceLookup] = useState<Record<string, ConfluenceDegreeKey>>({});
   const [confluenceLoaded, setConfluenceLoaded] = useState<boolean>(false);
   const [internalIncludeFees, toggleInternalFees] = useFeesToggle();
@@ -422,8 +429,101 @@ export function ExpandableCalendar({
     return true;
   };
 
+  // Walk-forward chronological rolling cold-streak detector (zero future peeking!)
+  // Uses the exact hybrid lookback standard (last 20 trades Scalp/Intraday, 15 Swing;
+  // flags an asset as cold when avg < -0.15R until the last 4-5 trades bounce back >= +0.15R).
+  const chronologicalUnderperfIds = useMemo(() => {
+    const flagged = new Set<string>();
+    const taggedIntraday = outcomes.map(o => ({ ...o, trading_style: o.trading_style || 'INTRADAY' }));
+    const pool = [...taggedIntraday, ...mtfOutcomes]
+      .filter(o => !isWeekendTrade(o) && !isPreCutoffMtfTrade(o))
+      .sort((a, b) => {
+        const ta = new Date(a.time_signaled || a.created_at || 0).getTime();
+        const tb = new Date(b.time_signaled || b.created_at || 0).getTime();
+        return ta - tb;
+      });
+
+    const historyByKey = new Map<string, number[]>();
+    for (const o of pool) {
+      const style = getTradeStyleCategory(o);
+      const inst = String(o.instrument || '').toUpperCase();
+      if (!inst) continue;
+      const key = `${inst}::${style}`;
+      const prior = historyByKey.get(key) || [];
+      const maxTrades = style === 'swing' ? 15 : 20;
+      const minTrades = style === 'scalp' ? 12 : style === 'intraday' ? 10 : 8;
+      const recN = style === 'swing' ? 4 : 5;
+
+      const winSlice = prior.slice(-maxTrades);
+      if (winSlice.length >= minTrades) {
+        const avgR = winSlice.reduce((s, v) => s + v, 0) / winSlice.length;
+        if (avgR <= -0.15) {
+          const recSlice = winSlice.slice(-recN);
+          const recAvg = recSlice.reduce((s, v) => s + v, 0) / recSlice.length;
+          const recWr = recSlice.filter(v => v > 0).length / recSlice.length;
+          if (!(recSlice.length >= recN && recAvg >= 0.15 && recWr >= 0.4)) {
+            flagged.add(String(o.setup_id || o.id));
+          }
+        }
+      }
+
+      const realized = getAccurateRealizedR(o);
+      prior.push(realized);
+      historyByKey.set(key, prior);
+    }
+    return flagged;
+  }, [outcomes, mtfOutcomes]);
+
+  const matchesBestCaseSmartFilter = (o: Outcome): boolean => {
+    if (!bestCaseMode || isCompactViewer) return true;
+    const deg = getTradeConfluenceDegree(o);
+    if (deg === 'COUNTER_MACRO_BIAS') return false;
+
+    let meta: Record<string, any> = {};
+    if (typeof o.metadata === 'string' && o.metadata.trim()) {
+      try { meta = JSON.parse(o.metadata); } catch { meta = {}; }
+    } else if (o.metadata && typeof o.metadata === 'object') {
+      meta = o.metadata;
+    }
+
+    // 1. Skip deadlocked sideways entry charts (0/12 historical wins on Intraday)
+    const trend = String(meta.trendLtf || meta.trend15m || '').toLowerCase();
+    if (trend === 'sideways') return false;
+
+    // 2. Skip High-Risk Reversal Scalps (keep Continuation Scalps & strongly-backed Reversals)
+    const style = getTradeStyleCategory(o);
+    if (style === 'scalp') {
+      const formation = String(meta.formation || meta.entry_zone_formation || '').toLowerCase();
+      const isReversal = formation.includes('drop-base-rally') || formation.includes('rally-base-drop');
+      if (meta.scalp_tier === 'high_risk' || (isReversal && !(typeof meta.edge_adr_pct === 'number' && meta.edge_adr_pct >= 55))) {
+        return false;
+      }
+    }
+
+    // 3. Skip quiet dead-range days when ADR% was captured (<35% of normal daily movement)
+    if (typeof meta.edge_adr_pct === 'number' && meta.edge_adr_pct < 35) {
+      return false;
+    }
+
+    // 4. Skip trades taken while that asset was on a rolling cold streak (automatically turns back on when recovered)
+    const tradeKey = String(o.setup_id || o.id);
+    if (chronologicalUnderperfIds.has(tradeKey)) {
+      return false;
+    }
+
+    // Note: ALL sessions (London, NY Morning, NY Afternoon, Asia) stay included!
+    return true;
+  };
+
   const matchesActivePolicy = (o: Outcome): boolean => {
-    return matchesSelectedDegrees(o) && matchesNewScalpRules(o);
+    // Never default to showing COUNTER_MACRO_BIAS trades on compact client/admin calendars
+    // (Counter macro bias trades remain tracked in the database & Confluence Performance Lab)
+    if (isCompactViewer) {
+      const deg = getTradeConfluenceDegree(o);
+      if (deg === 'COUNTER_MACRO_BIAS') return false;
+      return true;
+    }
+    return matchesSelectedDegrees(o) && matchesNewScalpRules(o) && matchesBestCaseSmartFilter(o);
   };
 
   const currentYear = currentDate.getFullYear();
@@ -457,13 +557,23 @@ export function ExpandableCalendar({
     return 'text-muted';
   };
 
-  const matchesStrategy = (stratId?: string) => {
+  // Strict Strategy Isolation:
+  // - Manna SnD / EdgeFinder calendar ONLY includes manna_snd, manna_scalper, manna_swing (never Elite Fractal or Sentinel v2)
+  // - Elite Fractal calendar ONLY includes elite_fractal (never Manna SnD or Sentinel v2)
+  const matchesStrategy = (stratId?: string, style?: 'scalp' | 'intraday' | 'swing') => {
+    const s = String(stratId || '').toLowerCase().trim();
     if (strategyFilter === 'all') return true;
-    if (!stratId) return false;
-    if (strategyFilter === 'elite_fractal' || strategyFilter === 'sentinel_v2') {
-      return stratId === 'elite_fractal' || stratId === 'sentinel_v2';
+    if (strategyFilter === 'elite_fractal') {
+      return s === 'elite_fractal';
     }
-    return stratId === strategyFilter;
+    if (strategyFilter === 'sentinel_v2') {
+      if (style === 'scalp' || style === 'swing') return false;
+      return s === 'sentinel_v2' || s === 'manna_elite' || s === 'manna_elite_v1_2';
+    }
+    if (strategyFilter === 'manna_snd') {
+      return s === 'manna_snd' || s === 'manna_scalper' || s === 'manna_swing';
+    }
+    return s === strategyFilter.toLowerCase();
   };
 
   // Combine core Intraday outcomes with resolved/runner Scalp & Swing outcomes
@@ -473,7 +583,8 @@ export function ExpandableCalendar({
       ...o,
       trading_style: o.trading_style || 'INTRADAY',
     }));
-    const rawMerged: Outcome[] = enableStyleToggle ? [...taggedIntraday, ...mtfOutcomes] : taggedIntraday;
+    const includeMtf = enableStyleToggle && strategyFilter !== 'elite_fractal' && strategyFilter !== 'sentinel_v2';
+    const rawMerged: Outcome[] = includeMtf ? [...taggedIntraday, ...mtfOutcomes] : taggedIntraday;
     const merged: Outcome[] = rawMerged.filter(
       o => !isWeekendTrade(o) && !isPreCutoffMtfTrade(o) && !isHiddenCalendarMonthTrade(o)
     );
@@ -481,21 +592,21 @@ export function ExpandableCalendar({
 
     merged.forEach(o => {
       const style = getTradeStyleCategory(o);
-      if (style === 'intraday' && !matchesStrategy(o.strategy_id)) return;
+      if (!matchesStrategy(o.strategy_id, style)) return;
       if (!matchesActivePolicy(o)) return;
       counts[style]++;
       counts.all++;
     });
 
     return { combinedOutcomes: merged, styleCounts: counts };
-  }, [outcomes, mtfOutcomes, enableStyleToggle, strategyFilter, selectedDegrees, applyNewScalpRules, confluenceLookup, confluenceLoaded, hasAnyConfluenceData]);
+  }, [outcomes, mtfOutcomes, enableStyleToggle, strategyFilter, selectedDegrees, applyNewScalpRules, bestCaseMode, isCompactViewer, confluenceLookup, confluenceLoaded, hasAnyConfluenceData, chronologicalUnderperfIds]);
 
   const activeStyleFilter: TradingStyleFilter = enableStyleToggle ? styleFilter : 'intraday';
 
   const matchesActiveStyleAndStrategy = (o: Outcome) => {
     const style = getTradeStyleCategory(o);
     if (activeStyleFilter !== 'all' && style !== activeStyleFilter) return false;
-    if (style === 'intraday' && !matchesStrategy(o.strategy_id)) return false;
+    if (!matchesStrategy(o.strategy_id, style)) return false;
     return true;
   };
 
@@ -925,9 +1036,29 @@ export function ExpandableCalendar({
         <button
           type="button"
           className="calendar-confluence-btn"
+          data-degree="BEST_CASE"
+          aria-pressed={bestCaseMode}
+          style={
+            bestCaseMode
+              ? {
+                  background: 'rgba(16, 185, 129, 0.22)',
+                  borderColor: 'rgba(16, 185, 129, 0.7)',
+                  color: '#6ee7b7',
+                  fontWeight: 800
+                }
+              : undefined
+          }
+          title="See what each day would have made if we skipped the worst-performing setups (Against Trend, Sideways chop, weak Reversal Scalps, quiet days, and assets on a cold streak). Keeps all London & NY sessions!"
+          onClick={() => setBestCaseMode((prev) => !prev)}
+        >
+          ✨ Best-Case Filter: {bestCaseMode ? 'ON' : 'OFF'}
+        </button>
+        <button
+          type="button"
+          className="calendar-confluence-btn"
           data-degree="NEW_RULES"
           aria-pressed={applyNewScalpRules}
-          title="Reflect live Manna v2 Scalping rules (5M LTF trend must agree + no Rally-Base-Drop short at bottom 33% of 15M curve). Click to toggle raw unfiltered history."
+          title="Applies our live Scalping rules (5M chart must agree with direction and skip bottom-of-range reversal shorts). Turn OFF to see raw history."
           onClick={() => setApplyNewScalpRules((prev) => !prev)}
         >
           🛡️ Scalp Rules: {applyNewScalpRules ? 'ON' : 'OFF'}
@@ -937,10 +1068,10 @@ export function ExpandableCalendar({
           className="calendar-confluence-btn"
           data-degree="ALL"
           aria-pressed={isAllDegrees}
-          title="Show all EdgeFinder confluence degrees"
+          title="Show every trade regardless of EdgeFinder agreement level"
           onClick={() => setSelectedDegrees([])}
         >
-          All Degrees
+          All Levels
         </button>
         {CONFLUENCE_DEGREE_OPTIONS.map((opt) => {
           const isPressed = selectedDegrees.includes(opt.id);
@@ -964,8 +1095,12 @@ export function ExpandableCalendar({
   };
 
   const renderConfluenceDelta = () => {
-    if (selectedDegrees.length === 0 && !applyNewScalpRules) return null;
+    if (isCompactViewer) return null;
+    if (selectedDegrees.length === 0 && !applyNewScalpRules && !bestCaseMode) return null;
     const parts: string[] = [];
+    if (bestCaseMode) {
+      parts.push('Best-Case Smart Filter');
+    }
     if (selectedDegrees.length > 0) {
       parts.push(
         CONFLUENCE_DEGREE_OPTIONS.filter((o) => selectedDegrees.includes(o.id))
@@ -974,18 +1109,18 @@ export function ExpandableCalendar({
       );
     }
     if (applyNewScalpRules && (activeStyleFilter === 'scalp' || activeStyleFilter === 'all')) {
-      parts.push('Scalp v2 Rules');
+      parts.push('Scalp Rules');
     }
     if (parts.length === 0) return null;
     return (
       <>
         <span style={{ color: 'rgba(255,255,255,0.2)' }}>|</span>
         <span className="calendar-sim-badge">
-          ACTIVE POLICY ({parts.join(' · ')}):{' '}
+          SMART VIEW ({parts.join(' · ')}):{' '}
           <strong className={getPnlClass(confluenceDeltaR)}>
             {formatPNLString(confluenceDeltaR)} ({formatCurrency(confluenceDeltaR)})
           </strong>{' '}
-          vs Raw All-Trades ({formatPNLString(unfilteredActiveTotalR)})
+          vs All Trades ({formatPNLString(unfilteredActiveTotalR)})
         </span>
       </>
     );
@@ -1080,16 +1215,18 @@ export function ExpandableCalendar({
                     📈 Futures ({futuresCount})
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className={`calendar-fees-toggle ${activeIncludeFees ? 'on' : 'off'}`}
-                  onClick={(e) => { e.stopPropagation(); handleToggleFees(); }}
-                  title="Toggle estimated broker round-turn fees & commissions on/off"
-                >
-                  💸 Fees: {activeIncludeFees ? 'ON' : 'OFF'}
-                </button>
-                {renderExitProfileToggle(true)}
-                {renderConfluenceDegreeToggle(true)}
+                {!isCompactViewer && (
+                  <button
+                    type="button"
+                    className={`calendar-fees-toggle ${activeIncludeFees ? 'on' : 'off'}`}
+                    onClick={(e) => { e.stopPropagation(); handleToggleFees(); }}
+                    title="Turn estimated broker trading fees on or off"
+                  >
+                    💸 Fees: {activeIncludeFees ? 'ON' : 'OFF'}
+                  </button>
+                )}
+                {!isCompactViewer && renderExitProfileToggle(true)}
+                {!isCompactViewer && renderConfluenceDegreeToggle(true)}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '0.78rem', marginTop: '4px', flexWrap: 'wrap' }}>
                 {currentMarketFilter === 'all' ? (
@@ -1319,32 +1456,48 @@ export function ExpandableCalendar({
             </button>
           </div>
 
-          <button
-            type="button"
-            className={`calendar-fees-toggle ${activeIncludeFees ? 'on' : 'off'}`}
-            onClick={handleToggleFees}
-            title="Toggle estimated broker round-turn fees & commissions on/off"
-          >
-            💸 Fees: {activeIncludeFees ? 'ON' : 'OFF'}
-          </button>
+          {!isCompactViewer && (
+            <button
+              type="button"
+              className={`calendar-fees-toggle ${activeIncludeFees ? 'on' : 'off'}`}
+              onClick={handleToggleFees}
+              title="Turn estimated broker trading fees on or off"
+            >
+              💸 Fees: {activeIncludeFees ? 'ON' : 'OFF'}
+            </button>
+          )}
 
-          {renderExitProfileToggle(false)}
+          {!isCompactViewer && renderExitProfileToggle(false)}
 
-          {renderConfluenceDegreeToggle(false)}
+          {!isCompactViewer && renderConfluenceDegreeToggle(false)}
+
+          {!isCompactViewer && (
+            <button
+              type="button"
+              className="calendar-confluence-btn"
+              aria-pressed={showButtonGuide}
+              onClick={() => setShowButtonGuide((prev) => !prev)}
+              title="Simple plain-English guide explaining what every button on this calendar does"
+            >
+              📖 {showButtonGuide ? 'Hide Button Guide' : 'What Do These Buttons Do?'}
+            </button>
+          )}
 
           {/* Risk unit size selection */}
-          <div className="risk-input-group">
-            <span>Risk/Trade:</span>
-            <input 
-              type="number" 
-              className="risk-input" 
-              value={riskPerR} 
-              onChange={(e) => setRiskPerR(Math.max(0, parseFloat(e.target.value) || 0))}
-              min="0"
-              step="10"
-            />
-            <span>USD</span>
-          </div>
+          {!isCompactViewer && (
+            <div className="risk-input-group">
+              <span>Risk/Trade:</span>
+              <input 
+                type="number" 
+                className="risk-input" 
+                value={riskPerR} 
+                onChange={(e) => setRiskPerR(Math.max(0, parseFloat(e.target.value) || 0))}
+                min="0"
+                step="10"
+              />
+              <span>USD</span>
+            </div>
+          )}
 
           {/* Month Navigator */}
           <div className="month-navigator">
@@ -1353,9 +1506,70 @@ export function ExpandableCalendar({
             <button type="button" className="nav-btn" onClick={handleNextMonth}>&rarr;</button>
           </div>
         </div>
+
+        {/* Plain-English Best-Case Explanation & Button Guide (Super Admin Only) */}
+        {!isCompactViewer && (bestCaseMode || showButtonGuide) && (
+          <div
+            style={{
+              marginTop: '14px',
+              padding: '14px 16px',
+              borderRadius: '10px',
+              background: bestCaseMode ? 'rgba(16, 185, 129, 0.08)' : 'rgba(56, 189, 248, 0.07)',
+              border: bestCaseMode ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(56, 189, 248, 0.28)',
+              fontSize: '0.8rem',
+              lineHeight: 1.55,
+              color: '#e2e8f0'
+            }}
+          >
+            {bestCaseMode && (
+              <div style={{ marginBottom: showButtonGuide ? '12px' : 0 }}>
+                <div style={{ fontWeight: 800, color: '#6ee7b7', marginBottom: '6px' }}>
+                  ✨ BEST-CASE SMART FILTER IS ON — Why These Results Are Stronger
+                </div>
+                <p style={{ margin: '0 0 6px', color: '#cbd5e1' }}>
+                  This view shows what each day would have made if you only took your strongest setups across{' '}
+                  <strong>{activeStyleFilter === 'all' ? 'Scalp, Intraday, and Swing' : activeStyleFilter.toUpperCase()}</strong>:
+                  {' '}
+                  <strong className={getPnlClass(totalCombinedR)}>{formatPNLString(totalCombinedR)}</strong>
+                  {' '}({activeWinRate !== null ? `${activeWinRate.toFixed(1)}% wins` : '—'}) compared to{' '}
+                  <strong>{formatPNLString(unfilteredActiveTotalR)}</strong> taking every raw trade (
+                  <strong className={getPnlClass(confluenceDeltaR)}>
+                    {confluenceDeltaR >= 0 ? '+' : ''}{confluenceDeltaR.toFixed(2)}R difference
+                  </strong>).
+                </p>
+                <ul style={{ margin: 0, paddingLeft: '18px', color: '#cbd5e1' }}>
+                  <li><strong>Skipped Against-Trend trades:</strong> Removed setups that fought the big-picture EdgeFinder direction (historically only 14% wins).</li>
+                  <li><strong>Skipped Sideways chop:</strong> Removed deadlocked flat charts where buyers and sellers were tied (0% wins on Intraday).</li>
+                  <li><strong>Skipped High-Risk Reversal Scalps:</strong> Kept strong continuation scalps and moved weak reversal scalps out of the main score.</li>
+                  <li><strong>Skipped Cold-Streak Assets Automatically:</strong> If an asset was losing over its last 15–20 trades, it was paused in this test—and automatically turned back on as soon as its last 4–5 trades started winning again.</li>
+                  <li><strong>Kept ALL Sessions Open:</strong> London, New York, and Asia trades are all still included here—nothing was cut by session.</li>
+                </ul>
+              </div>
+            )}
+
+            {showButtonGuide && (
+              <div>
+                <div style={{ fontWeight: 800, color: '#7dd3fc', marginBottom: '6px' }}>
+                  📖 Simple Guide — What Every Button On This Calendar Does
+                </div>
+                <ul style={{ margin: 0, paddingLeft: '18px', color: '#cbd5e1' }}>
+                  <li><strong>Intraday / Scalping / Swing / All:</strong> Switches the calendar between quick scalps, same-day trades, multi-day swings, or all three together.</li>
+                  <li><strong>All / Forex / Futures:</strong> Filters the calendar to show only Forex currency pairs, only Futures contracts, or both.</li>
+                  <li><strong>✨ Best-Case Filter:</strong> Turns on our smart simulation so you can see what each day would have made without the worst-performing setups and cold-streak assets.</li>
+                  <li><strong>🛡️ Scalp Rules:</strong> Turns our live Scalping trend-match rule on or off so you can compare before vs. after.</li>
+                  <li><strong>All Levels / Strong / Agrees / Against Trend:</strong> Lets you check how trades performed depending on how strongly EdgeFinder agreed with them.</li>
+                  <li><strong>⚡ Quick 0.5R / 🎯 1.5R / 🎯 2R / ⚖️ 80/20 Live / 🚀 3R:</strong> Tests different profit-taking styles on the exact same trades to see which exit pays best.</li>
+                  <li><strong>💸 Fees ON/OFF:</strong> Subtracts estimated broker fees from every trade so you see realistic net profit.</li>
+                  <li><strong>Risk/Trade ($):</strong> Converts your R results into dollars based on how much you risk per trade (example: $100 per 1R).</li>
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Macro Catalyst Legend & Month Quick-Jump Bar */}
+      {/* Macro Catalyst Legend & Month Quick-Jump Bar (Super Admin Only) */}
+      {!isCompactViewer && (
       <div className="calendar-macro-legend-bar glass-card">
         <div className="macro-legend-keys">
           <span className="macro-legend-heading">MACRO CATALYSTS:</span>
@@ -1423,6 +1637,7 @@ export function ExpandableCalendar({
           </button>
         </div>
       </div>
+      )}
 
       {/* Weekdays Header */}
       <div className="calendar-grid">

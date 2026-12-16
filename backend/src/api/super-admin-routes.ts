@@ -3164,6 +3164,57 @@ router.post('/daily-ledger/unpublish', verifySuperAdmin, async (req: Request, re
   }
 });
 
+/**
+ * GET /api/super-admin/calendar-visibility
+ * PUT /api/super-admin/calendar-visibility
+ * Controls whether Admins and Clients can see the simplified Performance Calendar.
+ * Super Admin always has full calendar access. Default: admins=false, clients=false.
+ */
+router.get('/calendar-visibility', verifySuperAdmin, async (_req: Request, res: Response) => {
+  try {
+    const rows = await queryDb<{ value: string }>(
+      `SELECT value FROM superadmin_strategy_settings WHERE key = 'calendar_visibility_config'`
+    ).catch(() => []);
+    const defaults = { super_admin: true, admins: false, clients: false };
+    if (rows.length > 0 && rows[0].value) {
+      try {
+        const parsed = JSON.parse(rows[0].value);
+        return res.json({
+          success: true,
+          visibility: {
+            super_admin: true,
+            admins: Boolean(parsed.admins),
+            clients: Boolean(parsed.clients)
+          }
+        });
+      } catch {}
+    }
+    return res.json({ success: true, visibility: defaults });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put('/calendar-visibility', verifySuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { admins, clients } = req.body || {};
+    const nextConfig = {
+      super_admin: true,
+      admins: Boolean(admins),
+      clients: Boolean(clients)
+    };
+    const now = new Date().toISOString();
+    await queryDb(`DELETE FROM superadmin_strategy_settings WHERE key = 'calendar_visibility_config'`);
+    await queryDb(
+      `INSERT INTO superadmin_strategy_settings (key, value, updated_at) VALUES ('calendar_visibility_config', ?, ?)`,
+      [JSON.stringify(nextConfig), now]
+    );
+    return res.json({ success: true, visibility: nextConfig, updatedAt: now });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 export default router;
 
 

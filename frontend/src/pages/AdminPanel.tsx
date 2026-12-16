@@ -243,10 +243,56 @@ export const AdminPanel: React.FC = () => {
   };
 
   const [supportUnreadCount, _setSupportUnreadCount] = useState(0);
-  const [strategyFilter, setStrategyFilter] = useState<'all' | 'sentinel_v2' | 'manna_snd'>('all');
+  const [strategyFilter, setStrategyFilter] = useState<'all' | 'sentinel_v2' | 'manna_snd'>('manna_snd');
   const [includeFees, toggleFees] = useFeesToggle();
   const { analytics, refetch: refetchAnalytics } = useAnalytics(strategyFilter);
   const { canAccessConfluenceAnalytics } = useConfluenceAnalyticsAccess();
+  const [calendarVisibility, setCalendarVisibility] = useState<{ super_admin: boolean; admins: boolean; clients: boolean }>({
+    super_admin: true,
+    admins: false,
+    clients: false
+  });
+  const [savingCalendarVis, setSavingCalendarVis] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_BASE}/api/edge-finder/calendar-visibility`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.visibility) {
+          setCalendarVisibility(data.visibility);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const updateCalendarVisibility = async (patch: Partial<{ admins: boolean; clients: boolean }>) => {
+    const next = {
+      super_admin: true,
+      admins: patch.admins !== undefined ? patch.admins : calendarVisibility.admins,
+      clients: patch.clients !== undefined ? patch.clients : calendarVisibility.clients
+    };
+    setCalendarVisibility(next);
+    setSavingCalendarVis(true);
+    try {
+      await fetch(`${API_BASE}/api/super-admin/calendar-visibility`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-role': 'super_admin',
+          'x-user-email': user?.email || 'chadwinsolomon@gmail.com'
+        },
+        body: JSON.stringify(next)
+      });
+    } catch {
+      // ignore
+    } finally {
+      setSavingCalendarVis(false);
+    }
+  };
 
   const handleDeleteArchive = async (archiveId: string, archiveName: string) => {
     if (!window.confirm(`⚠️ Are you sure you want to PERMANENTLY DELETE archive dataset '${archiveName}' (${archiveId})?\n\nThis action cannot be undone.`)) {
@@ -1474,14 +1520,80 @@ export const AdminPanel: React.FC = () => {
               ))}
             </div>
 
-        <ExpandableCalendar
-          outcomes={recentOutcomes}
-          mtfOutcomes={analytics?.mtfOutcomes || []}
-          strategyFilter={strategyFilter}
-          enableStyleToggle={true}
-          includeFees={includeFees}
-          onToggleFees={toggleFees}
-        />
+        {isSuperAdmin && (
+          <div
+            className="glass-card font-mono"
+            style={{
+              margin: '12px 0',
+              padding: '12px 16px',
+              borderRadius: '10px',
+              border: '1px solid rgba(56, 189, 248, 0.28)',
+              background: 'rgba(15, 23, 42, 0.6)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#e2e8f0' }}>
+                🔒 Who Can See the Performance Calendar?
+              </div>
+              <div style={{ fontSize: '0.73rem', color: '#94a3b8', marginTop: '2px' }}>
+                Right now only Super Admin sees the full calendar. When you turn it ON for Admins or Clients, they only see a simple summary—never your internal filters or Best-Case simulator.
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={savingCalendarVis}
+                onClick={() => updateCalendarVisibility({ admins: !calendarVisibility.admins })}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: `1px solid ${calendarVisibility.admins ? 'rgba(16,185,129,0.65)' : 'rgba(255,255,255,0.2)'}`,
+                  background: calendarVisibility.admins ? 'rgba(16,185,129,0.2)' : 'rgba(0,0,0,0.35)',
+                  color: calendarVisibility.admins ? '#6ee7b7' : '#cbd5e1'
+                }}
+              >
+                Admins Calendar: {calendarVisibility.admins ? 'ON (Simple View)' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                disabled={savingCalendarVis}
+                onClick={() => updateCalendarVisibility({ clients: !calendarVisibility.clients })}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: `1px solid ${calendarVisibility.clients ? 'rgba(16,185,129,0.65)' : 'rgba(255,255,255,0.2)'}`,
+                  background: calendarVisibility.clients ? 'rgba(16,185,129,0.2)' : 'rgba(0,0,0,0.35)',
+                  color: calendarVisibility.clients ? '#6ee7b7' : '#cbd5e1'
+                }}
+              >
+                Clients Calendar: {calendarVisibility.clients ? 'ON (Simple View)' : 'OFF'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(isSuperAdmin || calendarVisibility.admins) && (
+          <ExpandableCalendar
+            outcomes={recentOutcomes}
+            mtfOutcomes={analytics?.mtfOutcomes || []}
+            strategyFilter={strategyFilter}
+            enableStyleToggle={true}
+            includeFees={includeFees}
+            onToggleFees={toggleFees}
+            viewerMode={isSuperAdmin ? 'super_admin' : 'compact'}
+          />
+        )}
 
         <MetricsPanel />
 

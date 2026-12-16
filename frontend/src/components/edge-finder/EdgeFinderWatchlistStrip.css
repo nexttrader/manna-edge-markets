@@ -1,0 +1,292 @@
+/* Dashboard Front-Page Single-Line EdgeFinder Watchlist Ticker Strip */
+
+.ef-wl-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(212, 175, 55, 0.34);
+  background: linear-gradient(90deg, rgba(212, 175, 55, 0.08), rgba(20, 11, 38, 0.86) 28%, rgba(20, 11, 38, 0.86));
+  min-width: 0;
+}
+
+.ef-wl-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  padding-right: 10px;
+  border-right: 1px solid rgba(212, 175, 55, 0.22);
+}
+
+.ef-wl-star {
+  color: #DFC46B;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.ef-wl-title {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f3efff;
+  white-space: nowrap;
+}
+
+.ef-wl-count {
+  font-size: 0.65rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(207, 197, 232, 0.82);
+  border: 1px solid rgba(167, 139, 250, 0.22);
+  white-space: nowrap;
+}
+
+.ef-wl-count.has-live {
+  background: rgba(0, 230, 118, 0.16);
+  color: #69f0ae;
+  border-color: rgba(0, 230, 118, 0.42);
+}
+
+/* Single-line horizontal ticker row with inset focus outlines */
+.ef-wl-scroll-track {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 2px 1px;
+}
+
+.ef-wl-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.24);
+  background: rgba(255, 255, 255, 0.04);
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.ef-wl-chip.is-live-long {
+  border-color: rgba(0, 230, 118, 0.48);
+  background: rgba(0, 230, 118, 0.12);
+}
+
+.ef-wl-chip.is-live-short {
+  border-color: rgba(255, 82, 82, 0.5);
+  background: rgba(255, 82, 82, 0.12);
+}
+
+.ef-wl-chip.is-selected {
+  box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.65);
+  border-color: #DFC46B;
+}
+
+.ef-wl-chip:hover {
+  transform: translateY(-1px);
+}
+
+.ef-wl-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 9px;
+  background: transparent;
+  border: none;
+  color: #ffffff;
+  font-size: 0.73rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  outline-offset: -2px;
+}
+
+.ef-wl-chip.is-standby .ef-wl-chip-main {
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.ef-wl-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ef-wl-dot.is-long {
+  background: #00e676;
+  box-shadow: 0 0 7px rgba(0, 230, 118, 0.85);
+}
+
+.ef-wl-dot.is-short {
+  background: #ff5252;
+  box-shadow: 0 0 7px rgba(255, 82, 82, 0.85);
+}
+
+.ef-wl-dot.is-idle {
+  background: rgba(148, 163, 184, 0.55);
+}
+
+.ef-wl-sym {
+  letter-spacing: 0.02em;
+}
+
+.ef-wl-desks {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ef-wl-desk-pill {
+  font-size: 0.6rem;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #f8fafc;
+  letter-spacing: 0.04em;
+}
+
+.ef-wl-desk-pill.is-current-desk {
+  background: rgba(212, 175, 55, 0.3);
+  color: #DFC46B;
+}
+
+.ef-wl-idle-tag {
+  font-size: 0.62rem;
+  font-weight: 500;
+  opacity: 0.65;
+}
+
+.ef-wl-chip-remove {
+  min-inline-size: 22px;
+  min-block-size: 22px;
+  margin-right: 2px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(207, 197, 232, 0.62);
+  font-size: 0.82rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  outline-offset: -2px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.ef-wl-chip-remove:hover {
+  background: rgba(255, 82, 82, 0.22);
+  color: #ff8a80;
+}
+
+.ef-wl-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ef-wl-action-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(212, 175, 55, 0.34);
+  background: rgba(212, 175, 55, 0.1);
+  color: #DFC46B;
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.ef-wl-action-btn:hover,
+.ef-wl-action-btn.is-active {
+  background: rgba(212, 175, 55, 0.24);
+  border-color: rgba(212, 175, 55, 0.65);
+}
+
+/* Light theme support */
+html[data-theme="light"] .ef-wl-strip {
+  background: linear-gradient(90deg, rgba(180, 130, 20, 0.1), #ffffff 28%, #ffffff);
+  border-color: rgba(180, 130, 20, 0.34);
+}
+
+html[data-theme="light"] .ef-wl-title {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .ef-wl-star {
+  color: #8a6100;
+}
+
+html[data-theme="light"] .ef-wl-count {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+html[data-theme="light"] .ef-wl-count.has-live {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.38);
+}
+
+html[data-theme="light"] .ef-wl-chip {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+html[data-theme="light"] .ef-wl-chip.is-live-long {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(5, 150, 105, 0.42);
+}
+
+html[data-theme="light"] .ef-wl-chip.is-live-short {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(220, 38, 38, 0.4);
+}
+
+html[data-theme="light"] .ef-wl-chip-main {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .ef-wl-chip.is-standby .ef-wl-chip-main {
+  color: #475569;
+}
+
+html[data-theme="light"] .ef-wl-desk-pill {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+html[data-theme="light"] .ef-wl-desk-pill.is-current-desk {
+  background: rgba(180, 130, 20, 0.18);
+  color: #7a5500;
+}
+
+html[data-theme="light"] .ef-wl-action-btn {
+  color: #7a5500;
+  border-color: rgba(180, 130, 20, 0.38);
+  background: rgba(180, 130, 20, 0.08);
+}
+
+@media (max-width: 768px) {
+  .ef-wl-strip {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .ef-wl-lead {
+    border-right: none;
+    padding-right: 0;
+  }
+}

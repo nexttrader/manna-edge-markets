@@ -425,6 +425,7 @@ export interface EdgeFinderSnapshot {
 
 const ROLLOUT_KEY = 'edge_finder_rollout';
 const CONFLUENCE_ROLLOUT_KEY = 'edge_finder_confluence_analytics_rollout';
+const BRIDGE_ROLLOUT_KEY = 'edge_finder_signal_bridge_rollout';
 const MACRO_OVERRIDES_KEY = 'edge_finder_macro_overrides';
 const SNAPSHOT_FILE = path.join(process.cwd(), 'edge_finder_settings_snapshot.json');
 const CFTC_ENDPOINT = 'https://publicreporting.cftc.gov/resource/6dca-aqww.json';
@@ -1437,6 +1438,7 @@ function roundTo(val: number, decimals = 2): number {
 function readDiskSnapshot(): {
   rollout?: EdgeFinderRollout;
   confluenceAnalyticsRollout?: EdgeFinderRollout;
+  bridgeRollout?: EdgeFinderRollout;
   macroOverrides?: Partial<Record<EconomyCode, Partial<MacroEconomyData>>>;
 } {
   if (isTestEnv()) return {};
@@ -1453,6 +1455,7 @@ function readDiskSnapshot(): {
 function writeDiskSnapshot(patch: {
   rollout?: EdgeFinderRollout;
   confluenceAnalyticsRollout?: EdgeFinderRollout;
+  bridgeRollout?: EdgeFinderRollout;
   macroOverrides?: Partial<Record<EconomyCode, Partial<MacroEconomyData>>>;
 }): void {
   if (isTestEnv()) return;
@@ -1576,6 +1579,50 @@ export async function updateConfluenceAnalyticsRollout(
 }
 
 export function canRoleAccessConfluenceAnalytics(
+  role: string | undefined | null,
+  rollout: EdgeFinderRollout
+): boolean {
+  const normalized = (role || '').toLowerCase().trim();
+  if (normalized === 'super_admin') return true;
+  if (normalized === 'admin') return rollout.visibleToAdmins === true;
+  if (normalized === 'trader') return rollout.visibleToTraders === true;
+  return false;
+}
+
+export async function getEdgeFinderBridgeRollout(): Promise<EdgeFinderRollout> {
+  const dbVal = await readSettingJson<EdgeFinderRollout>(BRIDGE_ROLLOUT_KEY);
+  if (dbVal && typeof dbVal.visibleToAdmins === 'boolean' && typeof dbVal.visibleToTraders === 'boolean') {
+    return dbVal;
+  }
+  const disk = readDiskSnapshot();
+  if (disk.bridgeRollout) {
+    return disk.bridgeRollout;
+  }
+  return {
+    visibleToAdmins: false,
+    visibleToTraders: false,
+    updatedAt: new Date().toISOString(),
+    updatedBy: 'system'
+  };
+}
+
+export async function updateEdgeFinderBridgeRollout(
+  patch: Partial<Pick<EdgeFinderRollout, 'visibleToAdmins' | 'visibleToTraders'>>,
+  updatedBy = 'super_admin'
+): Promise<EdgeFinderRollout> {
+  const current = await getEdgeFinderBridgeRollout();
+  const next: EdgeFinderRollout = {
+    visibleToAdmins: typeof patch.visibleToAdmins === 'boolean' ? patch.visibleToAdmins : current.visibleToAdmins,
+    visibleToTraders: typeof patch.visibleToTraders === 'boolean' ? patch.visibleToTraders : current.visibleToTraders,
+    updatedAt: new Date().toISOString(),
+    updatedBy
+  };
+  await writeSettingJson(BRIDGE_ROLLOUT_KEY, next);
+  writeDiskSnapshot({ bridgeRollout: next });
+  return next;
+}
+
+export function canRoleAccessEdgeFinderBridge(
   role: string | undefined | null,
   rollout: EdgeFinderRollout
 ): boolean {
@@ -2980,6 +3027,60 @@ function deriveSeasonality(
   };
 }
 
+export interface TrendConfirmedSeasonalityResult {
+  effectiveSignal: -1 | 0 | 1;
+  effectiveWeight: number;
+  contribution: number;
+  regime: 'CONFIRMED_TAILWIND' | 'SEASONAL_DIVERGENCE' | 'NEUTRAL';
+  plainSummary: string;
+}
+
+/**
+ * Constructive Trend-Confirmed Seasonality:
+ * - When the live daily trend AGREES with 10-year monthly history, seasonality gives a +0.50 tailwind boost.
+ * - When the live daily trend DISAGREES with history (like a strong macro shift), seasonality is neutralized
+ *   to 0.00 so old calendar averages never fight live price action or break Strong Confluence.
+ */
+export function computeTrendConfirmedSeasonality(
+  rawSeasonalityScore: -1 | 0 | 1,
+  trendScoreRaw: number
+): TrendConfirmedSeasonalityResult {
+  if (rawSeasonalityScore === 0) {
+    return {
+      effectiveSignal: 0,
+      effectiveWeight: 0,
+      contribution: 0,
+      regime: 'NEUTRAL',
+      plainSummary: 'No strong seasonal bias this month'
+    };
+  }
+  if (trendScoreRaw !== 0 && Math.sign(rawSeasonalityScore) === Math.sign(trendScoreRaw)) {
+    return {
+      effectiveSignal: rawSeasonalityScore,
+      effectiveWeight: 0.5,
+      contribution: roundTo(rawSeasonalityScore * 0.5, 2),
+      regime: 'CONFIRMED_TAILWIND',
+      plainSummary: 'Seasonal Tailwind Confirmed (matches live trend)'
+    };
+  }
+  if (trendScoreRaw !== 0 && Math.sign(rawSeasonalityScore) !== Math.sign(trendScoreRaw)) {
+    return {
+      effectiveSignal: 0,
+      effectiveWeight: 0,
+      contribution: 0,
+      regime: 'SEASONAL_DIVERGENCE',
+      plainSummary: 'Seasonal Divergence — live trend is stronger than the usual monthly pattern (neutralized)'
+    };
+  }
+  return {
+    effectiveSignal: 0,
+    effectiveWeight: 0,
+    contribution: 0,
+    regime: 'NEUTRAL',
+    plainSummary: 'Waiting for live trend to confirm the monthly pattern'
+  };
+}
+
 function signalFromDiff(diff: number, threshold: number): -1 | 0 | 1 {
   if (diff >= threshold) return 1;
   if (diff <= -threshold) return -1;
@@ -4149,6 +4250,8 @@ async function executeEdgeFinderSnapshotBuild(forceRefresh = false): Promise<Edg
     const seasonality = deriveSeasonality(asset, monthlyReturns10Y, monthlyWinRate10Y);
     const { factors: macroFactors, tugOfWar } = buildMacroTugOfWar(asset, econByCode, cot, trendDirection);
 
+    const seasonalEval = computeTrendConfirmedSeasonality(seasonality.seasonalityScore, trendScoreRaw);
+
     const baseFactorsWithoutManna: FactorBreakdownItem[] = [
       {
         key: 'cot',
@@ -4157,25 +4260,25 @@ async function executeEdgeFinderSnapshotBuild(forceRefresh = false): Promise<Edg
         signal: cot.cotScore,
         weight: 1.5,
         contribution: roundTo(cot.cotScore * 1.5, 2),
-        detail: `${cot.longPct.toFixed(1)}% Non-Comm Long · 52W Idx ${cot.cotIndex52w.toFixed(0)}% (WoW ${cot.netChangeWoW >= 0 ? '+' : ''}${cot.netChangeWoW.toLocaleString()}) [${cot.reportDate}]`
+        detail: `${cot.longPct.toFixed(1)}% Big Traders Long · 52-Week Rank ${cot.cotIndex52w.toFixed(0)}% (Weekly Change ${cot.netChangeWoW >= 0 ? '+' : ''}${cot.netChangeWoW.toLocaleString()}) [${cot.reportDate}]`
       },
       {
         key: 'retailSentiment',
-        label: 'Retail Contrarian',
+        label: 'Retail Crowd Opposite',
         category: 'Sentiment',
         signal: retailSentiment.sentimentScore,
         weight: 1.0,
         contribution: roundTo(retailSentiment.sentimentScore * 1.0, 2),
-        detail: `CFTC Small Spec ${retailSentiment.longPct.toFixed(1)}% Long → Contrarian ${retailSentiment.contrarianBias}`
+        detail: `Small Traders ${retailSentiment.longPct.toFixed(1)}% Long → Opposite Bias: ${retailSentiment.contrarianBias}`
       },
       {
         key: 'seasonality',
-        label: '10Y Live Seasonality',
+        label: '10Y Seasonal Tailwind',
         category: 'Statistical',
-        signal: seasonality.seasonalityScore,
-        weight: 0.75,
-        contribution: roundTo(seasonality.seasonalityScore * 0.75, 2),
-        detail: `Month avg ${seasonality.currentMonthAvgReturn >= 0 ? '+' : ''}${seasonality.currentMonthAvgReturn.toFixed(2)}% (${seasonality.currentMonthWinRate}% Win)`
+        signal: seasonalEval.effectiveSignal,
+        weight: seasonalEval.effectiveWeight,
+        contribution: seasonalEval.contribution,
+        detail: `${seasonalEval.plainSummary} (10Y avg ${seasonality.currentMonthAvgReturn >= 0 ? '+' : ''}${seasonality.currentMonthAvgReturn.toFixed(2)}%, ${seasonality.currentMonthWinRate}% up months)`
       },
       {
         key: 'trend',
@@ -4281,7 +4384,7 @@ async function executeEdgeFinderSnapshotBuild(forceRefresh = false): Promise<Edg
       timeframeConfluence,
       cotScore: cotContrib,
       retailScore: retailContrib,
-      seasonalityScore: roundTo(seasonality.seasonalityScore * 0.75, 2),
+      seasonalityScore: seasonalEval.contribution,
       trendScore: roundTo(trendScoreRaw * 1.25, 2),
       fundamentalScore,
       mannaFlowScore: roundTo(mannaSignal * 0.75, 2),
@@ -4829,10 +4932,12 @@ export async function reconstructHistoricalScorecardsAtTimestamps(
         conviction_score: item.convictionScore ?? 80
       };
 
+      const histSeasonalEval = computeTrendConfirmedSeasonality(seasonalityScore, trendScoreRaw);
+
       const preMannaScore =
         cotHist.cot +
         cotHist.retail +
-        seasonalityScore * 0.75 +
+        histSeasonalEval.contribution +
         trendScoreRaw * 1.25 +
         macroFactors.reduce((s, f) => s + f.signal * f.weight, 0);
 
@@ -4844,8 +4949,8 @@ export async function reconstructHistoricalScorecardsAtTimestamps(
 
       const factors: FactorBreakdownItem[] = [
         { key: 'cot', label: 'COT Smart Money', category: 'Sentiment', signal: histCotScore, weight: 1.5, contribution: roundTo(cotHist.cot, 2), detail: `COT ${targetDateStr}` },
-        { key: 'retailSentiment', label: 'Retail Contrarian', category: 'Sentiment', signal: histRetailScore, weight: 1.0, contribution: roundTo(cotHist.retail, 2), detail: `Retail ${targetDateStr}` },
-        { key: 'seasonality', label: '10Y Live Seasonality', category: 'Statistical', signal: seasonalityScore, weight: 0.75, contribution: roundTo(seasonalityScore * 0.75, 2), detail: `Month ${targetMonthIdx + 1}` },
+        { key: 'retailSentiment', label: 'Retail Crowd Opposite', category: 'Sentiment', signal: histRetailScore, weight: 1.0, contribution: roundTo(cotHist.retail, 2), detail: `Retail ${targetDateStr}` },
+        { key: 'seasonality', label: '10Y Seasonal Tailwind', category: 'Statistical', signal: histSeasonalEval.effectiveSignal, weight: histSeasonalEval.effectiveWeight, contribution: histSeasonalEval.contribution, detail: `${histSeasonalEval.plainSummary} (Month ${targetMonthIdx + 1})` },
         { key: 'trend', label: 'Daily EMA & RSI Trend', category: 'Technical', signal: trendScoreRaw, weight: 1.25, contribution: roundTo(trendScoreRaw * 1.25, 2), detail: trendDirection },
         ...macroFactors.map((mf) => ({ ...mf, contribution: roundTo(mf.signal * mf.weight, 2) })),
         { key: 'mannaKillzone', label: 'Manna Killzone Order-Flow', category: 'Manna Flow', signal: mannaSignal, weight: 0.75, contribution: roundTo(mannaSignal * 0.75, 2), detail: 'Signal active' }
@@ -4902,7 +5007,7 @@ export async function reconstructHistoricalScorecardsAtTimestamps(
         timeframeConfluence,
         cotScore: cotHist.cot,
         retailScore: cotHist.retail,
-        seasonalityScore: roundTo(seasonalityScore * 0.75, 2),
+        seasonalityScore: histSeasonalEval.contribution,
         trendScore: roundTo(trendScoreRaw * 1.25, 2),
         fundamentalScore,
         mannaFlowScore: roundTo(mannaSignal * 0.75, 2),

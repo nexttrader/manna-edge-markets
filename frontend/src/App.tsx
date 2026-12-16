@@ -7,9 +7,11 @@ import { AdminPanel } from './pages/AdminPanel';
 import { SuperAdminPanel } from './pages/SuperAdminPanel';
 import { SetupDetail } from './pages/SetupDetail';
 import { EdgeFinderPage } from './pages/EdgeFinderPage';
+import { TradingViewSetupPage } from './pages/TradingViewSetupPage';
 import { RecordWallPage } from './pages/RecordWallPage';
 import { useAuth } from './context/AuthContext';
 import { useEdgeFinderAccess } from './hooks/useEdgeFinder';
+import { useEdgeFinderBridgeAccess } from './hooks/useEdgeFinderBridge';
 import { MaintenanceProvider } from './context/MaintenanceContext';
 import { AdminMaintenanceBanner } from './components/AdminMaintenanceBanner';
 import { ImpersonationBanner } from './components/ImpersonationBanner';
@@ -58,6 +60,32 @@ function ProtectedEdgeFinderRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!canAccessEdgeFinder) {
+    return <Navigate to={user ? '/dashboard' : '/'} replace />;
+  }
+
+  return <>{children}</>;
+}
+
+function ProtectedBridgeRoute({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const { canAccessBridge, loading } = useEdgeFinderBridgeAccess();
+
+  if (loading && !canAccessBridge) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        background: '#140926',
+        color: '#DFC46B',
+        display: 'grid',
+        placeItems: 'center',
+        fontFamily: 'monospace'
+      }}>
+        Verifying TradingView Auto-Plot access...
+      </div>
+    );
+  }
+
+  if (!canAccessBridge) {
     return <Navigate to={user ? '/dashboard' : '/'} replace />;
   }
 
@@ -196,6 +224,14 @@ function App() {
               <EdgeFinderPage />
             </ProtectedEdgeFinderRoute>
           } 
+        />
+        <Route
+          path="/tradingview-setup"
+          element={
+            <ProtectedBridgeRoute>
+              <TradingViewSetupPage />
+            </ProtectedBridgeRoute>
+          }
         />
         <Route 
           path="/setup/:id" 

@@ -152,16 +152,28 @@ export const HomePage: React.FC = () => {
     }
   }, [supportsNativePopover]);
 
+  const handleLogout = useCallback(() => {
+    closeMobileMenu();
+    if (window.confirm('Sign out of Manna Edge Markets?')) {
+      logout();
+    }
+  }, [closeMobileMenu, logout]);
+
   useEffect(() => {
-    if (user) return;
     const headerEl = headerRef.current;
     const innerEl = navInnerRef.current;
     const menuEl = menuListRef.current as (HTMLUListElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
     if (!headerEl || !innerEl || !menuEl) return;
 
+    // Reset cached collapse width whenever auth state or nav items change
+    lastCollapsedWidthRef.current = 0;
+    isWideRef.current = false;
+
+    let disposed = false;
     let rafId = 0;
 
     const syncNavLayout = () => {
+      if (disposed) return;
       const currentWidth = headerEl.clientWidth;
       if (!isWideRef.current && lastCollapsedWidthRef.current > 0 && currentWidth <= lastCollapsedWidthRef.current) {
         return;
@@ -173,7 +185,8 @@ export const HomePage: React.FC = () => {
       headerEl.classList.add('is-wide');
       menuEl.removeAttribute('popover');
 
-      const fitsInline = innerEl.scrollWidth <= innerEl.clientWidth + 1 && currentWidth >= 820;
+      const minWideWidth = user ? 768 : 820;
+      const fitsInline = innerEl.scrollWidth <= innerEl.clientWidth + 1 && currentWidth >= minWideWidth;
 
       if (fitsInline) {
         isWideRef.current = true;
@@ -209,7 +222,15 @@ export const HomePage: React.FC = () => {
     ro.observe(headerEl);
     ro.observe(menuEl);
 
+    document.fonts?.ready?.then(() => {
+      if (!disposed) {
+        lastCollapsedWidthRef.current = 0;
+        syncNavLayout();
+      }
+    });
+
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
@@ -302,33 +323,86 @@ export const HomePage: React.FC = () => {
 
           {user ? (
             <>
-              <div className="nav-center">
-                <KillzoneClock />
-              </div>
-
-              <div className="nav-actions">
-                <ThemeToggle compact />
-                {hasRecordWall && (
-                  <Link to="/record-wall" className="btn-nav-outline btn-nav-record">
-                    Record Wall
-                  </Link>
-                )}
-                <div className="user-badge-box">
-                  <span className="user-role-tag">{user.role.toUpperCase()}</span>
-                  <span className="user-email">{user.email}</span>
-                  <Link to="/dashboard" className="btn-nav-primary">
-                    Live Signals
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm('Sign out of Manna Edge Markets?')) logout();
-                    }}
-                    className="btn-nav-logout"
+              {/* Single Semantic Authenticated Nav (Inline on Wide, Native Popover on Narrow) */}
+              <nav className="home-primary-nav auth-primary-nav" aria-label="Primary">
+                <button
+                  type="button"
+                  className="home-menu-btn"
+                  aria-controls="home-site-menu"
+                  aria-expanded={!supportsNativePopover ? fallbackMenuOpen : undefined}
+                  {...(supportsNativePopover
+                    ? ({ popovertarget: 'home-site-menu', popovertargetaction: 'toggle' } as Record<string, string>)
+                    : { onClick: () => setFallbackMenuOpen((prev) => !prev) })}
+                >
+                  <svg
+                    className="home-menu-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    aria-hidden="true"
                   >
-                    Logout
-                  </button>
-                </div>
+                    <line x1="4" y1="7" x2="20" y2="7" />
+                    <line x1="4" y1="12" x2="20" y2="12" />
+                    <line x1="4" y1="17" x2="20" y2="17" />
+                  </svg>
+                  <span className="visually-hidden">Menu</span>
+                </button>
+
+                <ul
+                  id="home-site-menu"
+                  ref={menuListRef}
+                  className={`home-site-menu auth-site-menu ${fallbackMenuOpen ? 'is-fallback-open' : ''}`}
+                  {...(supportsNativePopover ? ({ popover: 'auto' } as Record<string, string>) : {})}
+                >
+                  {hasRecordWall && (
+                    <li>
+                      <Link to="/record-wall" className="home-nav-link is-accent" onClick={closeMobileMenu}>
+                        Record Wall
+                      </Link>
+                    </li>
+                  )}
+                  <li className="auth-user-item">
+                    <div className="auth-user-pill" title={`${user.role.toUpperCase()} · ${user.email}`}>
+                      <span className="user-role-tag">{user.role.toUpperCase()}</span>
+                      <span className="user-email">{user.email}</span>
+                    </div>
+                  </li>
+                  <li className="home-nav-mobile-only home-nav-divider" aria-hidden="true" />
+                  <li className="home-nav-mobile-only">
+                    <Link to="/dashboard" className="home-nav-link is-gold" onClick={closeMobileMenu}>
+                      Live Signals →
+                    </Link>
+                  </li>
+                  <li className="home-nav-mobile-only">
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="home-nav-link home-nav-logout-item"
+                    >
+                      Logout
+                    </button>
+                  </li>
+                  <li className="home-nav-mobile-only home-nav-theme-row">
+                    <span className="home-nav-theme-label font-mono">Theme</span>
+                    <ThemeToggle />
+                  </li>
+                </ul>
+              </nav>
+
+              <div className="nav-actions auth-nav-actions">
+                <ThemeToggle compact className="home-nav-theme-desktop" />
+                <Link to="/dashboard" className="btn-nav-primary">
+                  Live Signals
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="btn-nav-logout"
+                >
+                  Logout
+                </button>
               </div>
             </>
           ) : (
@@ -430,6 +504,14 @@ export const HomePage: React.FC = () => {
             </>
           )}
         </div>
+
+        {user && (
+          <div className="home-nav-sub-bar font-mono">
+            <div className="container home-sub-bar-container">
+              <KillzoneClock />
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}

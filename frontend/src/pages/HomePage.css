@@ -142,8 +142,7 @@
   margin-inline-end: auto;
 }
 
-.home-nav.is-wide .nav-logo,
-.home-nav.is-authenticated .nav-logo {
+.home-nav.is-wide:not(.is-authenticated) .nav-logo {
   margin-inline-end: 0;
 }
 
@@ -231,13 +230,21 @@
   }
 }
 
-.nav-center {
+/* Authenticated Secondary Sub-Bar (Killzone Scanner Clock) */
+.home-nav-sub-bar {
+  background: rgba(8, 10, 22, 0.88);
+  border-top: 1px solid rgba(212, 175, 55, 0.14);
+  padding-block: 5px;
+}
+
+.home-sub-bar-container {
   display: flex;
   align-items: center;
+  justify-content: center;
   min-width: 0;
 }
 
-/* ── Single Semantic Primary Nav (Guest Mode) ── */
+/* ── Single Semantic Primary Nav (Guest & Authenticated) ── */
 .home-primary-nav {
   display: flex;
   align-items: center;
@@ -448,13 +455,13 @@
   }
 }
 
-.home-nav.is-wide .nav-actions,
-.home-nav.is-authenticated .nav-actions {
+.home-nav.is-wide .nav-actions {
   order: 3;
 }
 
-/* On narrow mobile screens, Sign In lives inside the popover menu so the top bar stays uncluttered */
-.home-nav:not(.is-wide) .btn-nav-signin {
+/* On narrow mobile screens, secondary actions live inside the popover menu so the top bar stays uncluttered */
+.home-nav:not(.is-wide) .btn-nav-signin,
+.home-nav:not(.is-wide) .btn-nav-logout {
   display: none;
 }
 
@@ -472,6 +479,56 @@
   .home-nav:not(.is-wide) .btn-nav-signin {
     display: inline-flex;
   }
+}
+
+/* Authenticated User Pill (Inline in wide header, stacked card inside narrow popover) */
+.auth-user-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px 12px;
+  margin-block-end: 4px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(212, 175, 55, 0.22);
+}
+
+.home-nav.is-wide .auth-site-menu {
+  gap: 10px;
+}
+
+.home-nav.is-wide .auth-user-pill {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  margin-block-end: 0;
+  border-radius: 999px;
+}
+
+.home-nav:not(.is-wide) .auth-user-pill .user-email {
+  white-space: normal;
+  word-break: break-word;
+  color: #e2e8f0;
+}
+
+.home-nav.is-wide .auth-user-pill .user-email {
+  max-inline-size: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-nav-logout-item {
+  width: 100%;
+  color: #fca5a5;
+  justify-content: flex-start;
+}
+
+.home-nav-logout-item:hover {
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.14);
 }
 
 .guest-actions,
@@ -579,6 +636,10 @@
 }
 
 .btn-nav-logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 38px;
   background: rgba(239, 68, 68, 0.12);
   color: #fca5a5;
   border: 1px solid rgba(239, 68, 68, 0.34);
@@ -587,8 +648,17 @@
   font-family: var(--font-label);
   font-size: 0.82rem;
   font-weight: 700;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.btn-nav-logout:hover {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #ffffff;
 }
 
 /* ── Hero Section ── */
@@ -1773,7 +1843,10 @@
   .hero-kpi-strip {
     justify-content: center;
   }
-  .nav-center {
+}
+
+@media (max-width: 768px) {
+  .home-nav-sub-bar {
     display: none;
   }
 }

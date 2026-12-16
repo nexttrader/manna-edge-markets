@@ -50,12 +50,12 @@ const TopicDetailsContent: React.FC<TopicBodyProps> = ({ topic, onSelectTopic })
       <p className="ef-kb-summary">{topic.summary}</p>
 
       <div className="ef-kb-section">
-        <div className="ef-kb-section-label">What It Does &amp; Why Traders Use It</div>
+        <div className="ef-kb-section-label">What This Is &amp; Why It Matters</div>
         <p className="ef-kb-text">{topic.whatItIs}</p>
       </div>
 
       <div className="ef-kb-section ef-kb-section-simple">
-        <div className="ef-kb-section-label">💡 How It Works (Simple Language)</div>
+        <div className="ef-kb-section-label">💡 How It Works (Simple English)</div>
         <ul className="ef-kb-list">
           {topic.simpleExplanation.map((line, i) => (
             <li key={i}>{line}</li>
@@ -66,7 +66,7 @@ const TopicDetailsContent: React.FC<TopicBodyProps> = ({ topic, onSelectTopic })
       {isSuperAdmin && (
         <div className="ef-kb-section ef-kb-section-superadmin">
           <div className="ef-kb-section-label" style={{ color: 'var(--ef-purple-soft, #f3c6ff)' }}>
-            👑 Super Admin Only — Proprietary Calculation &amp; Weights
+            👑 Super Admin Only — How the Score Is Added Up
           </div>
           <ul className="ef-kb-list">
             {topic.calculationFormula.map((line, i) => (
@@ -77,7 +77,7 @@ const TopicDetailsContent: React.FC<TopicBodyProps> = ({ topic, onSelectTopic })
       )}
 
       <div className="ef-kb-section">
-        <div className="ef-kb-section-label">Execution Playbook by Trading Style</div>
+        <div className="ef-kb-section-label">How to Use This for Your Trading Style</div>
         <div className="ef-kb-horizon-grid">
           <div className="ef-kb-horizon-box">
             <div className="ef-kb-h-title">⚡ Scalper (M5–M15 · 15m–2h)</div>

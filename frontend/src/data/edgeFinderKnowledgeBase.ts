@@ -680,38 +680,37 @@ export const EDGE_FINDER_KB_TOPICS: EdgeFinderKbTopic[] = [
   },
   {
     id: 'seasonality_killzones',
-    title: '10-Year Monthly Seasonality & Killzone Affinity Matrix',
-    shortTitle: '10Y Seasonality & KZ',
+    title: '10-Year Monthly Seasonality (Trend-Confirmed Tailwind)',
+    shortTitle: '10Y Seasonal Tailwind',
     category: 'Technicals, Seasonality & Feeds',
     badge: '10Y HISTORICAL',
-    updateCadence: '6h Yahoo 10Y Monthly Refresh',
-    dataSource: 'Up to 10 Years Real Monthly Open-to-Close Closes (Yahoo Finance)',
+    updateCadence: 'Every 6 Hours',
+    dataSource: '10 Years of Real Monthly Price History',
     summary:
-      'Computes average monthly return% and positive win-rate% across the past 10 years for every asset (up to max available history on newer crypto), paired with optimal ICT Killzone session.',
+      'Checks how each asset usually moved in this calendar month over the past 10 years—and only adds a bonus when the live market trend agrees, so old history never fights what price is doing today.',
     whatItIs:
-      'Fiscal tax cycles, commodity harvests, holiday liquidity, and bond refunding create recurring seasonal tendencies. Combining monthly historical probabilities with each instrument’s highest-displacement intraday Killzone aligns timing across macro and intraday execution.',
+      'Markets often repeat habits around the same months each year (like year-end flows or harvest seasons). Instead of blindly forcing trades to follow old history, we use seasonality as a helper: when today’s live trend matches history, it gives a tailwind boost; when today’s trend goes the opposite way, seasonality steps aside.',
     simpleExplanation: [
-      'This calendar checks the past 10 years of real market history for every month of the year so you can see whether an asset usually climbs or falls during the current month.',
-      'Switch between `Avg Monthly Return (%)` and `Win Rate (%)` to see both how much an asset tends to move and how often it finished that month green.',
-      'Each asset also shows its `Best KZ` (Asia, London, NY AM, or NY PM)—the exact session when liquidity and price movement are sharpest.'
+      'This table checks the last 10 years for every month so you can see whether an asset usually goes up or down in the current month.',
+      'When today’s live trend AGREES with the 10-year monthly habit, seasonality adds a helpful tailwind boost (+0.50).',
+      'When today’s live trend DISAGREES with history, seasonality turns neutral (0.00) so an old calendar average never fights live price or downgrades a strong trade.'
     ],
     calculationFormula: [
-      'Fetches 10 years of monthly OHLC bars (`interval: 1mo`) per instrument.',
-      'Monthly Return `m` = mean of `((Close - Open) / Open) × 100` for calendar month `m`.',
-      'Positive Win Rate = `count(Close > Open) / count(Total Years) × 100`.',
-      'Seasonality Score (`w=0.75`): `+1` if current UTC month avg >= +0.35% AND win rate >= 55%; `-1` if <= -0.35% AND win rate <= 45%; else `0`.'
+      'Looks at 10 years of real monthly price bars for each asset.',
+      'Checks average monthly move and how many years finished green.',
+      'Trend-Confirmed Rule: adds +0.50 (or -0.50) ONLY when live daily trend points the same way as the 10-year monthly pattern. If live trend points the opposite way, contribution is 0.00 (Seasonal Divergence).'
     ],
     howToTrade: {
       scalper:
-        'Use each asset’s `Best KZ` (`ASIA`, `LONDON`, `NY_AM`, `NY_PM`) to focus your M5/M15 screen time strictly when institutional volume peaks.',
+        'Trade with today’s live trend and active daily range first. Treat seasonality as extra confidence only when it matches today’s direction.',
       intraday:
-        'Combine a >= 70% Positive Win Rate month with aligned Intraday H1/H4 structure.',
+        'When Seasonal Tailwind is confirmed AND today’s range is active (65%+ of normal daily movement), look for clean continuation setups.',
       swing:
-        'Avoid initiating counter-seasonal multi-week trades during historically lopsided months (e.g., <30% or >75% win-rate months).'
+        'If a Seasonal Divergence notice appears, respect the live trend—it means this month’s big-picture money flow is stronger than usual history.'
     },
     readingSignals: [
-      'Gold cell outline highlights the current UTC calendar month across all 56 assets.',
-      'Toggle between `Avg Monthly Return (%)` and `10Y Positive Win Rate (%)` above the matrix.'
+      'Gold outline marks the current month across all assets.',
+      'Switch between Average Monthly Move (%) and Up-Month Win Rate (%) above the table.'
     ],
     relatedIds: ['killzone_synergy', 'eleven_pillars', 'historical_score_chart']
   },

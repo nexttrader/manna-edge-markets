@@ -293,6 +293,14 @@ export async function evaluateSignalCenterGate(params: {
     return deny('Signal Center is PAUSED — turn ON a source in Super Admin Signal Center to broadcast');
   }
 
+  // Never auto-broadcast High-Risk Scalps to Telegram (kept strictly in lower app section)
+  try {
+    const setupMeta = typeof setup.metadata === 'string' ? JSON.parse(setup.metadata || '{}') : (setup.metadata || {});
+    if (setupMeta?.scalp_tier === 'high_risk') {
+      return deny('High-Risk Scalp kept in app lower section — excluded from Telegram broadcast');
+    }
+  } catch {}
+
   if (config.activeSource === 'snd' && source === 'elite_fractal') {
     return deny('Active source is SND only — EFractal signal suppressed');
   }
