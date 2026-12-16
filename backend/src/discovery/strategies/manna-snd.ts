@@ -682,6 +682,7 @@ export class MannaSndStrategy implements IStrategyEngine {
         let effectiveLtfLabel = ltfLabel;
         let nested5mUpgrade = false;
         let appliedSpreadPad = 0;
+        let appliedAtr14_5m: number | null = null;
 
         // Option A (T4): Protect close 15M zones (< 0.50 progress to TP1).
         // When price has already moved >= 50% of the way to TP1 on 15M, upgrade to a fresher closed 5M SnD zone
@@ -727,13 +728,15 @@ export class MannaSndStrategy implements IStrategyEngine {
               }
 
               if (candidate5mZone) {
+                const rawAtr5m = computeATR(closed5m, 14);
+                const atr14_5m = (Number.isFinite(rawAtr5m) && rawAtr5m > 0) ? rawAtr5m : atr14;
                 const upgradedLevels = this.buildSetupLevels({
                   zone: candidate5mZone,
                   isLong,
                   instrument,
                   market,
-                  atr14,
-                  levelTf: '15m', // Preserve 15M ATR & institutional stop floors to prevent 5m stop-out compression
+                  atr14: atr14_5m,
+                  levelTf: '5m', // Use calibrated 5M stop rules (5M ATR14 + 0.55x Futures / 0.85x Forex floor)
                   isHalvedFloor,
                   isParameterized,
                   currentPrice,
@@ -758,6 +761,7 @@ export class MannaSndStrategy implements IStrategyEngine {
                     effectiveLtfLabel = '5M';
                     nested5mUpgrade = true;
                     appliedSpreadPad = spreadPad;
+                    appliedAtr14_5m = atr14_5m;
                   }
                 }
               }
@@ -842,9 +846,11 @@ export class MannaSndStrategy implements IStrategyEngine {
           htf: htfLabel,
           ltf: effectiveLtfLabel,
           zone_timeframe: effectiveLtfLabel,
+          stop_timeframe: effectiveLtfLabel,
           nested_5m_upgrade: nested5mUpgrade,
           progress_to_tp1_pct: Number((progressToTp1 * 100).toFixed(1)),
           ...(nested5mUpgrade ? {
+            atr14_5m: appliedAtr14_5m ?? undefined,
             parent_15m_proximal: Number(selectedZone.proximal.toFixed(decimals)),
             parent_15m_distal: Number(selectedZone.distal.toFixed(decimals)),
             spread_pad_applied: Number(appliedSpreadPad.toFixed(decimals)),

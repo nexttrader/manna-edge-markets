@@ -295,11 +295,19 @@ async function runTests() {
     assert.strictEqual(c.entry_zone_low, 1.10055, 'Entry zone low must match 5M distal (1.10055)');
     assert.strictEqual(meta.nested_5m_upgrade, true, 'Metadata must flag nested_5m_upgrade = true');
     assert.strictEqual(meta.zone_timeframe, '5M', 'Metadata zone_timeframe must be 5M');
+    assert.strictEqual(meta.stop_timeframe, '5M', 'Metadata stop_timeframe must be 5M');
     assert.strictEqual(meta.ltf, '5M', 'Metadata ltf must be 5M so chart modal plots 5M candles');
+    assert.ok(typeof meta.atr14_5m === 'number' && meta.atr14_5m > 0, 'Metadata must log 5M ATR14');
+    // Calibrated 5M Forex stop: 0.85x EUR/USD 10-pip base floor = 8.5 pips (0.00085) -> stop = 1.10103 - 0.00085 = 1.10018
+    const stopDist5m = Number((c.entry_zone_mid - c.stop).toFixed(5));
+    assert.strictEqual(stopDist5m, 0.00085, `5M upgraded EUR/USD stop must use calibrated 0.85x 5M floor (0.00085), got ${stopDist5m}`);
+    assert.strictEqual(c.stop, 1.10018, 'Upgraded EUR/USD 5M stop must be 1.10018');
+    assert.strictEqual(c.tp1, 1.10273, 'Upgraded EUR/USD 5M TP1 must be strictly 2.0R from 5M stop (1.10273)');
+    assert.strictEqual(c.tp2, 1.10358, 'Upgraded EUR/USD 5M TP2 must be strictly 3.0R from 5M stop (1.10358)');
     assert.strictEqual(meta.parent_15m_proximal, 1.1, 'Metadata must record parent 15M proximal');
     assert.strictEqual(meta.spread_pad_applied, 0.00008, 'Metadata must record spread pad applied');
     assert.ok(meta.progress_to_tp1_pct <= 55, `Upgraded progress (${meta.progress_to_tp1_pct}%) must be <= 55%`);
-    console.log('  ✅ Case 2 passed: Extended 15M setup (>= 50% to TP1) upgraded to 5M wick proximal + spread.');
+    console.log('  ✅ Case 2 passed: Extended 15M setup (>= 50% to TP1) upgraded to 5M wick proximal + spread with calibrated 5M stop rules.');
   }
 
   // =========================================================================
