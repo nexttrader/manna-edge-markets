@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DashboardHeader } from '../components/DashboardHeader';
 import {
+  buildMannaTradingViewPineScript,
   copyTextWithFallback,
-  MANNA_TRADINGVIEW_PINE_SCRIPT_V5,
 } from '../utils/tradeTicketFormatter';
 import './TradingViewSetupPage.css';
 
@@ -11,7 +11,10 @@ const SAMPLE_PAYLOAD = 'EUR/USD|LONG|1.08420|1.08500|1.08150|1.09100|1.09450|2.0
 
 export const TradingViewSetupPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const sampleCode = searchParams.get('code') || SAMPLE_PAYLOAD;
+  const queryCode = searchParams.get('code')?.trim() || '';
+  const hasLiveCode = Boolean(queryCode);
+  const sampleCode = queryCode || SAMPLE_PAYLOAD;
+  const pineScriptSource = buildMannaTradingViewPineScript(sampleCode);
 
   const [copiedKey, setCopiedKey] = useState<'script' | 'sample' | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
@@ -107,9 +110,9 @@ export const TradingViewSetupPage: React.FC = () => {
             <div className="tvg-step-num font-mono">STEP 04</div>
             <h2>Paste Into the Indicator Input</h2>
             <p>
-              Click the gear icon (⚙) next to <strong>Manna Levels</strong> on your TradingView chart, paste into{' '}
-              <strong>Manna Signal Code</strong>, and hit <strong>OK</strong>. Your shaded Entry Zone, Stop, TP1 &amp; TP2
-              draw immediately.
+              Open the matching symbol chart on TradingView, click the gear icon (⚙) next to <strong>Manna Levels</strong>,
+              paste into <strong>Manna Signal Code</strong>, and click <strong>OK</strong>. Lines auto-scale into view and
+              a top-right <strong>Manna Status Badge</strong> confirms your levels (or warns if you&apos;re on the wrong chart).
             </p>
           </article>
         </section>
@@ -118,7 +121,9 @@ export const TradingViewSetupPage: React.FC = () => {
         <section className="tvg-card">
           <div className="tvg-card-header">
             <div>
-              <h2 className="tvg-card-title">What a Manna TV Plot Code Looks Like</h2>
+              <h2 className="tvg-card-title">
+                {hasLiveCode ? 'Your Active Signal — TV Plot Code' : 'What a Manna TV Plot Code Looks Like'}
+              </h2>
               <p className="tvg-card-sub">
                 One clean line — paste this into the indicator&apos;s <strong>Manna Signal Code</strong> input box on TradingView:
               </p>
@@ -126,9 +131,15 @@ export const TradingViewSetupPage: React.FC = () => {
             <button
               type="button"
               className="tvg-btn tvg-btn-gold"
-              onClick={() => void handleCopy('sample', sampleCode, 'example TV Plot code')}
+              onClick={() =>
+                void handleCopy('sample', sampleCode, hasLiveCode ? 'TV Plot code' : 'example TV Plot code')
+              }
             >
-              {copiedKey === 'sample' ? '✓ Copied Example' : 'Copy Example Code'}
+              {copiedKey === 'sample'
+                ? '✓ Copied Code'
+                : hasLiveCode
+                  ? 'Copy TV Plot Code'
+                  : 'Copy Example Code'}
             </button>
           </div>
           <pre className="tvg-inline-code font-mono">
@@ -155,14 +166,14 @@ export const TradingViewSetupPage: React.FC = () => {
               type="button"
               className="tvg-btn tvg-btn-gold"
               onClick={() =>
-                void handleCopy('script', MANNA_TRADINGVIEW_PINE_SCRIPT_V5, 'Manna Pine Script v5 code')
+                void handleCopy('script', pineScriptSource, 'Manna Pine Script v5 code')
               }
             >
               {copiedKey === 'script' ? '✓ Pine Script Copied!' : 'Copy Full Pine Script v5'}
             </button>
           </div>
           <pre className="tvg-code-block font-mono" tabIndex={0} aria-label="Manna TradingView Pine Script v5 source code">
-            <code>{MANNA_TRADINGVIEW_PINE_SCRIPT_V5}</code>
+            <code>{pineScriptSource}</code>
           </pre>
         </section>
       </main>
