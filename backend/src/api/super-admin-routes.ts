@@ -2503,12 +2503,12 @@ router.get('/exclusive-signals/outcomes', verifySuperAdmin, async (req: Request,
       const entryPrice = s.entry_price_recorded || s.entry_zone_mid;
       const r1 = Number(s.r_multiple_1 || 2.0);
       const r2 = 3.0;
-      const isTp2Hit = s.invalidation_reason === 'tp2_hit' || meta.outcome_type === 'tp2_hit';
-      const isTp1Achieved = !isTp2Hit && (s.invalidation_reason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit');
-      const isBeHit = s.invalidation_reason === 'be_hit' || meta.outcome_type === 'be_hit';
-      const isSlHit = s.invalidation_reason === 'sl_hit' || meta.outcome_type === 'sl_hit';
-
-      const isFlatten = s.invalidation_reason === 'daily_flatten_405' || s.invalidation_reason === 'eod_flatten' || meta.outcome_type === 'daily_flatten_405';
+      const canonicalReason = String(s.invalidation_reason || s.exit_reason || meta.outcome_type || '').toLowerCase();
+      const isFlatten = canonicalReason === 'daily_flatten_405' || canonicalReason === 'eod_flatten' || meta.outcome_type === 'daily_flatten_405';
+      const isSlHit = !isFlatten && (canonicalReason === 'sl_hit' || canonicalReason.includes('sl') || canonicalReason.includes('stop'));
+      const isBeHit = !isFlatten && !isSlHit && (canonicalReason === 'be_hit' || canonicalReason.includes('be') || canonicalReason.includes('breakeven'));
+      const isTp2Hit = !isFlatten && !isSlHit && !isBeHit && (canonicalReason === 'tp2_hit' || meta.outcome_type === 'tp2_hit');
+      const isTp1Achieved = !isFlatten && !isSlHit && !isBeHit && !isTp2Hit && (canonicalReason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit');
 
       let realizedR: number;
       if (isFlatten && (s.realized_r !== null && s.realized_r !== undefined)) {
@@ -2761,11 +2761,12 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
           if (s.mfe !== null && s.mfe !== undefined) { totalMfe += Number(s.mfe); mfeCount++; }
           else if (meta.mfe_r !== undefined) { totalMfe += Number(meta.mfe_r); mfeCount++; }
 
-          const isFlatten = meta.outcome_type === 'daily_flatten_405' || s.invalidation_reason === 'daily_flatten_405' || s.invalidation_reason === 'eod_flatten';
-          const isTp2Hit = meta.outcome_type === 'tp2_hit' || s.invalidation_reason === 'tp2_hit';
-          const isTp1Achieved = !isTp2Hit && !isFlatten && (s.invalidation_reason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit' || s.invalidation_reason?.includes('tp1'));
-          const isBeHit = !isFlatten && (meta.outcome_type === 'be_hit' || s.invalidation_reason?.includes('be') || s.invalidation_reason?.includes('breakeven'));
-          const isSlHit = !isFlatten && (meta.outcome_type === 'sl_hit' || s.invalidation_reason?.includes('sl') || s.invalidation_reason?.includes('stop'));
+          const canonicalReason = String(s.invalidation_reason || s.exit_reason || meta.outcome_type || '').toLowerCase();
+          const isFlatten = meta.outcome_type === 'daily_flatten_405' || canonicalReason === 'daily_flatten_405' || canonicalReason === 'eod_flatten';
+          const isSlHit = !isFlatten && (canonicalReason === 'sl_hit' || canonicalReason.includes('sl') || canonicalReason.includes('stop'));
+          const isBeHit = !isFlatten && !isSlHit && (canonicalReason === 'be_hit' || canonicalReason.includes('be') || canonicalReason.includes('breakeven'));
+          const isTp2Hit = !isFlatten && !isSlHit && !isBeHit && (meta.outcome_type === 'tp2_hit' || canonicalReason === 'tp2_hit');
+          const isTp1Achieved = !isFlatten && !isSlHit && !isBeHit && !isTp2Hit && (canonicalReason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit' || canonicalReason.includes('tp1'));
 
           const r1 = Number(s.r_multiple_1 || 2.0);
           const r2 = 3.0;
@@ -2834,7 +2835,9 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
         let isLoss = false;
         try {
           const meta = JSON.parse(s.metadata || '{}');
-          const isTp1Achieved = s.invalidation_reason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit';
+          const canonicalReason = String(s.invalidation_reason || s.exit_reason || meta.outcome_type || '').toLowerCase();
+          const isSlReason = canonicalReason === 'sl_hit' || canonicalReason.includes('sl');
+          const isTp1Achieved = !isSlReason && (canonicalReason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit');
           const rVal = (s.realized_r !== null && s.realized_r !== undefined) ? Number(s.realized_r) : null;
           if (rVal !== null) {
             if (rVal > 0) isWin = true;
