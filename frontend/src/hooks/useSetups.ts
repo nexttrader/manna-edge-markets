@@ -3,19 +3,52 @@ import { type EdgeSetup } from '../types';
 import { useVoice } from '../context/VoiceContext';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE } from '../config';
-import { fetchActiveSetupsDeduped, invalidateActiveSetupsCache } from '../utils/activeSetupsClient';
+import {
+  fetchActiveSetupsDeduped,
+  getHydratedActiveSetups,
+  getHydratedRunnerSetups,
+  invalidateActiveSetupsCache,
+  persistRunnerSetupsSWR
+} from '../utils/activeSetupsClient';
 import { startVisibilityPoll } from '../utils/visibilityPoll';
 
 export function useSetups() {
-  const [setups, setSetups] = useState<EdgeSetup[]>([]);
-  const [runnerSetups, setRunnerSetups] = useState<EdgeSetup[]>([]);
-  const [allRunnerSetups, setAllRunnerSetups] = useState<EdgeSetup[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const { speak } = useVoice();
   const { user, effectiveRole } = useAuth();
-  const knownSetupIdsRef = useRef<Set<string>>(new Set());
+  const userEmail = user?.email || '';
+  const userRole = user?.role || '';
+  const activeRole = effectiveRole || userRole || 'trader';
+
+  const hydratedInitRef = useRef<{
+    setups: EdgeSetup[] | null;
+    runners: { runnerSetups: EdgeSetup[]; allRunnerSetups: EdgeSetup[] } | null;
+  } | null>(null);
+
+  if (hydratedInitRef.current === null) {
+    hydratedInitRef.current = userEmail
+      ? {
+          setups: getHydratedActiveSetups({ role: activeRole, email: userEmail }) as EdgeSetup[] | null,
+          runners: getHydratedRunnerSetups({ role: activeRole, email: userEmail }) as {
+            runnerSetups: EdgeSetup[];
+            allRunnerSetups: EdgeSetup[];
+          } | null,
+        }
+      : { setups: null, runners: null };
+  }
+
+  const [setups, setSetups] = useState<EdgeSetup[]>(() => hydratedInitRef.current?.setups ?? []);
+  const [runnerSetups, setRunnerSetups] = useState<EdgeSetup[]>(
+    () => hydratedInitRef.current?.runners?.runnerSetups ?? []
+  );
+  const [allRunnerSetups, setAllRunnerSetups] = useState<EdgeSetup[]>(
+    () => hydratedInitRef.current?.runners?.allRunnerSetups ?? []
+  );
+  const [loading, setLoading] = useState<boolean>(() => hydratedInitRef.current?.setups === null);
+  const [error, setError] = useState<string | null>(null);
+
+  const knownSetupIdsRef = useRef<Set<string>>(
+    new Set((hydratedInitRef.current?.setups ?? []).map((s) => s.id).filter(Boolean))
+  );
   const isInitialFetchRef = useRef<boolean>(true);
   const lastRoleRef = useRef<string>(effectiveRole);
   const isFetchingActiveRef = useRef<boolean>(false);
@@ -29,7 +62,7 @@ export function useSetups() {
   }
 
   const fetchSetups = useCallback(async (force = false) => {
-    if (!user || !user.email) {
+    if (!userEmail) {
       setSetups([]);
       setRunnerSetups([]);
       setAllRunnerSetups([]);
@@ -38,14 +71,14 @@ export function useSetups() {
       return;
     }
 
-    const role = effectiveRole || user.role || 'trader';
-    const email = encodeURIComponent(user.email);
+    const role = effectiveRole || userRole || 'trader';
+    const email = encodeURIComponent(userEmail);
 
     const activeTask = (async () => {
       if (!force && isFetchingActiveRef.current) return;
       isFetchingActiveRef.current = true;
       try {
-        const res = await fetchActiveSetupsDeduped(role, user.email, force);
+        const res = await fetchActiveSetupsDeduped(role, userEmail, force);
         if (!res.ok) throw new Error('Failed to fetch setups');
         const currentList: EdgeSetup[] = Array.isArray(res.data?.setups) ? res.data.setups : [];
 
@@ -68,7 +101,7 @@ export function useSetups() {
         setError(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unknown error');
-        setSetups([]);
+        // Keep existing setups visible on transient fetch errors instead of wiping to []
       } finally {
         isFetchingActiveRef.current = false;
         setLoading(false);
@@ -85,9 +118,11 @@ export function useSetups() {
         ]);
 
         let intraRunners: EdgeSetup[] = [];
+        let gotIntra = false;
         if (runnersRes.ok) {
           const runnersData = await runnersRes.json();
           if (Array.isArray(runnersData.setups)) {
+            gotIntra = true;
             intraRunners = runnersData.setups.map((s: EdgeSetup) => ({
               ...s,
               trading_style: s.trading_style || 'INTRADAY',
@@ -97,20 +132,25 @@ export function useSetups() {
         }
 
         let mtfRunners: EdgeSetup[] = [];
+        let gotMtf = false;
         if (mtfRunnersRes && mtfRunnersRes.ok) {
           const mtfData = await mtfRunnersRes.json();
           if (Array.isArray(mtfData.setups)) {
+            gotMtf = true;
             mtfRunners = mtfData.setups;
           }
         }
 
-        const merged = [...intraRunners];
-        mtfRunners.forEach((m) => {
-          if (!merged.some((existing) => existing.id === m.id)) {
-            merged.push(m);
-          }
-        });
-        setAllRunnerSetups(merged);
+        if (gotIntra || gotMtf) {
+          const merged = [...intraRunners];
+          mtfRunners.forEach((m) => {
+            if (!merged.some((existing) => existing.id === m.id)) {
+              merged.push(m);
+            }
+          });
+          setAllRunnerSetups(merged);
+          persistRunnerSetupsSWR(role, userEmail, intraRunners, merged);
+        }
       } catch (rErr) {
         console.warn('Failed to fetch runner setups:', rErr);
       } finally {
@@ -119,7 +159,7 @@ export function useSetups() {
     })();
 
     await Promise.all([activeTask, runnersTask]);
-  }, [speak, user, effectiveRole]);
+  }, [speak, userEmail, userRole, effectiveRole]);
 
   const refetch = useCallback(() => fetchSetups(true), [fetchSetups]);
 

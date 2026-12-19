@@ -4,6 +4,7 @@ import { getTwelveDataUsage } from '../discovery/twelvedata-provider';
 import { getCtraderStatus, isCtraderConnected } from '../discovery/ctrader-provider';
 import { getCurrentKillzone, getNextKillzoneBoundary } from '../scheduler/killzone-mapper';
 import { newsEngine } from '../news/news-engine';
+import { recordHealthCheckSample } from './uptime-tracker';
 
 export interface SubsystemHealth {
   id: string;
@@ -208,7 +209,7 @@ export async function runSystemHealthCheck(): Promise<SystemHealthOverview> {
 
   let heroStatus: 'healthy' | 'warning' | 'critical' = 'healthy';
   let heroBadgeText = '🟢 ALL SYSTEMS GO! Everything is running smoothly and trade signals are active.';
-  let simpleSummary = 'We just ran a full 15-minute diagnostic check on all 5 core engine subsystems. Your database, market price streams, session scheduler, live activity stream, and trader inbox are 100% healthy!';
+  let simpleSummary = 'We just ran a full 15-minute diagnostic check on all 6 core engine subsystems. Your database, market price streams, session scheduler, live activity stream, trader inbox, and economic calendar feed are 100% healthy!';
 
   if (hasCritical) {
     heroStatus = 'critical';
@@ -229,6 +230,7 @@ export async function runSystemHealthCheck(): Promise<SystemHealthOverview> {
   };
 
   lastCheckTime = now.getTime();
+  recordHealthCheckSample(cachedHealth).catch(() => {});
   return cachedHealth;
 }
 

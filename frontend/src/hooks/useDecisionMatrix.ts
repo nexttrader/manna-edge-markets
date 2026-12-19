@@ -44,11 +44,13 @@ export function useDecisionMatrix() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { user, effectiveRole } = useAuth();
+  const userEmail = user?.email || '';
+  const userRole = user?.role || '';
   const prevTopIdRef = useRef<string | null>(null);
   const isFetchingRef = useRef<boolean>(false);
 
   const fetchMatrix = useCallback(async () => {
-    if (!user?.email) {
+    if (!userEmail) {
       setMatrix([]);
       setTopFocus(null);
       setLoading(false);
@@ -57,8 +59,8 @@ export function useDecisionMatrix() {
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
     try {
-      const role = effectiveRole || user?.role || 'trader';
-      const email = encodeURIComponent(user.email);
+      const role = effectiveRole || userRole || 'trader';
+      const email = encodeURIComponent(userEmail);
       const res = await fetch(`${API_BASE}/api/accelerate/decision-matrix?role=${role}&email=${email}`);
       if (!res.ok) throw new Error('Failed to fetch decision matrix');
       
@@ -80,7 +82,7 @@ export function useDecisionMatrix() {
       isFetchingRef.current = false;
       setLoading(false);
     }
-  }, [user, effectiveRole]);
+  }, [userEmail, userRole, effectiveRole]);
 
   useEffect(() => {
     return startVisibilityPoll(() => void fetchMatrix(), 20_000, { wakeOnSseEvents: true });

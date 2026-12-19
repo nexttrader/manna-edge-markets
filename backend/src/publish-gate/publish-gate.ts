@@ -8,6 +8,7 @@ import { metrics } from '../telemetry/metrics';
 import { revalidateSetup } from './revalidation';
 import { dedupeAndSelect } from './dedupe';
 import { circuitBreaker } from './circuit-breaker';
+import { recordCircuitBreakerTrip } from '../diagnostics/uptime-tracker';
 import { hawkeyeService } from '../hawkeye/hawkeye-service';
 import { saveSignalsSnapshot } from '../db/signal-snapshot-restore';
 import { v4 as uuidv4 } from 'uuid';
@@ -522,6 +523,11 @@ export async function executePublishRun(
       });
       metrics.increment('runs_total');
       metrics.increment('runs_failed');
+      const wasTrippedBefore = circuitBreaker.isTripped();
+      circuitBreaker.recordFailure();
+      if (circuitBreaker.isTripped() && !wasTrippedBefore) {
+        recordCircuitBreakerTrip(err?.message || String(err)).catch(() => {});
+      }
       logger.error({ err, runId }, 'Publish run failed');
       return { success: false, runId, mode: actualMode, stats, errors };
     }

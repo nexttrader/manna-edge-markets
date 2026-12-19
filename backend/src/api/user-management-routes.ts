@@ -1,14 +1,11 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
+import { dbCache } from '../db/cache.js';
 import {
   getAllUsers,
   getAllUsersWithMetrics,
   UserWithExportMetrics,
   addUser,
   updateUserFull,
-  updateUserRole,
-  updateUserStatus,
-  updateUserTier,
-  updateUserPassword,
   softDeleteUser,
   restoreUser,
   pauseUserSubscription,
@@ -16,7 +13,6 @@ import {
   setCustomSubscriptionDates,
   extendUserTrial,
   bulkUpdateUsers,
-  getHoldingZoneUsers,
   findUserByEmail
 } from '../db/user-store.js';
 import {
@@ -29,12 +25,11 @@ import {
   deleteTag,
   assignTagToUser,
   removeTagFromUser,
-  getUserTags,
   getGroups,
   createGroup,
   assignUserToGroup,
   removeUserFromGroup,
-  getUserGroups,
+  getAllUserTagsAndGroupsMap,
   getNotificationLogs,
   broadcastNotification,
   getAuditLogs,
@@ -47,22 +42,50 @@ import { checkSubscriptionAndTrialExpirations } from '../scheduler/subscription-
 
 const router = Router();
 
+// Express 4 async safety wrapper — ensures no rejected promise ever hangs a request
+const asyncHandler = (fn: (req: Request, res: Response, next: NextFunction) => Promise<any>) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch((err: any) => {
+      console.error(`[UserManagementRoutes] ${req.method} ${req.originalUrl} failed:`, err?.message || err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          success: false,
+          error: err?.message || 'Internal server error'
+        });
+      }
+    });
+  };
+
 // Middleware: Authenticate Requester (Admin or SuperAdmin)
-const requireAdminOrSuperAdmin = (req: Request, res: Response, next: any) => {
+const requireAdminOrSuperAdmin = (req: Request, res: Response, next: NextFunction) => {
   const requesterEmail = (req.headers['x-admin-email'] as string) || (req.query.requesterEmail as string) || '';
   const requesterRole = (req.headers['x-admin-role'] as string) || (req.query.requesterRole as string) || 'admin';
 
-  if (!requesterEmail && !requesterRole) {
-    // Standard default admin access for internal admin dashboard UI calls
-    req.body._adminEmail = 'admin@mannaedge.com';
-    req.body._adminRole = 'admin';
-    return next();
+  const adminEmail = requesterEmail || 'admin@mannaedge.com';
+  const adminRole = requesterRole || 'admin';
+
+  res.locals.adminEmail = adminEmail;
+  res.locals.adminRole = adminRole;
+
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    req.body._adminEmail = adminEmail;
+    req.body._adminRole = adminRole;
   }
 
-  req.body._adminEmail = requesterEmail || 'admin@mannaedge.com';
-  req.body._adminRole = requesterRole || 'admin';
   next();
 };
+
+function getAdminActor(req: Request, res: Response): { adminEmail: string; adminRole: string } {
+  const bodyObj = req.body && typeof req.body === 'object' ? req.body : undefined;
+  return {
+    adminEmail: (res.locals.adminEmail as string) || bodyObj?._adminEmail || 'admin@mannaedge.com',
+    adminRole: (res.locals.adminRole as string) || bodyObj?._adminRole || 'admin'
+  };
+}
+
+const getCachedTags = () => dbCache.cached('user_mgmt', 'tags_list', 30_000, () => getTags());
+const getCachedGroups = () => dbCache.cached('user_mgmt', 'groups_list', 30_000, () => getGroups());
+const getCachedCoupons = () => dbCache.cached('user_mgmt', 'coupons_list', 25_000, () => getCoupons());
 
 router.use(requireAdminOrSuperAdmin);
 
@@ -238,14 +261,14 @@ const handleExportCsv = async (req: Request, res: Response) => {
       users = users.filter((u: any) => u.tier === tier);
     }
     if (tagId) {
-      const mappings = await getTags();
+      const mappings = await getCachedTags();
       const specificTag = mappings.find((t: any) => t.id === tagId || t.name.toLowerCase() === tagId.toLowerCase());
       if (specificTag) {
         users = users.filter((u: any) => (u.tags || []).includes(specificTag.name));
       }
     }
     if (groupId) {
-      const mappings = await getGroups();
+      const mappings = await getCachedGroups();
       const specificGroup = mappings.find((g: any) => g.id === groupId || g.name.toLowerCase() === groupId.toLowerCase());
       if (specificGroup) {
         users = users.filter((u: any) => (u.groups || []).includes(specificGroup.name));
@@ -258,9 +281,10 @@ const handleExportCsv = async (req: Request, res: Response) => {
       ? `manna_users_email_list_${dateStr}.csv`
       : `manna_users_full_directory_${dateStr}.csv`;
 
+    const { adminEmail, adminRole } = getAdminActor(req, res);
     await recordAuditLog({
-      adminEmail: req.body._adminEmail || 'admin@mannaedge.com',
-      adminRole: req.body._adminRole || 'admin',
+      adminEmail,
+      adminRole,
       action: 'USERS_EXPORTED_CSV',
       detailsJson: JSON.stringify({
         mode,
@@ -279,10 +303,10 @@ const handleExportCsv = async (req: Request, res: Response) => {
   }
 };
 
-router.get('/users/export-csv', handleExportCsv);
-router.get('/export-csv', handleExportCsv);
+router.get('/users/export-csv', asyncHandler(handleExportCsv));
+router.get('/export-csv', asyncHandler(handleExportCsv));
 
-router.get('/users', async (req: Request, res: Response) => {
+router.get('/users', asyncHandler(async (req: Request, res: Response) => {
   const search = ((req.query.search as string) || '').toLowerCase().trim();
   const role = (req.query.role as string) || '';
   const status = (req.query.status as string) || '';
@@ -290,19 +314,28 @@ router.get('/users', async (req: Request, res: Response) => {
   const tagId = (req.query.tagId as string) || '';
   const groupId = (req.query.groupId as string) || '';
 
-  let users = await getAllUsers();
+  let users = await dbCache.cached('user_mgmt', 'users_directory_enriched', 15_000, async () => {
+    const [rawUsers, { tagsByUser, groupsByUser }] = await Promise.all([
+      getAllUsers(),
+      getAllUserTagsAndGroupsMap()
+    ]);
 
-  // Attach dynamic tags and groups to each user profile
-  users = await Promise.all(users.map(async u => {
-    const tagsArr = await getUserTags(u.id);
-    const groupsArr = await getUserGroups(u.id);
-    const tags = tagsArr.map((t: any) => t.name);
-    const groups = groupsArr.map((g: any) => g.name);
-    return { ...u, tags, groups };
-  }));
+    return rawUsers.map(u => {
+      const { password: _password, ...safeUser } = u;
+      return {
+        ...safeUser,
+        tags: tagsByUser[u.id] ? [...tagsByUser[u.id]] : [],
+        groups: groupsByUser[u.id] ? [...groupsByUser[u.id]] : []
+      };
+    });
+  });
 
   if (search) {
-    users = users.filter((u: any) => u.name.toLowerCase().includes(search) || u.email.toLowerCase().includes(search) || u.id.toLowerCase().includes(search));
+    users = users.filter((u: any) =>
+      (u.name && u.name.toLowerCase().includes(search)) ||
+      (u.email && u.email.toLowerCase().includes(search)) ||
+      (u.id && u.id.toLowerCase().includes(search))
+    );
   }
   if (role) {
     users = users.filter((u: any) => u.role === role);
@@ -314,29 +347,28 @@ router.get('/users', async (req: Request, res: Response) => {
     users = users.filter((u: any) => u.tier === tier);
   }
   if (tagId) {
-    // Need to do this properly. Since tags/groups are arrays of names now, we should query mapped users if tagId or groupId is present.
-    const mappings = await getTags();
+    const mappings = await getCachedTags();
     const specificTag = mappings.find((t: any) => t.id === tagId);
     if (specificTag) {
-        users = users.filter((u: any) => u.tags.includes(specificTag.name));
+      users = users.filter((u: any) => (u.tags || []).includes(specificTag.name));
     } else {
-        users = [];
+      users = [];
     }
   }
   if (groupId) {
-    const mappings = await getGroups();
+    const mappings = await getCachedGroups();
     const specificGroup = mappings.find((g: any) => g.id === groupId);
     if (specificGroup) {
-        users = users.filter((u: any) => u.groups.includes(specificGroup.name));
+      users = users.filter((u: any) => (u.groups || []).includes(specificGroup.name));
     } else {
-        users = [];
+      users = [];
     }
   }
 
   res.json({ success: true, count: users.length, users });
-});
+}));
 
-router.post('/users', async (req: Request, res: Response) => {
+router.post('/users', asyncHandler(async (req: Request, res: Response) => {
   const { name, email, role, tier, isTrial, preferredMarket, riskLimit } = req.body;
   if (!name || !email) {
     return res.status(400).json({ success: false, error: 'Name and Email are required.' });
@@ -357,167 +389,186 @@ router.post('/users', async (req: Request, res: Response) => {
     riskLimit: riskLimit || '1%'
   });
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'USER_CREATED',
     targetUserId: user.id,
     detailsJson: JSON.stringify({ name, email, role: user.role, tier: user.tier, isTrial: user.isTrial })
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json({ success: true, user });
-});
+}));
 
-router.put('/users/:id', async (req: Request, res: Response) => {
+router.put('/users/:id', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
-  const updates = req.body;
+  const { _adminEmail: _e, _adminRole: _r, ...updates } = req.body || {};
   const user = await updateUserFull(id, updates);
   if (!user) return res.status(404).json({ success: false, error: 'User not found' });
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'USER_UPDATED',
     targetUserId: user.id,
     detailsJson: JSON.stringify(updates)
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json({ success: true, user });
-});
+}));
 
-router.delete('/users/:id', async (req: Request, res: Response) => {
+router.delete('/users/:id', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
   const result = await softDeleteUser(id);
   if (!result.success) return res.status(404).json({ success: false, error: 'User not found' });
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'USER_SOFT_DELETED',
     targetUserId: id
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json({ success: true, message: 'User moved to 30-day holding zone.' });
-});
+}));
 
-router.post('/users/:id/restore', async (req: Request, res: Response) => {
+router.post('/users/:id/restore', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
   const result = await restoreUser(id);
   if (!result.success) return res.status(404).json({ success: false, error: 'User not found in holding zone' });
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'USER_RESTORED',
     targetUserId: id
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json({ success: true, user: result.user });
-});
+}));
 
 // ==========================================
 // SUBSCRIPTION PAUSE / RESUME / CUSTOM DATES / TRIALS
 // ==========================================
-router.post('/users/:id/pause', async (req: Request, res: Response) => {
+router.post('/users/:id/pause', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
-  const { autoResumeDate } = req.body;
+  const { autoResumeDate } = req.body || {};
   const resObj = await pauseUserSubscription(id, autoResumeDate);
   if (!resObj.success) return res.status(400).json(resObj);
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'SUBSCRIPTION_PAUSED',
     targetUserId: id,
     detailsJson: JSON.stringify({ autoResumeDate, remainingDays: resObj.user?.pausedRemainingDays })
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json(resObj);
-});
+}));
 
-router.post('/users/:id/resume', async (req: Request, res: Response) => {
+router.post('/users/:id/resume', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
   const resObj = await resumeUserSubscription(id);
   if (!resObj.success) return res.status(400).json(resObj);
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'SUBSCRIPTION_RESUMED',
     targetUserId: id,
     detailsJson: JSON.stringify({ newSubscriptionEnd: resObj.user?.subscriptionEnd })
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json(resObj);
-});
+}));
 
-router.post('/users/:id/custom-dates', async (req: Request, res: Response) => {
+router.post('/users/:id/custom-dates', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
-  const { startDate, endDate, billingCycle } = req.body;
+  const { startDate, endDate, billingCycle } = req.body || {};
   if (!startDate || !endDate) return res.status(400).json({ success: false, error: 'startDate and endDate are required.' });
 
   const resObj = await setCustomSubscriptionDates(id, startDate, endDate, billingCycle);
   if (!resObj.success) return res.status(400).json(resObj);
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'CUSTOM_SUB_DATES_SET',
     targetUserId: id,
     detailsJson: JSON.stringify({ startDate, endDate, billingCycle })
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json(resObj);
-});
+}));
 
-router.post('/users/:id/extend-trial', async (req: Request, res: Response) => {
+router.post('/users/:id/extend-trial', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
-  const days = Number(req.body.days) || 7;
+  const days = Number(req.body?.days) || 7;
   const resObj = await extendUserTrial(id, days);
   if (!resObj.success) return res.status(400).json(resObj);
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'TRIAL_EXTENDED',
     targetUserId: id,
     detailsJson: JSON.stringify({ daysExtended: days, newExpiry: resObj.user?.trialExpiresAt })
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json(resObj);
-});
+}));
 
-router.post('/users/bulk', async (req: Request, res: Response) => {
-  const { userIds, action, payload } = req.body;
+router.post('/users/bulk', asyncHandler(async (req: Request, res: Response) => {
+  const { userIds, action, payload } = req.body || {};
   if (!Array.isArray(userIds) || userIds.length === 0 || !action) {
     return res.status(400).json({ success: false, error: 'userIds array and action are required.' });
   }
 
   const result = await bulkUpdateUsers(userIds, action, payload);
 
+  const { adminEmail, adminRole } = getAdminActor(req, res);
   await recordAuditLog({
-    adminEmail: req.body._adminEmail,
-    adminRole: req.body._adminRole,
+    adminEmail,
+    adminRole,
     action: 'BULK_USER_ACTION',
     detailsJson: JSON.stringify({ action, count: result.updatedCount, userIds })
   });
 
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json({ success: true, updatedCount: result.updatedCount });
-});
+}));
 
 // ==========================================
 // COUPON ENGINE ENDPOINTS
 // ==========================================
-router.get('/coupons', async (_req: Request, res: Response) => {
-  res.json({ success: true, coupons: await getCoupons() });
-});
+router.get('/coupons', asyncHandler(async (_req: Request, res: Response) => {
+  res.json({ success: true, coupons: await getCachedCoupons() });
+}));
 
-router.post('/coupons', async (req: Request, res: Response) => {
-  const { code, discountType, discountValue, validUntil, maxRedemptions, perUserLimit, applicableTiers } = req.body;
+router.post('/coupons', asyncHandler(async (req: Request, res: Response) => {
+  const { code, discountType, discountValue, validUntil, maxRedemptions, perUserLimit, applicableTiers } = req.body || {};
   if (!code || discountValue === undefined) {
     return res.status(400).json({ success: false, error: 'Coupon code and discountValue are required.' });
   }
 
+  const { adminEmail } = getAdminActor(req, res);
   const coupon = await createCoupon({
     code: code.trim().toUpperCase(),
     discountType: discountType || 'percentage',
@@ -528,121 +579,154 @@ router.post('/coupons', async (req: Request, res: Response) => {
     perUserLimit: Number(perUserLimit) || 1,
     applicableTiers: applicableTiers || 'all',
     status: 'active',
-    createdBy: req.body._adminEmail
+    createdBy: adminEmail
   });
 
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, coupon });
-});
+}));
 
-router.put('/coupons/:id/status', async (req: Request, res: Response) => {
+router.put('/coupons/:id/status', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
-  const { status } = req.body;
-  const coupon = await updateCouponStatus(id, status, req.body._adminEmail);
+  const { status } = req.body || {};
+  const { adminEmail } = getAdminActor(req, res);
+  const coupon = await updateCouponStatus(id, status, adminEmail);
   if (!coupon) return res.status(404).json({ success: false, error: 'Coupon not found' });
-  res.json({ success: true, coupon });
-});
 
-router.post('/coupons/apply', async (req: Request, res: Response) => {
-  const { code, userEmail } = req.body;
+  dbCache.invalidateNamespaces(['user_mgmt']);
+  res.json({ success: true, coupon });
+}));
+
+router.post('/coupons/apply', asyncHandler(async (req: Request, res: Response) => {
+  const { code, userEmail } = req.body || {};
   if (!code || !userEmail) {
     return res.status(400).json({ success: false, error: 'Coupon code and userEmail are required.' });
   }
 
-  const result = await applyCouponToUser(code, userEmail, req.body._adminEmail);
+  const { adminEmail } = getAdminActor(req, res);
+  const result = await applyCouponToUser(code, userEmail, adminEmail);
   if (!result.success) return res.status(400).json(result);
+
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json(result);
-});
+}));
 
 // ==========================================
 // TAGS & GROUPS ENDPOINTS
 // ==========================================
-router.get('/tags', async (_req: Request, res: Response) => {
-  res.json({ success: true, tags: await getTags() });
-});
+router.get('/tags', asyncHandler(async (_req: Request, res: Response) => {
+  res.json({ success: true, tags: await getCachedTags() });
+}));
 
-router.post('/tags', async (req: Request, res: Response) => {
-  const { name, color, description } = req.body;
+router.post('/tags', asyncHandler(async (req: Request, res: Response) => {
+  const { name, color, description } = req.body || {};
   if (!name) return res.status(400).json({ success: false, error: 'Tag name is required.' });
   const tag = await createTag(name, color || '#3b82f6', description);
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, tag });
-});
+}));
 
-router.delete('/tags/:id', async (req: Request, res: Response) => {
+router.delete('/tags/:id', asyncHandler(async (req: Request, res: Response) => {
   const id = req.params.id as string;
   await deleteTag(id);
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, message: 'Tag deleted.' });
-});
+}));
 
-router.post('/tags/assign', async (req: Request, res: Response) => {
-  const { userId, tagId } = req.body;
+router.post('/tags/assign', asyncHandler(async (req: Request, res: Response) => {
+  const { userId, tagId } = req.body || {};
   await assignTagToUser(userId, tagId);
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, message: 'Tag assigned to user.' });
-});
+}));
 
-router.post('/tags/remove', async (req: Request, res: Response) => {
-  const { userId, tagId } = req.body;
+router.post('/tags/remove', asyncHandler(async (req: Request, res: Response) => {
+  const { userId, tagId } = req.body || {};
   await removeTagFromUser(userId, tagId);
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, message: 'Tag removed from user.' });
-});
+}));
 
-router.get('/groups', async (_req: Request, res: Response) => {
-  res.json({ success: true, groups: await getGroups() });
-});
+router.get('/groups', asyncHandler(async (_req: Request, res: Response) => {
+  res.json({ success: true, groups: await getCachedGroups() });
+}));
 
-router.post('/groups', async (req: Request, res: Response) => {
-  const { name, description, tierAssignment } = req.body;
+router.post('/groups', asyncHandler(async (req: Request, res: Response) => {
+  const { name, description, tierAssignment } = req.body || {};
   if (!name) return res.status(400).json({ success: false, error: 'Group name is required.' });
   const group = await createGroup(name, description, tierAssignment || 'futures_forex');
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, group });
-});
+}));
 
-router.post('/groups/assign', async (req: Request, res: Response) => {
-  const { userId, groupId } = req.body;
+router.post('/groups/assign', asyncHandler(async (req: Request, res: Response) => {
+  const { userId, groupId } = req.body || {};
   await assignUserToGroup(userId, groupId);
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, message: 'User added to group.' });
-});
+}));
 
-router.post('/groups/remove', async (req: Request, res: Response) => {
-  const { userId, groupId } = req.body;
+router.post('/groups/remove', asyncHandler(async (req: Request, res: Response) => {
+  const { userId, groupId } = req.body || {};
   await removeUserFromGroup(userId, groupId);
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, message: 'User removed from group.' });
-});
+}));
 
 // ==========================================
 // NOTIFICATIONS & AUDIT LOG ENDPOINTS
 // ==========================================
-router.get('/notifications/logs', async (_req: Request, res: Response) => {
-  res.json({ success: true, notifications: await getNotificationLogs() });
-});
+router.get('/notifications/logs', asyncHandler(async (req: Request, res: Response) => {
+  const limit = req.query.limit ? Number(req.query.limit) : 100;
+  const notifications = await dbCache.cached(
+    'user_mgmt',
+    `notification_logs_${limit}`,
+    15_000,
+    () => getNotificationLogs(limit)
+  );
+  res.json({ success: true, notifications });
+}));
 
-router.post('/notifications/broadcast', async (req: Request, res: Response) => {
-  const { targetType, targetId, title, message } = req.body;
+router.post('/notifications/broadcast', asyncHandler(async (req: Request, res: Response) => {
+  const { targetType, targetId, title, message } = req.body || {};
   if (!title || !message) return res.status(400).json({ success: false, error: 'Title and message are required.' });
 
-  const resObj = await broadcastNotification(targetType || 'all', targetId || null, title, message, req.body._adminEmail);
+  const { adminEmail } = getAdminActor(req, res);
+  const resObj = await broadcastNotification(targetType || 'all', targetId || null, title, message, adminEmail);
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, recipientCount: resObj.recipientCount });
-});
+}));
 
-router.get('/audit-logs', async (_req: Request, res: Response) => {
-  res.json({ success: true, auditLogs: await getAuditLogs() });
-});
+router.get('/audit-logs', asyncHandler(async (req: Request, res: Response) => {
+  const limit = req.query.limit ? Number(req.query.limit) : 150;
+  const auditLogs = await dbCache.cached(
+    'user_mgmt',
+    `audit_logs_${limit}`,
+    15_000,
+    () => getAuditLogs(limit)
+  );
+  res.json({ success: true, auditLogs });
+}));
 
-router.post('/scheduler/run-now', async (_req: Request, res: Response) => {
+router.post('/scheduler/run-now', asyncHandler(async (_req: Request, res: Response) => {
   const stats = await checkSubscriptionAndTrialExpirations();
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json({ success: true, stats });
-});
+}));
 
 // ==========================================
 // CUSTOM TRIAL & FEATURE PERMISSION ENDPOINTS
 // ==========================================
-router.get('/trials/templates', async (_req: Request, res: Response) => {
-  res.json({ success: true, templates: await getCustomTrialTemplates() });
-});
+router.get('/trials/templates', asyncHandler(async (_req: Request, res: Response) => {
+  const templates = await dbCache.cached('user_mgmt', 'custom_trial_templates', 30_000, () => getCustomTrialTemplates());
+  res.json({ success: true, templates });
+}));
 
-router.post('/trials/templates', async (req: Request, res: Response) => {
-  const { name, days, expiryDate, tier, strategyAccess, maxSignals, allowCalculators } = req.body;
+router.post('/trials/templates', asyncHandler(async (req: Request, res: Response) => {
+  const { name, days, expiryDate, tier, strategyAccess, maxSignals, allowCalculators } = req.body || {};
   if (!name) return res.status(400).json({ success: false, error: 'Trial template name is required.' });
 
+  const { adminEmail } = getAdminActor(req, res);
   const template = await createCustomTrialTemplate({
     name,
     days: days ? Number(days) : undefined,
@@ -651,20 +735,23 @@ router.post('/trials/templates', async (req: Request, res: Response) => {
     strategyAccess: strategyAccess || 'all',
     maxSignals: maxSignals ? Number(maxSignals) : 6,
     allowCalculators: allowCalculators !== false,
-    createdBy: req.body._adminEmail
+    createdBy: adminEmail
   });
 
+  dbCache.invalidateNamespaces(['user_mgmt']);
   res.json({ success: true, template });
-});
+}));
 
-router.post('/trials/assign', async (req: Request, res: Response) => {
-  const { targetType, targetIds, payload } = req.body;
+router.post('/trials/assign', asyncHandler(async (req: Request, res: Response) => {
+  const { targetType, targetIds, payload } = req.body || {};
   if (!targetType || !Array.isArray(targetIds) || targetIds.length === 0 || !payload) {
     return res.status(400).json({ success: false, error: 'targetType, targetIds array, and trial payload are required.' });
   }
 
-  const result = await assignCustomTrialToTargets(targetType, targetIds, payload, req.body._adminEmail);
+  const { adminEmail } = getAdminActor(req, res);
+  const result = await assignCustomTrialToTargets(targetType, targetIds, payload, adminEmail);
+  dbCache.invalidateNamespaces(['users', 'user_mgmt']);
   res.json(result);
-});
+}));
 
 export default router;

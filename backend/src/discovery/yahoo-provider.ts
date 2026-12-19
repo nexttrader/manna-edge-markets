@@ -42,6 +42,7 @@ const CANDLE_CACHE_TTL_MS = 90 * 1000;        // 90s fresh window for Yahoo cand
 const CANDLE_CACHE_STALE_MS = 10 * 60 * 1000; // Serve stale up to 10 min instantly while refreshing in background
 const PRICE_CACHE_TTL_MS = 15 * 1000;         // 15s cache for fast live price updates
 const QUOTE_FAST_STALE_MS = 60 * 1000;        // Max age for instant non-blocking quote return
+const QUOTE_SWR_MAX_AGE_MS = 5 * 60 * 1000;   // 5m stale-while-revalidate window for non-blocking signal card quotes
 
 const candleCache = new Map<string, CacheEntry<Candle[]>>();
 const priceCache = new Map<string, CacheEntry<number>>();
@@ -455,6 +456,152 @@ export async function prefetchLiveQuotes(instruments: string[]): Promise<void> {
     if (existingPromises.length > 0) {
         await Promise.allSettled(existingPromises);
     }
+}
+
+/**
+ * Non-blocking Stale-While-Revalidate batch quote prefetcher for Signal Cards & Runners.
+ * - Instruments with fresh (<15s) or cTrader/IBKR in-memory quotes return immediately in 0ms.
+ * - Instruments with warm/stale quotes (<5 min) return immediately in 0ms while refreshing
+ *   asynchronously in the background (single-flight deduplicated via inFlightQuotes).
+ * - Completely cold instruments (no cached quote) are raced against `maxWaitMs` (default 1200ms)
+ *   so a slow Yahoo response never stalls signal cards; the batch continues warming in the background.
+ */
+export async function prefetchLiveQuotesSWR(
+    instruments: string[],
+    maxWaitMs = 1200
+): Promise<void> {
+    const unique = Array.from(new Set(instruments.filter(Boolean)));
+    if (unique.length === 0) return;
+
+    const now = Date.now();
+    const staleRefreshList: string[] = [];
+    const coldLookupList: string[] = [];
+
+    for (const inst of unique) {
+        const isForex = inst.includes('/');
+        if (isForex) {
+            const ctQuote = getCtraderQuoteDetails(inst);
+            if (ctQuote && ctQuote.price > 0) continue;
+        }
+
+        if (process.env.MARKET_DATA_PROVIDER === 'ibkr' && !isForex) {
+            const mem = getInMemoryIbkrPriceInfo(inst);
+            if (mem && mem.isIbkrFresh && mem.ibkrPrice && mem.ibkrPrice > 0) {
+                cacheQuoteDetails(inst, deriveBidAsk(Number(mem.ibkrPrice.toFixed(5)), inst));
+                continue;
+            }
+        }
+
+        const cachedQuote = quoteCache.get(inst);
+        const cachedPrice = priceCache.get(inst);
+        const quoteTs = cachedQuote && cachedQuote.data.price > 0 ? cachedQuote.timestamp : 0;
+        const priceTs = cachedPrice && cachedPrice.data > 0 ? cachedPrice.timestamp : 0;
+        const freshestTs = Math.max(quoteTs, priceTs);
+
+        if (freshestTs > 0) {
+            const age = now - freshestTs;
+            if (age < PRICE_CACHE_TTL_MS) {
+                continue; // Fresh — 0ms
+            }
+            if (age < QUOTE_SWR_MAX_AGE_MS) {
+                // Warm/stale (<5m): serve immediately and refresh in background (deduped)
+                if (!inFlightQuotes.has(inst) && !inFlightPrices.has(inst)) {
+                    staleRefreshList.push(inst);
+                }
+                continue;
+            }
+        }
+
+        // Completely cold (no cache or >5m old)
+        coldLookupList.push(inst);
+    }
+
+    if (staleRefreshList.length > 0) {
+        void prefetchLiveQuotes(staleRefreshList).catch(() => {});
+    }
+
+    if (coldLookupList.length === 0) {
+        return;
+    }
+
+    const coldPromise = prefetchLiveQuotes(coldLookupList).catch(() => {});
+    if (maxWaitMs <= 0) {
+        return;
+    }
+
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        await Promise.race([
+            coldPromise,
+            new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, maxWaitMs);
+            })
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+/**
+ * Instant 0ms Stale-While-Revalidate live price reader.
+ * Returns cTrader/IBKR/cached price (<5 min) immediately and kicks off a single-flight
+ * background refresh when expired (>15s). Falls back to `fallbackPrice` if completely cold.
+ */
+export function getLiveCurrentPriceSWR(instrument: string, fallbackPrice = 0): number {
+    const isForex = instrument.includes('/');
+
+    // 1. Primary Forex Feed: IC Markets (cTrader Open API)
+    if (isForex) {
+        const ctPrice = getCtraderLivePrice(instrument);
+        if (ctPrice > 0) {
+            return ctPrice;
+        }
+    }
+
+    // 2. Fresh in-memory IBKR tick (futures)
+    if (process.env.MARKET_DATA_PROVIDER === 'ibkr' && !isForex) {
+        const mem = getInMemoryIbkrPriceInfo(instrument);
+        if (mem && mem.isIbkrFresh && mem.ibkrPrice && mem.ibkrPrice > 0) {
+            const p = Number(mem.ibkrPrice.toFixed(5));
+            cacheQuoteDetails(instrument, deriveBidAsk(p, instrument));
+            return p;
+        }
+    }
+
+    // 3. Cached quote or price under 5 minutes old
+    const now = Date.now();
+    const cachedPrice = priceCache.get(instrument);
+    const cachedQuote = quoteCache.get(instrument);
+
+    let bestPrice = 0;
+    let bestTs = 0;
+
+    if (cachedPrice && cachedPrice.data > 0 && now - cachedPrice.timestamp < QUOTE_SWR_MAX_AGE_MS) {
+        bestPrice = cachedPrice.data;
+        bestTs = cachedPrice.timestamp;
+    }
+    if (
+        cachedQuote &&
+        cachedQuote.data.price > 0 &&
+        now - cachedQuote.timestamp < QUOTE_SWR_MAX_AGE_MS &&
+        cachedQuote.timestamp >= bestTs
+    ) {
+        bestPrice = cachedQuote.data.price;
+        bestTs = cachedQuote.timestamp;
+    }
+
+    if (bestPrice > 0) {
+        if (now - bestTs >= PRICE_CACHE_TTL_MS && !inFlightQuotes.has(instrument) && !inFlightPrices.has(instrument)) {
+            void prefetchLiveQuotes([instrument]).catch(() => {});
+        }
+        return bestPrice;
+    }
+
+    // 4. Completely cold: kick off background refresh without blocking and return fallbackPrice
+    if (!inFlightQuotes.has(instrument) && !inFlightPrices.has(instrument)) {
+        void prefetchLiveQuotes([instrument]).catch(() => {});
+    }
+    return Number.isFinite(fallbackPrice) && fallbackPrice > 0 ? fallbackPrice : 0;
 }
 
 /**

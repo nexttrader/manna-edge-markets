@@ -15,6 +15,7 @@ export type CacheNamespace =
   | 'asset_settings'
   | 'maintenance'
   | 'users'
+  | 'user_mgmt'
   | 'analytics';
 
 interface CacheEntry<T> {
@@ -32,7 +33,16 @@ const TABLE_NAMESPACE_MAP: Array<{ pattern: RegExp; namespaces: CacheNamespace[]
   { pattern: /\badmin_strategy_access\b/i, namespaces: ['strategy_settings', 'analytics'] },
   { pattern: /\basset_settings\b/i, namespaces: ['asset_settings', 'analytics'] },
   { pattern: /\bsystem_maintenance\b/i, namespaces: ['maintenance'] },
-  { pattern: /\buser_profiles\b/i, namespaces: ['users'] },
+  { pattern: /\buser_profiles\b/i, namespaces: ['users', 'user_mgmt'] },
+  { pattern: /\buser_tags\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\buser_tag_mappings\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\buser_groups\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\buser_group_mappings\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\bcoupons\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\bcoupon_redemptions\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\badmin_audit_logs\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\bnotifications\b/i, namespaces: ['user_mgmt'] },
+  { pattern: /\bcustom_trial_templates\b/i, namespaces: ['user_mgmt'] },
   { pattern: /\bmtf_style_setups\b/i, namespaces: ['analytics'] },
   { pattern: /\bsignal_confluence_logs\b/i, namespaces: ['analytics'] },
 ];

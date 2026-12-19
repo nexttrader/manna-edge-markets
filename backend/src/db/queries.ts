@@ -18,8 +18,10 @@ export async function getActiveSetups(market: string): Promise<EdgeSetup[]> {
 }
 
 export async function getAllActiveSetups(): Promise<EdgeSetup[]> {
-    const futures = await getActiveSetups('futures');
-    const forex = await getActiveSetups('forex');
+    const [futures, forex] = await Promise.all([
+        getActiveSetups('futures'),
+        getActiveSetups('forex')
+    ]);
     return [...futures, ...forex];
 }
 

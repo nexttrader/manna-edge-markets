@@ -281,6 +281,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             revokedReason: data.user.revokedReason,
             customFeatures: data.user.customFeatures,
           };
+          const unchanged =
+            prev.name === updated.name &&
+            prev.role === updated.role &&
+            prev.status === updated.status &&
+            prev.tier === updated.tier &&
+            prev.marketAccess === updated.marketAccess &&
+            prev.mustChangePassword === updated.mustChangePassword &&
+            prev.isTrial === updated.isTrial &&
+            prev.trialExpiresAt === updated.trialExpiresAt &&
+            prev.trialDaysRemaining === updated.trialDaysRemaining &&
+            prev.trialExpired === updated.trialExpired &&
+            prev.membershipTier === updated.membershipTier &&
+            prev.membershipSource === updated.membershipSource &&
+            prev.accessExpiresAt === updated.accessExpiresAt &&
+            prev.billingRenewalAt === updated.billingRenewalAt &&
+            prev.graceExpiresAt === updated.graceExpiresAt &&
+            prev.revokedReason === updated.revokedReason &&
+            JSON.stringify(prev.customFeatures ?? null) === JSON.stringify(updated.customFeatures ?? null);
+
+          if (unchanged) {
+            return prev;
+          }
           localStorage.setItem('manna_user', JSON.stringify(updated));
           return updated;
         });

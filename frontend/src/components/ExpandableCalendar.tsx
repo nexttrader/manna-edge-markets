@@ -233,6 +233,8 @@ interface ExpandableCalendarProps {
   defaultIncludeFees?: boolean;
   showDailyTradeCount?: boolean;
   viewerMode?: 'super_admin' | 'compact';
+  consoleTheme?: boolean;
+  defaultExpanded?: boolean;
 }
 
 function getOutcomeMarket(trade: Outcome): 'forex' | 'futures' {
@@ -277,9 +279,11 @@ export function ExpandableCalendar({
   defaultIncludeFees,
   showDailyTradeCount = false,
   viewerMode = 'super_admin',
+  consoleTheme = false,
+  defaultExpanded = false,
 }: ExpandableCalendarProps) {
   const isCompactViewer = viewerMode === 'compact';
-  const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
   const [internalMarketFilter, setInternalMarketFilter] = useState<'all' | 'forex' | 'futures'>(propsMarketFilter || 'all');
   const [styleFilter, setStyleFilter] = useState<TradingStyleFilter>('all');
   const [exitProfile, setExitProfile] = useState<ExitProfile>(isCompactViewer ? '80_20' : defaultExitProfile);
@@ -947,6 +951,38 @@ export function ExpandableCalendar({
     [calendarCells]
   );
 
+  // Weekly row summaries for the 8-column Console Calendar Grid (SUN-SAT + WEEK)
+  const calendarWeeks = useMemo(() => {
+    const weeks: Array<{
+      weekIndex: number;
+      days: DayData[];
+      weekNetR: number;
+      weekTrades: number;
+      hasCurrentMonthDays: boolean;
+    }> = [];
+    for (let w = 0; w < calendarCells.length; w += 7) {
+      const slice = calendarCells.slice(w, w + 7);
+      let netR = 0;
+      let trades = 0;
+      let hasCurrent = false;
+      for (const d of slice) {
+        if (d.isCurrentMonth) {
+          hasCurrent = true;
+          netR += d.totalR;
+          trades += d.tradeCount;
+        }
+      }
+      weeks.push({
+        weekIndex: w / 7,
+        days: slice,
+        weekNetR: Number(netR.toFixed(2)),
+        weekTrades: trades,
+        hasCurrentMonthDays: hasCurrent,
+      });
+    }
+    return weeks.filter((w) => w.hasCurrentMonthDays);
+  }, [calendarCells]);
+
   const todayStr = getTodayPlainDateStr();
 
   // Navigate Months
@@ -1150,7 +1186,1146 @@ export function ExpandableCalendar({
     );
   };
 
-  // Render Minimized State
+  // ============================================================================
+  // Console Theme (Obsidian Royal Admin / Super Admin Performance Calendar)
+  // Scoped strictly to consoleTheme={true} so Dashboard.tsx compact view stays 100% untouched
+  // ============================================================================
+  if (consoleTheme) {
+    const activeNetR =
+      currentMarketFilter === 'forex'
+        ? totalForexR
+        : currentMarketFilter === 'futures'
+        ? totalFuturesR
+        : totalCombinedR;
+    const activeTotalTrades =
+      currentMarketFilter === 'forex'
+        ? forexCount
+        : currentMarketFilter === 'futures'
+        ? futuresCount
+        : forexCount + futuresCount;
+    const marketScopeLabel =
+      currentMarketFilter === 'forex'
+        ? 'Forex Only'
+        : currentMarketFilter === 'futures'
+        ? 'Futures Only'
+        : 'All Markets';
+
+    const consoleExitLabels: Record<ExitProfile, string> = {
+      all_0_5r: '0.5R',
+      all_1_5r: '1.5R',
+      all_2r: '2R',
+      '80_20': '80/20',
+      all_3r: '3R',
+    };
+
+    const consoleDegreeLabels: Record<ConfluenceDegreeKey, string> = {
+      STRONG_CONFLUENCE: 'Strong (3/3)',
+      EDGEFINDER_AGREES: 'Agrees',
+      PARTIAL_CONFLUENCE: 'Partial',
+      EDGEFINDER_NEUTRAL: 'Neutral',
+      COUNTER_MACRO_BIAS: 'Against Trend',
+    };
+
+    const hasSmartPolicyActive =
+      !isCompactViewer && (selectedDegrees.length > 0 || applyNewScalpRules || bestCaseMode);
+    const hasSimActive = !isCompactViewer && exitProfile !== '80_20';
+    const isAllDegrees = selectedDegrees.length === 0;
+
+    const activePolicyTags: string[] = [];
+    if (bestCaseMode) activePolicyTags.push('Best-Case');
+    if (selectedDegrees.length > 0) {
+      activePolicyTags.push(
+        CONFLUENCE_DEGREE_OPTIONS.filter((o) => selectedDegrees.includes(o.id))
+          .map((o) => consoleDegreeLabels[o.id])
+          .join(' + ')
+      );
+    }
+    if (applyNewScalpRules && (activeStyleFilter === 'scalp' || activeStyleFilter === 'all')) {
+      activePolicyTags.push('Scalp Rules');
+    }
+
+    const iconCalendar = (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="18" rx="2" />
+        <line x1="16" y1="2" x2="16" y2="6" />
+        <line x1="8" y1="2" x2="8" y2="6" />
+        <line x1="3" y1="10" x2="21" y2="10" />
+      </svg>
+    );
+    const iconChevronLeft = (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <polyline points="15 18 9 12 15 6" />
+      </svg>
+    );
+    const iconChevronRight = (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <polyline points="9 18 15 12 9 6" />
+      </svg>
+    );
+    const iconChevronDown = (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9" />
+      </svg>
+    );
+    const iconChevronUp = (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <polyline points="18 15 12 9 6 15" />
+      </svg>
+    );
+    const iconBarChart = (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <line x1="18" y1="20" x2="18" y2="10" />
+        <line x1="12" y1="20" x2="12" y2="4" />
+        <line x1="6" y1="20" x2="6" y2="14" />
+      </svg>
+    );
+    const iconBook = (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="16" x2="12" y2="12" />
+        <line x1="12" y1="8" x2="12.01" y2="8" />
+      </svg>
+    );
+    const iconClose = (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+    );
+
+    if (!isExpanded) {
+      return (
+        <div className="session-calendar-wrapper ec-console-theme">
+          <div className="ec-collapsed-bar">
+            <div className="ec-collapsed-left">
+              <span className="ec-title-icon">{iconCalendar}</span>
+              <div className="ec-title-block">
+                <h2 className="ec-title">Session Performance Calendar</h2>
+                <span className="ec-subtitle">{marketScopeLabel} · {activeTotalTrades} concluded trades</span>
+              </div>
+              <div className="ec-collapsed-kpis">
+                <span className="ec-kpi-pill">
+                  <span className="ec-kpi-pill-label">Net</span>
+                  <strong className={`ec-num ${getPnlClass(activeNetR)}`}>
+                    {formatPNLString(activeNetR)} ({formatCurrency(activeNetR)})
+                  </strong>
+                </span>
+                {activeWinRate !== null && (
+                  <span className="ec-kpi-pill">
+                    <span className="ec-kpi-pill-label">WR</span>
+                    <strong className="ec-num ec-tone-gold">{activeWinRate.toFixed(1)}%</strong>
+                    <span className="ec-num ec-kpi-pill-sub">({activeWinsCount}W/{activeLossesCount}L)</span>
+                  </span>
+                )}
+                {currentMarketFilter === 'all' && (
+                  <span className="ec-kpi-pill">
+                    <span className="ec-kpi-pill-label">FUT</span>
+                    <strong className={`ec-num ${getPnlClass(totalFuturesR)}`}>{formatPNLString(totalFuturesR)}</strong>
+                    <span className="ec-pill-sep">·</span>
+                    <span className="ec-kpi-pill-label">FX</span>
+                    <strong className={`ec-num ${getPnlClass(totalForexR)}`}>{formatPNLString(totalForexR)}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="console-btn console-btn-primary console-btn-sm"
+              onClick={() => setIsExpanded(true)}
+            >
+              <span>Expand Calendar</span>
+              {iconChevronDown}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="session-calendar-wrapper ec-console-theme">
+        <div className="ec-deck-surface">
+          {/* ROW 1: Header Bar */}
+          <div className="ec-header-row">
+            <div className="ec-header-brand">
+              <span className="ec-title-icon">{iconCalendar}</span>
+              <div className="ec-title-block">
+                <h2 className="ec-title">Session Performance Calendar</h2>
+                <span className="ec-subtitle">
+                  {monthNames[currentMonth].charAt(0) + monthNames[currentMonth].slice(1).toLowerCase()} {currentYear} · {marketScopeLabel}
+                </span>
+              </div>
+            </div>
+
+            <div className="ec-header-actions">
+              <div className="ec-month-nav" role="group" aria-label="Month navigation">
+                <button
+                  type="button"
+                  className="ec-icon-btn"
+                  onClick={handlePrevMonth}
+                  aria-label="Previous month"
+                  title="Previous month"
+                >
+                  {iconChevronLeft}
+                </button>
+                <span className="ec-month-label ec-num">
+                  {shortMonthNames[currentMonth]} {currentYear}
+                </span>
+                <button
+                  type="button"
+                  className="ec-icon-btn"
+                  onClick={handleNextMonth}
+                  aria-label="Next month"
+                  title="Next month"
+                >
+                  {iconChevronRight}
+                </button>
+              </div>
+
+              {!isCompactViewer && (
+                <label className="ec-risk-pill" title="USD risk per 1R trade">
+                  <span className="ec-risk-label">Risk/1R</span>
+                  <span className="ec-risk-prefix">$</span>
+                  <input
+                    type="number"
+                    className="ec-risk-input ec-num"
+                    value={riskPerR}
+                    onChange={(e) => setRiskPerR(Math.max(0, parseFloat(e.target.value) || 0))}
+                    min="0"
+                    step="10"
+                    aria-label="Risk per trade in USD"
+                  />
+                </label>
+              )}
+
+              {!isCompactViewer && (
+                <button
+                  type="button"
+                  className="console-btn console-btn-sm ec-assets-btn"
+                  onClick={() => setShowAssetPerfModal(true)}
+                  title="Compare top performing vs worst performing assets across All Time, 30D, 7D, or custom date range"
+                >
+                  {iconBarChart}
+                  <span>Top vs Worst Assets</span>
+                </button>
+              )}
+
+              {!isCompactViewer && (
+                <button
+                  type="button"
+                  className={`console-btn console-btn-sm ${showButtonGuide ? 'is-guide-open' : ''}`}
+                  aria-pressed={showButtonGuide}
+                  onClick={() => setShowButtonGuide((prev) => !prev)}
+                  title="Plain-English guide explaining every calendar control"
+                >
+                  {iconBook}
+                  <span>Guide</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="console-btn console-btn-ghost console-btn-sm"
+                onClick={() => {
+                  setSelectedDayStr(null);
+                  setIsExpanded(false);
+                }}
+              >
+                <span>Collapse</span>
+                {iconChevronUp}
+              </button>
+            </div>
+          </div>
+
+          {/* ROW 2: 4-Card Summary KPI Strip */}
+          <div className="ec-kpi-strip">
+            <div className="ec-kpi-card">
+              <div className="ec-kpi-label">Net Return ({marketScopeLabel})</div>
+              <div className={`ec-kpi-value ec-num ${getPnlClass(activeNetR)}`}>
+                {formatPNLString(activeNetR)}
+              </div>
+              <div className="ec-kpi-meta ec-num">
+                {formatCurrency(activeNetR)} at ${riskPerR}/R
+              </div>
+            </div>
+
+            <div className="ec-kpi-card">
+              <div className="ec-kpi-label">Win Rate &amp; Volume</div>
+              <div className="ec-kpi-value ec-num ec-tone-gold">
+                {activeWinRate !== null ? `${activeWinRate.toFixed(1)}%` : '—'}
+              </div>
+              <div className="ec-kpi-meta ec-num">
+                {activeWinsCount}W / {activeLossesCount}L · {activeTotalTrades} trades
+              </div>
+            </div>
+
+            <div className="ec-kpi-card">
+              <div className="ec-kpi-label">Futures vs Forex Split</div>
+              <div className="ec-split-rows">
+                <div className="ec-split-row">
+                  <span className="ec-split-tag-name">Futures ({futuresCount})</span>
+                  <strong className={`ec-num ${getPnlClass(totalFuturesR)}`}>
+                    {formatPNLString(totalFuturesR)}
+                  </strong>
+                </div>
+                <div className="ec-split-row">
+                  <span className="ec-split-tag-name">Forex ({forexCount})</span>
+                  <strong className={`ec-num ${getPnlClass(totalForexR)}`}>
+                    {formatPNLString(totalForexR)}
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="ec-kpi-card">
+              <div className="ec-kpi-label">Active Policy &amp; Sim Delta</div>
+              <div className="ec-policy-lines">
+                {hasSmartPolicyActive && activePolicyTags.length > 0 ? (
+                  <div className="ec-policy-line">
+                    <span className="ec-policy-key" title={activePolicyTags.join(' · ')}>Smart View</span>
+                    <strong className={`ec-num ${getPnlClass(confluenceDeltaR)}`}>
+                      {formatPNLString(confluenceDeltaR)}
+                    </strong>
+                    <span className="ec-policy-sub ec-num">vs {formatPNLString(unfilteredActiveTotalR)}</span>
+                  </div>
+                ) : (
+                  <div className="ec-policy-line">
+                    <span className="ec-policy-key">Policy</span>
+                    <span className="ec-policy-sub">All Trades Baseline</span>
+                  </div>
+                )}
+
+                {hasSimActive && (
+                  <div className="ec-policy-line">
+                    <span className="ec-policy-key">Sim ({consoleExitLabels[exitProfile]})</span>
+                    <strong className={`ec-num ${getPnlClass(baselineDeltaR)}`}>
+                      {formatPNLString(baselineDeltaR)}
+                    </strong>
+                    <span className="ec-policy-sub">vs 80/20</span>
+                  </div>
+                )}
+
+                {activeIncludeFees && totalFeesR > 0 ? (
+                  <div className="ec-policy-line">
+                    <span className="ec-policy-key">Fees</span>
+                    <strong className="ec-num ec-tone-amber">
+                      -{totalFeesR.toFixed(2)}R (-${(totalFeesR * riskPerR).toFixed(0)})
+                    </strong>
+                  </div>
+                ) : !hasSimActive ? (
+                  <div className="ec-policy-line">
+                    <span className="ec-policy-key">Accounting</span>
+                    <span className="ec-policy-sub">{activeIncludeFees ? 'Net of Fees' : 'Gross R (No Fees)'}</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {/* ROW 3: 12-Month Yearly Returns Strip */}
+          <div className="ec-monthly-strip">
+            <div className="ec-monthly-header">
+              <span className="ec-monthly-title">{currentYear} Monthly Returns</span>
+              <span className="ec-monthly-ytd">
+                YTD ({yearTradesCount} trades):{' '}
+                <strong className={`ec-num ${getPnlClass(yearTotalR)}`}>
+                  {formatPNLString(yearTotalR)} ({formatCurrency(yearTotalR)})
+                </strong>
+              </span>
+            </div>
+            <div className="ec-monthly-grid">
+              {monthlyReturns.map((m) => {
+                const isSelectedMonth = m.monthIndex === currentMonth;
+                const hasTrades = m.trades > 0;
+                const toneClass = !hasTrades
+                  ? 'is-empty'
+                  : m.netR > 0.01
+                  ? 'is-positive'
+                  : m.netR < -0.01
+                  ? 'is-negative'
+                  : 'is-flat';
+
+                return (
+                  <button
+                    key={m.label}
+                    type="button"
+                    className={`ec-month-pill ${toneClass} ${isSelectedMonth ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setSelectedDayStr(null);
+                      setCurrentDate(new Date(currentYear, m.monthIndex, 1));
+                    }}
+                    title={`${monthNames[m.monthIndex]} ${currentYear}: ${m.trades} trades (${formatPNLString(m.netR)})`}
+                  >
+                    <span className="ec-month-pill-name">{m.label}</span>
+                    <span className={`ec-month-pill-r ec-num ${hasTrades ? getPnlClass(m.netR) : 'text-muted'}`}>
+                      {hasTrades ? formatPNLString(m.netR) : '—'}
+                    </span>
+                    <span className="ec-month-pill-usd ec-num">
+                      {hasTrades ? formatCurrency(m.netR).replace('.00', '') : '0 trades'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* ROW 4: Organized 2-Lane Control Deck */}
+          <div className="ec-control-deck">
+            {/* Lane A: Style, Market, Fees */}
+            <div className="ec-control-lane">
+              {enableStyleToggle && (
+                <div className="ec-lane-group">
+                  <span className="ec-lane-label">Style</span>
+                  <div className="console-segmented" role="group" aria-label="Trading style filter">
+                    <button
+                      type="button"
+                      className={`console-segmented-btn ${activeStyleFilter === 'intraday' ? 'is-active is-gold' : ''}`}
+                      onClick={() => { setStyleFilter('intraday'); setSelectedDayStr(null); }}
+                    >
+                      <span>Intraday</span>
+                      <span className="ec-num ec-seg-count">{styleCounts.intraday}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`console-segmented-btn ${activeStyleFilter === 'scalp' ? 'is-active is-gold' : ''}`}
+                      onClick={() => { setStyleFilter('scalp'); setSelectedDayStr(null); }}
+                    >
+                      <span>Scalping</span>
+                      <span className="ec-num ec-seg-count">{styleCounts.scalp}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`console-segmented-btn ${activeStyleFilter === 'swing' ? 'is-active is-gold' : ''}`}
+                      onClick={() => { setStyleFilter('swing'); setSelectedDayStr(null); }}
+                    >
+                      <span>Swing</span>
+                      <span className="ec-num ec-seg-count">{styleCounts.swing}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`console-segmented-btn ${activeStyleFilter === 'all' ? 'is-active is-gold' : ''}`}
+                      onClick={() => { setStyleFilter('all'); setSelectedDayStr(null); }}
+                    >
+                      <span>All</span>
+                      <span className="ec-num ec-seg-count">{styleCounts.all}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="ec-lane-group">
+                <span className="ec-lane-label">Market</span>
+                <div className="console-segmented" role="group" aria-label="Market filter">
+                  <button
+                    type="button"
+                    className={`console-segmented-btn ${currentMarketFilter === 'all' ? 'is-active is-vault' : ''}`}
+                    onClick={() => handleMarketFilterChange('all')}
+                  >
+                    <span>All</span>
+                    <span className="ec-num ec-seg-count">{forexCount + futuresCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`console-segmented-btn ${currentMarketFilter === 'forex' ? 'is-active is-vault' : ''}`}
+                    onClick={() => handleMarketFilterChange('forex')}
+                  >
+                    <span>Forex</span>
+                    <span className="ec-num ec-seg-count">{forexCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`console-segmented-btn ${currentMarketFilter === 'futures' ? 'is-active is-vault' : ''}`}
+                    onClick={() => handleMarketFilterChange('futures')}
+                  >
+                    <span>Futures</span>
+                    <span className="ec-num ec-seg-count">{futuresCount}</span>
+                  </button>
+                </div>
+              </div>
+
+              {!isCompactViewer && (
+                <div className="ec-lane-group ec-lane-group-end">
+                  <button
+                    type="button"
+                    className={`ec-toggle-chip ${activeIncludeFees ? 'is-amber-on' : ''}`}
+                    aria-pressed={activeIncludeFees}
+                    onClick={handleToggleFees}
+                    title="Turn estimated broker trading fees on or off"
+                  >
+                    <span className="ec-toggle-dot" aria-hidden="true" />
+                    <span>Fees: {activeIncludeFees ? 'ON' : 'OFF'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Lane B (Super Admin Only): Exit Profile + Smart Filters */}
+            {!isCompactViewer && (
+              <div className="ec-control-lane ec-control-lane-sim">
+                <div className="ec-lane-group">
+                  <span className="ec-lane-label">Exit Profile</span>
+                  <div className="console-segmented" role="group" aria-label="Exit target simulation">
+                    {EXIT_PROFILE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`console-segmented-btn ${exitProfile === opt.id ? 'is-active is-gold' : ''}`}
+                        aria-pressed={exitProfile === opt.id}
+                        title={opt.title}
+                        onClick={() => setExitProfile(opt.id)}
+                      >
+                        {consoleExitLabels[opt.id]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ec-lane-group ec-lane-group-wrap">
+                  <span className="ec-lane-label">Smart Filters</span>
+                  <div className="ec-filter-chips" role="group" aria-label="Smart rules and confluence degree filters">
+                    <button
+                      type="button"
+                      className={`ec-toggle-chip ${bestCaseMode ? 'is-emerald-on' : ''}`}
+                      aria-pressed={bestCaseMode}
+                      title="See what each day would have made if we skipped the worst-performing setups (Against Trend, Sideways chop, weak Reversal Scalps, quiet days, and assets on a cold streak)."
+                      onClick={() => setBestCaseMode((prev) => !prev)}
+                    >
+                      <span className="ec-toggle-dot" aria-hidden="true" />
+                      <span>Best-Case: {bestCaseMode ? 'ON' : 'OFF'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`ec-toggle-chip ${applyNewScalpRules ? 'is-cyan-on' : ''}`}
+                      aria-pressed={applyNewScalpRules}
+                      title="Applies live Scalping rules (5M chart must agree with direction and skip bottom-of-range reversal shorts)."
+                      onClick={() => setApplyNewScalpRules((prev) => !prev)}
+                    >
+                      <span className="ec-toggle-dot" aria-hidden="true" />
+                      <span>Scalp Rules: {applyNewScalpRules ? 'ON' : 'OFF'}</span>
+                    </button>
+
+                    <span className="ec-chip-divider" aria-hidden="true" />
+
+                    <button
+                      type="button"
+                      className={`ec-degree-chip ${isAllDegrees ? 'is-active' : ''}`}
+                      aria-pressed={isAllDegrees}
+                      title="Show every trade regardless of EdgeFinder agreement level"
+                      onClick={() => setSelectedDegrees([])}
+                    >
+                      All Levels
+                    </button>
+                    {CONFLUENCE_DEGREE_OPTIONS.map((opt) => {
+                      const isPressed = selectedDegrees.includes(opt.id);
+                      const count = degreeCounts[opt.id] ?? 0;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`ec-degree-chip ${isPressed ? 'is-active' : ''}`}
+                          data-degree={opt.id}
+                          aria-pressed={isPressed}
+                          title={opt.title}
+                          onClick={() => toggleConfluenceDegree(opt.id)}
+                        >
+                          <span>{consoleDegreeLabels[opt.id]}</span>
+                          <span className="ec-num ec-seg-count">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Plain-English Best-Case & Guide Panel */}
+          {!isCompactViewer && (bestCaseMode || showButtonGuide) && (
+            <div className={`ec-guide-panel ${bestCaseMode ? 'is-best-case' : ''}`}>
+              {bestCaseMode && (
+                <div className={showButtonGuide ? 'ec-guide-section-gap' : undefined}>
+                  <div className="ec-guide-heading is-emerald">
+                    Best-Case Smart Filter Active — Simulation Summary
+                  </div>
+                  <p className="ec-guide-body">
+                    Showing top-quality setups across{' '}
+                    <strong>{activeStyleFilter === 'all' ? 'Scalp, Intraday, and Swing' : activeStyleFilter.toUpperCase()}</strong>:{' '}
+                    <strong className={`ec-num ${getPnlClass(totalCombinedR)}`}>{formatPNLString(totalCombinedR)}</strong>{' '}
+                    (<span className="ec-num">{activeWinRate !== null ? `${activeWinRate.toFixed(1)}% WR` : '—'}</span>) vs{' '}
+                    <strong className="ec-num">{formatPNLString(unfilteredActiveTotalR)}</strong> raw baseline (
+                    <strong className={`ec-num ${getPnlClass(confluenceDeltaR)}`}>
+                      {confluenceDeltaR >= 0 ? '+' : ''}{confluenceDeltaR.toFixed(2)}R delta
+                    </strong>).
+                  </p>
+                  <ul className="ec-guide-list">
+                    <li><strong>Against-Trend skipped:</strong> Excludes setups opposing the macro EdgeFinder trend.</li>
+                    <li><strong>Sideways chop skipped:</strong> Removes flat entry-timeframe structures with no directional flow.</li>
+                    <li><strong>Weak Reversal Scalps skipped:</strong> Preserves continuation scalps and high-ADR reversals.</li>
+                    <li><strong>Rolling Cold-Streak Pause:</strong> Walk-forward pauses assets averaging &le; -0.15R over their prior 15–20 trades until their last 4–5 trades recover.</li>
+                    <li><strong>All Sessions Preserved:</strong> Asia, London, NY AM, and NY PM remain active.</li>
+                  </ul>
+                </div>
+              )}
+
+              {showButtonGuide && (
+                <div>
+                  <div className="ec-guide-heading is-cyan">
+                    Calendar Control Guide
+                  </div>
+                  <ul className="ec-guide-list">
+                    <li><strong>Style (Intraday / Scalping / Swing / All):</strong> Isolate individual holding styles or inspect the combined portfolio.</li>
+                    <li><strong>Market (All / Forex / Futures):</strong> Filter the grid and KPIs by asset class.</li>
+                    <li><strong>Exit Profile (0.5R / 1.5R / 2R / 80/20 / 3R):</strong> Simulate alternative profit-taking structures on the exact same trade set.</li>
+                    <li><strong>Best-Case &amp; Scalp Rules:</strong> Toggle smart quality filters and live scalping trend-alignment rules to compare delta vs raw history.</li>
+                    <li><strong>Confluence Levels:</strong> Multi-select EdgeFinder macro alignment tiers (Strong 3/3, Agrees, Partial, Neutral, Against Trend).</li>
+                    <li><strong>Fees &amp; Risk/1R:</strong> Deduct estimated broker round-turn fees and scale dollar PnL to your risk unit.</li>
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Compact Macro Catalyst & Session Legend Strip */}
+        {!isCompactViewer && (
+          <div className="ec-legend-bar">
+            <div className="ec-legend-left">
+              <span className="ec-legend-heading">Macro</span>
+              <span className="ec-legend-item" title="US Consumer Price Index (08:30 AM ET)">
+                <span className="day-macro-badge macro-cpi">CPI</span>
+              </span>
+              <span className="ec-legend-item" title="US Non-Farm Payrolls (08:30 AM ET)">
+                <span className="day-macro-badge macro-nfp">NFP</span>
+              </span>
+              <span className="ec-legend-item" title="FOMC Rate Decision (14:00 ET)">
+                <span className="day-macro-badge macro-fomc">FOMC</span>
+              </span>
+              <span className="ec-legend-item" title="US General & Midterm Election">
+                <span className="day-macro-badge macro-election">ELECTION</span>
+              </span>
+              <span className="ec-legend-sep" aria-hidden="true" />
+              <span className="ec-legend-heading">Sessions</span>
+              <span className="ec-session-legend">
+                <span className="ec-session-key"><span className="session-dot asia" />Asia</span>
+                <span className="ec-session-key"><span className="session-dot london" />London</span>
+                <span className="ec-session-key"><span className="session-dot ny_am" />NY AM</span>
+                <span className="ec-session-key"><span className="session-dot ny_pm" />NY PM</span>
+              </span>
+            </div>
+
+            {monthMacroDays.length > 0 && (
+              <div className="ec-legend-releases">
+                <span className="ec-legend-heading">{shortMonthNames[currentMonth]} Releases</span>
+                {monthMacroDays.map((dayCell) => {
+                  const primaryType = dayCell.macroEvents[0].type;
+                  const combinedLabel = dayCell.macroEvents.map((e) => e.label).join('/');
+                  const isSelected = selectedDayStr === dayCell.dateStr;
+                  return (
+                    <button
+                      key={dayCell.dateStr}
+                      type="button"
+                      className={`macro-month-chip macro-${primaryType.toLowerCase()} ${isSelected ? 'active' : ''}`}
+                      onClick={() => handleDayClick(dayCell)}
+                      title={dayCell.macroEvents.map((e) => `${e.title} (${e.timeET})`).join(' · ')}
+                    >
+                      <span className="ec-num">{shortMonthNames[currentMonth]} {dayCell.dayNum}</span>
+                      <span className="macro-chip-type">{combinedLabel}</span>
+                      {dayCell.hasActivity && (
+                        <span className={`macro-chip-r ec-num ${getPnlClass(dayCell.totalR)}`}>
+                          {formatPNLString(dayCell.totalR)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 8-Column Calendar Grid (SUN-SAT + WEEK Total Summary Column) */}
+        <div className="ec-calendar-grid">
+          {weekdayNames.map((dayName) => (
+            <div key={dayName} className="ec-weekday-header">
+              {dayName}
+            </div>
+          ))}
+          <div className="ec-weekday-header ec-week-col">WEEK</div>
+
+          {calendarWeeks.map((week) => (
+            <div key={`week-row-${week.weekIndex}`} className="ec-week-row-contents">
+              {week.days.map((cell, idx) => {
+                const isToday = cell.dateStr === todayStr;
+                const isSelected = selectedDayStr === cell.dateStr;
+                const heatClass = !cell.isCurrentMonth || !cell.hasActivity
+                  ? ''
+                  : cell.totalR > 0.01
+                  ? 'ec-heat-win'
+                  : cell.totalR < -0.01
+                  ? 'ec-heat-loss'
+                  : 'ec-heat-flat';
+                const primaryMacroClass = cell.macroEvents.length > 0
+                  ? `has-macro-event macro-${cell.macroEvents[0].type.toLowerCase()}`
+                  : '';
+                const cellClasses = [
+                  'calendar-day-cell',
+                  !cell.isCurrentMonth ? 'outside-month' : '',
+                  isToday ? 'today' : '',
+                  cell.hasActivity ? 'has-trades' : '',
+                  heatClass,
+                  primaryMacroClass,
+                  isSelected ? 'selected' : '',
+                ].filter(Boolean).join(' ');
+
+                const showR = cell.hasActivity ? formatPNLString(cell.totalR) : '';
+                const showPL = cell.hasActivity ? formatCurrency(cell.totalR) : '';
+                const pnlClass = getPnlClass(cell.totalR);
+                const showFutSplit = cell.futuresCount > 0 && currentMarketFilter !== 'forex';
+                const showFxSplit = cell.forexCount > 0 && currentMarketFilter !== 'futures';
+
+                return (
+                  <div
+                    key={`${cell.dateStr}-${idx}`}
+                    className={cellClasses}
+                    role={cell.isCurrentMonth ? 'button' : undefined}
+                    tabIndex={cell.isCurrentMonth ? 0 : -1}
+                    aria-pressed={cell.isCurrentMonth ? isSelected : undefined}
+                    aria-label={
+                      cell.isCurrentMonth
+                        ? `${cell.dateStr}${cell.hasActivity ? `, ${formatPNLString(cell.totalR)}, ${cell.tradeCount} trades` : ', no trades'}`
+                        : undefined
+                    }
+                    onClick={() => handleDayClick(cell)}
+                    onKeyDown={(e) => {
+                      if (!cell.isCurrentMonth) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleDayClick(cell);
+                      }
+                    }}
+                  >
+                    <div className="day-cell-header">
+                      <div className="day-number ec-num">{cell.dayNum}</div>
+                      {cell.macroEvents.length > 0 && (
+                        <div className="day-macro-badges">
+                          {cell.macroEvents.map((ev) => (
+                            <span
+                              key={`${cell.dateStr}-${ev.type}`}
+                              className={`day-macro-badge macro-${ev.type.toLowerCase()}`}
+                              title={`${ev.title} (${ev.timeET}) — ${ev.impactNote}`}
+                            >
+                              {ev.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {cell.hasActivity && (
+                      <div className="day-pnl-summary">
+                        <div className="day-combined-pnl">
+                          <span className={`r-pnl-pill ec-num ${pnlClass}`}>{showR}</span>
+                          <span className="dollar-pnl-sub ec-num">{showPL}</span>
+                        </div>
+
+                        {showDailyTradeCount && (
+                          <div
+                            className="day-trade-count ec-num"
+                            title={`${cell.tradeCount} ${cell.tradeCount === 1 ? 'trade' : 'trades'} (FUT: ${cell.futuresCount} · FX: ${cell.forexCount})`}
+                          >
+                            {cell.tradeCount} {cell.tradeCount === 1 ? 'trade' : 'trades'}
+                          </div>
+                        )}
+
+                        {(showFutSplit || showFxSplit) && (
+                          <div className="day-market-splits ec-num">
+                            {showFutSplit && (
+                              <span className="day-split-tag" title={`Futures (${cell.futuresCount})`}>
+                                <span className="day-split-label">FUT</span>
+                                <span className={`day-split-val ${getPnlClass(cell.futuresR)}`}>
+                                  {formatPNLString(cell.futuresR)}
+                                </span>
+                              </span>
+                            )}
+                            {showFutSplit && showFxSplit && (
+                              <span className="day-split-divider">·</span>
+                            )}
+                            {showFxSplit && (
+                              <span className="day-split-tag" title={`Forex (${cell.forexCount})`}>
+                                <span className="day-split-label">FX</span>
+                                <span className={`day-split-val ${getPnlClass(cell.forexR)}`}>
+                                  {formatPNLString(cell.forexR)}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="day-session-dots">
+                      {cell.sessions.asia.trades.length > 0 && <span className="session-dot asia" title="Asia Session" />}
+                      {cell.sessions.london.trades.length > 0 && <span className="session-dot london" title="London Session" />}
+                      {cell.sessions.ny_am.trades.length > 0 && <span className="session-dot ny_am" title="NY AM Session" />}
+                      {cell.sessions.ny_pm.trades.length > 0 && <span className="session-dot ny_pm" title="NY PM Session" />}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* 8th Column: Weekly Summary Cell */}
+              <div
+                className={`ec-week-cell ec-week-col ${
+                  week.weekTrades === 0
+                    ? 'is-empty'
+                    : week.weekNetR > 0.01
+                    ? 'is-win'
+                    : week.weekNetR < -0.01
+                    ? 'is-loss'
+                    : 'is-flat'
+                }`}
+              >
+                <span className="ec-week-kicker ec-num">WK {week.weekIndex + 1}</span>
+                {week.weekTrades > 0 ? (
+                  <>
+                    <strong className={`ec-week-r ec-num ${getPnlClass(week.weekNetR)}`}>
+                      {formatPNLString(week.weekNetR)}
+                    </strong>
+                    <span className="ec-week-usd ec-num">
+                      {formatCurrency(week.weekNetR).replace('.00', '')}
+                    </span>
+                    <span className="ec-week-trades ec-num">
+                      {week.weekTrades} {week.weekTrades === 1 ? 'trade' : 'trades'}
+                    </span>
+                  </>
+                ) : (
+                  <span className="ec-week-empty ec-num">—</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Redesigned Session Performance Details Drawer */}
+        {selectedDayData && (
+          <div className="calendar-details-drawer ec-drawer">
+            <div className="drawer-header ec-drawer-header">
+              <div className="ec-drawer-title-group">
+                <span className="ec-drawer-kicker">Session Performance Details</span>
+                <h3 className="drawer-title">{formatPlainDateHeading(selectedDayData.dateStr)}</h3>
+              </div>
+              <div className="drawer-summary-stats ec-drawer-stats">
+                <span className="drawer-stat-pill">
+                  Trades: <strong className="ec-num">{selectedDayData.tradeCount}</strong>
+                </span>
+                <span className="drawer-stat-pill">
+                  Net:{' '}
+                  <strong className={`ec-num ${getPnlClass(selectedDayData.totalR)}`}>
+                    {formatPNLString(selectedDayData.totalR)} ({formatCurrency(selectedDayData.totalR)})
+                  </strong>
+                </span>
+                <span className="drawer-stat-pill">
+                  Futures: <strong className={`ec-num ${getPnlClass(dayFuturesR)}`}>{formatPNLString(dayFuturesR)}</strong>
+                </span>
+                <span className="drawer-stat-pill">
+                  Forex: <strong className={`ec-num ${getPnlClass(dayForexR)}`}>{formatPNLString(dayForexR)}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="ec-icon-btn"
+                  onClick={() => setSelectedDayStr(null)}
+                  aria-label="Close session performance details"
+                  title="Close"
+                >
+                  {iconClose}
+                </button>
+              </div>
+            </div>
+
+            {selectedDayData.macroEvents.length > 0 && (
+              <div className="drawer-macro-banner ec-drawer-macro">
+                {selectedDayData.macroEvents.map((ev) => (
+                  <div key={`${selectedDayData.dateStr}-${ev.type}`} className={`drawer-macro-item macro-${ev.type.toLowerCase()}`}>
+                    <div className="drawer-macro-item-head">
+                      <span className={`day-macro-badge macro-${ev.type.toLowerCase()}`}>{ev.label}</span>
+                      <strong className="drawer-macro-title">{ev.title}</strong>
+                      <span className="drawer-macro-time ec-num">{ev.timeET}</span>
+                      {(ev.actual || ev.forecast || ev.previous) && (
+                        <span className="drawer-macro-figures ec-num">
+                          {ev.actual && <span>Actual: <strong>{ev.actual}</strong></span>}
+                          {ev.forecast && <span>Forecast: <strong>{ev.forecast}</strong></span>}
+                          {ev.previous && <span>Prev: <strong>{ev.previous}</strong></span>}
+                        </span>
+                      )}
+                    </div>
+                    <p className="drawer-macro-note">{ev.impactNote}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="ec-sessions-grid">
+              {(['asia', 'london', 'ny_am', 'ny_pm'] as SessionType[]).map((sessionKey) => {
+                const sessionData = selectedDayData.sessions[sessionKey];
+                const sessionNameFormatted =
+                  sessionKey === 'ny_am' ? 'NY AM' : sessionKey === 'ny_pm' ? 'NY PM' : sessionKey.charAt(0).toUpperCase() + sessionKey.slice(1);
+                const hasActivity = sessionData.trades.length > 0;
+                const sessionPnlStr = formatPNLString(sessionData.totalR);
+                const sessionDolStr = formatCurrency(sessionData.totalR);
+
+                if (!hasActivity) {
+                  return (
+                    <div key={sessionKey} className={`ec-session-card is-empty ec-session-${sessionKey}`}>
+                      <div className="ec-session-empty-row">
+                        <span className="ec-session-badge-title">
+                          <span className={`session-dot ${sessionKey}`} />
+                          <span>{sessionNameFormatted} Session</span>
+                        </span>
+                        <span className="ec-session-empty-label">No concluded trades</span>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={sessionKey} className={`ec-session-card is-active ec-session-${sessionKey}`}>
+                    <div className="ec-session-card-head">
+                      <div className="ec-session-badge-title">
+                        <span className={`session-dot ${sessionKey}`} />
+                        <span>{sessionNameFormatted} Session</span>
+                        <span className="ec-session-count ec-num">{sessionData.trades.length}</span>
+                      </div>
+                      <span className={`ec-session-pnl ec-num ${getPnlClass(sessionData.totalR)}`}>
+                        {sessionPnlStr} ({sessionDolStr})
+                      </span>
+                    </div>
+
+                    <div className="ec-session-trades">
+                      {sessionData.trades.map((trade) => {
+                        const isTp2 = Boolean(trade.outcome_type?.includes('tp2'));
+                        const isTpWinner = Boolean(
+                          trade.outcome_type?.includes('tp') ||
+                            (trade.outcome_type?.includes('be') && trade.was_runner)
+                        );
+                        const isWin = isTpWinner;
+                        const isLoss = trade.outcome_type?.includes('sl');
+                        const r1Val = trade.r_multiple_1 && Number(trade.r_multiple_1) > 0 ? Number(trade.r_multiple_1) : 2;
+                        const r2Val = trade.r_multiple_2 && Number(trade.r_multiple_2) > 0 ? Number(trade.r_multiple_2) : 3;
+                        const grossR = getAccurateRealizedR(trade, exitProfile);
+                        const feeR = estimateTradeFeeR(trade);
+                        const tradeR = getEffectiveRealizedR(trade, activeIncludeFees, exitProfile);
+                        const tradePnlClass = getPnlClass(tradeR);
+                        const tradeStyle = getTradeStyleCategory(trade);
+                        const telegramId = formatTelegramTradeId({ id: trade.setup_id || trade.id, instrument: trade.instrument });
+                        const isCopied = copiedTradeId === trade.id || copiedTradeId === trade.setup_id;
+                        const isLong = String(trade.bias || 'long').toLowerCase() === 'long';
+                        const isForex = getOutcomeMarket(trade) === 'forex';
+
+                        const entryPrice = trade.entry_price || trade.entry_price_executed || trade.entry_price_recorded || trade.entry_zone_mid || 0;
+                        const initialStop = trade.initial_stop || trade.stop || 0;
+                        const exitPrice = trade.execution_price || (
+                          trade.outcome_type?.includes('tp1') ? trade.tp1 :
+                          trade.outcome_type?.includes('tp2') ? (trade.tp2 || trade.tp1) :
+                          trade.outcome_type?.includes('sl') ? initialStop :
+                          trade.outcome_type?.includes('be') ? entryPrice : undefined
+                        );
+                        const deg = getTradeConfluenceDegree(trade);
+                        const degMeta = deg ? CONFLUENCE_DEGREE_OPTIONS.find((o) => o.id === deg) : null;
+
+                        return (
+                          <div
+                            key={trade.id}
+                            className="ec-trade-row"
+                            onClick={() => setSelectedReviewSetup(convertOutcomeToSetup(trade, activeIncludeFees, exitProfile))}
+                            title="Click to review trade audit and open chart view"
+                          >
+                            <div className="ec-trade-head">
+                              <div className="ec-trade-identity">
+                                <strong className="ec-trade-symbol ec-num">{trade.instrument || 'SETUP'}</strong>
+                                <span className={`console-badge ${isLong ? 'is-success' : 'is-danger'}`}>
+                                  {isLong ? 'LONG' : 'SHORT'}
+                                </span>
+                                <span className={`console-badge ${tradeStyle === 'scalp' ? 'is-warning' : tradeStyle === 'swing' ? 'is-success' : 'is-vault'}`}>
+                                  {tradeStyle === 'scalp' ? 'Scalp' : tradeStyle === 'swing' ? 'Swing' : 'Intraday'}
+                                </span>
+                                <span className={`console-badge ${isForex ? 'is-info' : 'is-gold'}`}>
+                                  {isForex ? 'FX' : 'FUT'}
+                                </span>
+                                {degMeta && (
+                                  <span
+                                    className="trade-confluence-badge"
+                                    data-degree={degMeta.id}
+                                    title={degMeta.title}
+                                  >
+                                    {consoleDegreeLabels[degMeta.id]}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  className="ec-trade-id-btn ec-num"
+                                  title={`Trade ID: ${trade.setup_id || trade.id} — Click to copy`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigator.clipboard.writeText(telegramId);
+                                    setCopiedTradeId(trade.id);
+                                    setTimeout(() => setCopiedTradeId(null), 2000);
+                                  }}
+                                >
+                                  {isCopied ? 'Copied' : telegramId}
+                                </button>
+                              </div>
+
+                              <span className={`console-badge ${isWin ? 'is-success' : isLoss ? 'is-danger' : ''}`}>
+                                {(trade.outcome_type || 'RESOLVED').toUpperCase()}
+                              </span>
+                            </div>
+
+                            <div className="ec-levels-strip ec-num">
+                              <div className="ec-level-cell">
+                                <span className="ec-level-key">Entry → Exit</span>
+                                <span className="ec-level-val">
+                                  {entryPrice > 0 ? entryPrice : '--'} → {exitPrice !== undefined && exitPrice > 0 ? exitPrice : '--'}
+                                </span>
+                              </div>
+                              <div className="ec-level-cell">
+                                <span className="ec-level-key">Stop</span>
+                                <span className="ec-level-val text-red">{initialStop > 0 ? initialStop : '--'}</span>
+                              </div>
+                              <div className="ec-level-cell">
+                                <span className="ec-level-key">TP1</span>
+                                <span className="ec-level-val text-green">
+                                  {trade.tp1 ? `${trade.tp1} (+${trade.r_multiple_1 || 2}R)` : '--'}
+                                </span>
+                              </div>
+                              <div className="ec-level-cell">
+                                <span className="ec-level-key">TP2</span>
+                                <span className="ec-level-val ec-tone-gold">
+                                  {trade.tp2 ? `${trade.tp2} (+${trade.r_multiple_2 || 3}R)` : '--'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="ec-trade-pnl-row">
+                              <span className="ec-trade-meta-left">
+                                <span>Strategy: <strong>{trade.strategy_id || 'manna_snd'}</strong></span>
+                                {activeIncludeFees && (
+                                  <span className="ec-num ec-tone-amber">
+                                    Gross {formatPNLString(grossR)} · Fee -{feeR.toFixed(2)}R
+                                  </span>
+                                )}
+                              </span>
+                              <span className={`ec-trade-pnl-val ec-num ${tradePnlClass}`}>
+                                {formatPNLString(tradeR)} ({formatCurrency(tradeR)})
+                              </span>
+                            </div>
+
+                            {(isWin || grossR > 0) && (
+                              <div className="ec-scaleout-note ec-num">
+                                <span>
+                                  {exitProfile === 'all_0_5r'
+                                    ? 'All 0.5R Sim:'
+                                    : exitProfile === 'all_1_5r'
+                                    ? 'All 1.5R Sim:'
+                                    : exitProfile === 'all_2r'
+                                    ? 'All 2R Sim:'
+                                    : exitProfile === 'all_3r'
+                                    ? 'All 3R Sim:'
+                                    : '80/20 Scale-Out:'}
+                                </span>
+                                <strong>
+                                  {exitProfile === 'all_0_5r'
+                                    ? isWin
+                                      ? `100% @ 0.50R (+0.50R)`
+                                      : `100% @ 0.50R (+0.50R) — MFE ${(getTradeMfeR(trade) ?? 0.5).toFixed(2)}R before SL`
+                                    : exitProfile === 'all_1_5r'
+                                    ? isWin
+                                      ? `100% @ 1.50R (+1.50R)`
+                                      : `100% @ 1.50R (+1.50R) — MFE ${(getTradeMfeR(trade) ?? 1.5).toFixed(2)}R before SL`
+                                    : exitProfile === 'all_2r'
+                                    ? `100% @ ${r1Val}R (+${r1Val.toFixed(2)}R)`
+                                    : exitProfile === 'all_3r'
+                                    ? isTp2
+                                      ? `100% @ ${r2Val}R (+${r2Val.toFixed(2)}R)`
+                                      : `100% @ BE (+0.00R) — hit ${r1Val}R, missed ${r2Val}R`
+                                    : isTp2
+                                    ? `80% @ ${r1Val}R (+${(r1Val * 0.8).toFixed(2)}R) + 20% @ ${r2Val}R (+${(r2Val * 0.2).toFixed(2)}R) = +${((r1Val * 0.8) + (r2Val * 0.2)).toFixed(2)}R`
+                                    : `80% @ ${r1Val}R (+${(r1Val * 0.8).toFixed(2)}R) + 20% @ BE (+0.00R) = +${(r1Val * 0.8).toFixed(2)}R`}
+                                </strong>
+                              </div>
+                            )}
+
+                            <div className="ec-trade-foot">
+                              <span className="ec-num">
+                                Conviction {trade.conviction_score || 85}%
+                                {trade.holding_duration_min !== undefined ? ` · ${trade.holding_duration_min}m` : ''}
+                                {trade.time_exited
+                                  ? ` · ${new Date(trade.time_exited).toLocaleTimeString('en-US', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      hour12: true,
+                                      timeZone: 'America/New_York',
+                                    })} ET`
+                                  : ''}
+                              </span>
+                              <button
+                                type="button"
+                                className="console-btn console-btn-sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedReviewSetup(convertOutcomeToSetup(trade, activeIncludeFees, exitProfile));
+                                }}
+                              >
+                                {iconBarChart}
+                                <span>Review Chart</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Full Trade Review & Interactive Chart View Modal */}
+        {selectedReviewSetup && (
+          <SetupChartModal
+            setup={selectedReviewSetup}
+            onClose={() => setSelectedReviewSetup(null)}
+          />
+        )}
+
+        {/* Top vs Worst Performing Assets Modal */}
+        {showAssetPerfModal && (
+          <AssetPerformanceModal
+            outcomes={assetPerfBaseOutcomes}
+            includeFees={activeIncludeFees}
+            exitProfile={exitProfile}
+            riskPerR={riskPerR}
+            enableStyleToggle={enableStyleToggle}
+            initialStyleFilter={activeStyleFilter}
+            initialSelectedDegrees={selectedDegrees}
+            confluenceLookup={confluenceLookup}
+            hasAnyConfluenceData={hasAnyConfluenceData}
+            confluenceLoaded={confluenceLoaded}
+            marketLabel={
+              currentMarketFilter === 'forex'
+                ? 'Forex'
+                : currentMarketFilter === 'futures'
+                ? 'Futures'
+                : 'All Markets'
+            }
+            onClose={() => setShowAssetPerfModal(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // Render Minimized State (Legacy / Compact Client Mode — 100% Untouched)
   if (!isExpanded) {
     return (
       <div className="session-calendar-wrapper font-mono">

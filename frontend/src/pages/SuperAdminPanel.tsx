@@ -710,6 +710,13 @@ export const SuperAdminPanel: React.FC = () => {
         onSelectTab={handleSelectPrimaryTab}
         onOpenCommandCenter={() => setIsCommandCenterOpen(true)}
         onLogout={() => { logout(); navigate('/login'); }}
+        quickShortcut={{
+          label: 'Performance Calendar',
+          icon: 'calendar',
+          tone: 'emerald',
+          title: 'Jump straight to Admin Performance & Session Calendar',
+          onClick: () => navigate('/admin?tab=analytics&sub=performance'),
+        }}
         twelveDataUsage={twelveDataUsage}
         onRefreshTwelveData={() => fetchTwelveDataUsage(true)}
         ctraderStatus={ctraderStatus}

@@ -4564,7 +4564,12 @@ function runEdgeFinderSnapshotBuild(forceRefresh = false): Promise<EdgeFinderSna
 }
 
 export function getCachedEdgeFinderSnapshotSync(): EdgeFinderSnapshot | null {
-  return snapshotCache ? snapshotCache.data : null;
+  const isMissingOrStale =
+    !snapshotCache || Date.now() - snapshotCache.cachedAt >= SNAPSHOT_TTL_MS;
+  if (isMissingOrStale && !inFlightSnapshot && !isTestEnv()) {
+    void buildEdgeFinderSnapshot(false).catch(() => {});
+  }
+  return snapshotCache?.data ?? null;
 }
 
 export function getCachedEdgeFinderScorecardSync(instrument: string): AssetEdgeScorecard | null {

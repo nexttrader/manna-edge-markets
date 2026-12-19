@@ -12,6 +12,22 @@ import { calculateAssetMatrix } from '../analytics/decision-matrix';
 
 const logger = createLogger('LifecycleSync');
 
+function isStrategyVisibleForMatrix(rawStrategyId: string | undefined, hiddenIds: string[]): boolean {
+  const sId = (rawStrategyId || 'sentinel_v2').trim().toLowerCase();
+  if (sId === 'coach_live') return true;
+  const normalized = (
+    sId === 'sentinel_v2' ||
+    sId === 'sentinel' ||
+    sId === 'manna_basic' ||
+    sId === 'sentinel_v1' ||
+    sId === 'manna_elite' ||
+    sId === 'manna_elite_v1_2'
+  )
+    ? 'sentinel_v2'
+    : sId;
+  return !hiddenIds.includes(normalized) && !hiddenIds.includes(sId);
+}
+
 export class LifecycleSync {
   private interval: NodeJS.Timeout | null = null;
   private isTicking = false;
@@ -145,24 +161,34 @@ export class LifecycleSync {
           metaObj.entry_session_name = entryKz?.name || 'UNKNOWN';
 
           // Calculate entry time decision matrix to rank the setup
+          // Filter out hidden/disabled strategies and hidden assets to match /api/accelerate/decision-matrix
           let entryRank = 99;
           let entryPriorityScore = 0;
           try {
-            const rawActiveSetups = await queries.getAllActiveSetups();
-            await prefetchLiveQuotes(rawActiveSetups.map((s) => s.instrument));
-            const priceMap: Record<string, number> = {};
-            const enriched = await Promise.all(
-              rawActiveSetups.map(async (s) => {
-                const price = s.id === setup.id ? executionPrice : (await getLiveCurrentPrice(s.instrument) || (s as any).current_price || 0);
-                if (price) priceMap[s.instrument] = price;
-                return { ...s, current_price: price } as any;
-              })
+            const [allActiveSetups, hiddenStrategyIds, disabledAssets] = await Promise.all([
+              queries.getAllActiveSetups(),
+              queries.getHiddenStrategyIdsForRole('trader'),
+              queries.getDisabledDisplayAssets()
+            ]);
+            const visibleActiveSetups = allActiveSetups.filter(
+              (s) => isStrategyVisibleForMatrix(s.strategy_id, hiddenStrategyIds) && !disabledAssets.includes(s.instrument)
             );
-            const matrix = calculateAssetMatrix(enriched, priceMap);
-            const index = matrix.findIndex(m => m.id === setup.id);
-            if (index !== -1) {
-              entryRank = index + 1;
-              entryPriorityScore = matrix[index].priority_score;
+            if (visibleActiveSetups.some((s) => s.id === setup.id)) {
+              await prefetchLiveQuotes(visibleActiveSetups.map((s) => s.instrument));
+              const priceMap: Record<string, number> = {};
+              const enriched = await Promise.all(
+                visibleActiveSetups.map(async (s) => {
+                  const price = s.id === setup.id ? executionPrice : (await getLiveCurrentPrice(s.instrument) || (s as any).current_price || 0);
+                  if (price) priceMap[s.instrument] = price;
+                  return { ...s, current_price: price } as any;
+                })
+              );
+              const matrix = calculateAssetMatrix(enriched, priceMap);
+              const index = matrix.findIndex(m => m.id === setup.id);
+              if (index !== -1) {
+                entryRank = index + 1;
+                entryPriorityScore = matrix[index].priority_score;
+              }
             }
           } catch (e) {
             logger.warn({ err: e }, 'Failed to compute entry decision matrix rank');

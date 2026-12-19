@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { generateReportMetrics } from '../analytics/report-generator';
 import { signalAuditService } from '../analytics/signal-audit-service';
 import { runSystemHealthCheck, getCachedSystemHealth } from '../diagnostics/health-checker';
+import { getSystemUptimeSummary, prunePublishRunsOlderThan30Days, getHistoricalArchivedTriggerTotals } from '../diagnostics/uptime-tracker';
 import { outcomeDetector } from '../outcomes/outcome-detector';
 import { calculateTradeExcursion, buildSequenceExcursionCSV, buildCandleReplayCSV, loadDetailedTradeExcursions, preloadCandlesForSymbols, DetailedTradeExcursion } from '../analytics/candle-excursion-service';
 import { backfillDatabaseOutcomes } from '../analytics/backfill-csv-mae';
@@ -27,11 +28,41 @@ import { telegramBotService } from '../notifications/telegram-bot';
 const router = express.Router();
 
 
+function normalizeStrategyId(rawStrategyId: string | undefined | null): string {
+  const sId = (rawStrategyId || 'sentinel_v2').trim().toLowerCase();
+  if (
+    sId === 'sentinel_v2' ||
+    sId === 'sentinel' ||
+    sId === 'manna_basic' ||
+    sId === 'sentinel_v1' ||
+    sId === 'manna_elite' ||
+    sId === 'manna_elite_v1_2'
+  ) {
+    return 'sentinel_v2';
+  }
+  return sId || 'sentinel_v2';
+}
+
+function formatStrategyName(rawStrategyId: string | undefined | null): string {
+  const sId = (rawStrategyId || 'sentinel_v2').trim().toLowerCase();
+  if (sId === 'manna_snd') return 'Manna SnD';
+  if (sId === 'elite_fractal') return 'Elite Fractal';
+  if (
+    sId === 'sentinel_v2' ||
+    sId === 'sentinel' ||
+    sId === 'sentinel_v1' ||
+    sId === 'manna_basic' ||
+    sId === 'manna_elite' ||
+    sId === 'manna_elite_v1_2'
+  ) {
+    return 'Manna Elite v1.2';
+  }
+  return rawStrategyId || 'Manna Elite v1.2';
+}
+
 function isStrategyVisible(rawStrategyId: string | undefined, hiddenIds: string[]): boolean {
   const sId = (rawStrategyId || 'sentinel_v2').trim().toLowerCase();
-  const normalized = (sId === 'sentinel_v2' || sId === 'sentinel' || sId === 'manna_basic' || sId === 'sentinel_v1' || sId === 'manna_elite' || sId === 'manna_elite_v1_2')
-    ? 'sentinel_v2'
-    : sId;
+  const normalized = normalizeStrategyId(sId);
   return !hiddenIds.includes(normalized) && !hiddenIds.includes(sId);
 }
 
@@ -761,7 +792,7 @@ router.all('/manna-snd/scan', async (req: Request, res: Response) => {
 });
 
 router.get('/circuit-breaker', (_req: Request, res: Response) => {
-  res.json(circuitBreaker.getStatus());
+  res.json({ ...circuitBreaker.getStatus(), threshold: 3 });
 });
 
 router.post('/circuit-breaker/reset', (_req: Request, res: Response) => {
@@ -818,7 +849,7 @@ router.get('/system-status', async (_req: Request, res: Response) => {
       isFuturesMarketOpen: isFuturesMarketOpen(now),
       forexReopenTime: getForexReopenTime(now).toISOString(),
       futuresReopenTime: getFuturesReopenTime(now).toISOString(),
-      circuitBreaker: cbStatus,
+      circuitBreaker: { ...cbStatus, threshold: 3 },
       metrics: metrics.getAll(),
       currentKillzone: getCurrentKillzone(now),
       nextBoundary: getNextKillzoneBoundary(now),
@@ -832,11 +863,26 @@ router.get('/system-status', async (_req: Request, res: Response) => {
 
 router.get('/publish-runs', async (req: Request, res: Response) => {
   try {
-    const limit = parseInt(req.query.limit as string) || 20;
-    const runs = await queries.getRecentPublishRuns(limit);
-    res.json({ runs, count: runs.length });
+    const parsedLimit = parseInt(req.query.limit as string, 10);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 50));
+    const cutoff30dIso = new Date(Date.now() - 30 * 86400_000).toISOString();
+    const runs = await queryDb(
+      `SELECT * FROM publish_runs WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?`,
+      [cutoff30dIso, limit]
+    );
+    res.json({ runs, count: runs.length, retentionDays: 30 });
   } catch (error) {
     res.status(500).json({ error: 'Internal server error', details: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/publish-runs/prune', async (_req: Request, res: Response) => {
+  try {
+    const { archivedCount, prunedCount } = await prunePublishRunsOlderThan30Days();
+    const uptime = await getSystemUptimeSummary();
+    res.json({ success: true, archivedCount, prunedCount, uptime });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to archive and prune publish runs', details: error?.message || String(error) });
   }
 });
 
@@ -989,6 +1035,7 @@ router.get('/analytics', async (req: Request, res: Response) => {
     let outcomesQuery = `
       SELECT 
         o.*,
+        COALESCE(NULLIF(o.strategy_id, ''), NULLIF(e.strategy_id, ''), NULLIF(f.strategy_id, ''), 'sentinel_v2') as strategy_id,
         COALESCE(e.instrument, f.instrument) as instrument,
         COALESCE(e.market, f.market) as market,
         COALESCE(e.bias, f.bias) as bias,
@@ -1016,6 +1063,7 @@ router.get('/analytics', async (req: Request, res: Response) => {
       FROM outcomes o
       LEFT JOIN edge_setups e ON o.setup_id = e.id
       LEFT JOIN forex_edge_setups f ON o.setup_id = f.id
+      ORDER BY COALESCE(e.resolved_at, f.resolved_at, o.execution_time, o.created_at) DESC
     `;
     
     // We will do filtering in-memory to ensure hiddenStrategyIds and asset visibility are properly applied
@@ -1044,9 +1092,10 @@ router.get('/analytics', async (req: Request, res: Response) => {
     }
 
     if (selectedStrategy && selectedStrategy !== 'all') {
-      allFutures = allFutures.filter((s: any) => (s.strategy_id || 'sentinel_v2') === selectedStrategy);
-      allForex = allForex.filter((s: any) => (s.strategy_id || 'sentinel_v2') === selectedStrategy);
-      allOutcomes = allOutcomes.filter((o: any) => (o.strategy_id || 'sentinel_v2') === selectedStrategy);
+      const targetStrat = normalizeStrategyId(selectedStrategy);
+      allFutures = allFutures.filter((s: any) => normalizeStrategyId(s.strategy_id) === targetStrat);
+      allForex = allForex.filter((s: any) => normalizeStrategyId(s.strategy_id) === targetStrat);
+      allOutcomes = allOutcomes.filter((o: any) => normalizeStrategyId(o.strategy_id) === targetStrat);
     }
 
     const futuresTotal = allFutures.length;
@@ -1076,8 +1125,9 @@ router.get('/analytics', async (req: Request, res: Response) => {
     let forexActive = forexActiveSetups.length;
 
     if (selectedStrategy && selectedStrategy !== 'all') {
-      futuresActive = futuresActiveSetups.filter(s => (s.strategy_id || 'sentinel_v2') === selectedStrategy).length;
-      forexActive = forexActiveSetups.filter(s => (s.strategy_id || 'sentinel_v2') === selectedStrategy).length;
+      const targetStrat = normalizeStrategyId(selectedStrategy);
+      futuresActive = futuresActiveSetups.filter(s => normalizeStrategyId(s.strategy_id) === targetStrat).length;
+      forexActive = forexActiveSetups.filter(s => normalizeStrategyId(s.strategy_id) === targetStrat).length;
     }
     
     let outcomes = allOutcomes;
@@ -1102,6 +1152,8 @@ router.get('/analytics', async (req: Request, res: Response) => {
     let matrixRankOneTotal = 0;
     let matrixRankOneWins = 0;
     let matrixRankOneLosses = 0;
+    let matrixRankOneBreakevens = 0;
+    let unrankedLegacyCount = 0;
 
     const enrichedOutcomes = outcomes.map((o: any) => {
       let fallbackCustomR: number | null = null;
@@ -1158,9 +1210,14 @@ router.get('/analytics', async (req: Request, res: Response) => {
       const currentStop = o.stop || initialStop;
       const exitPrice = o.execution_price || (o.outcome_type === 'tp1_hit' ? o.tp1 : o.outcome_type === 'tp2_hit' ? (o.tp2 || o.tp1) : o.outcome_type === 'sl_hit' ? initialStop : (o.outcome_type === 'be_hit' || o.outcome_type === 'breakeven') ? entryPrice : undefined);
 
+      const normalizedStratId = normalizeStrategyId(o.strategy_id);
+      const strategyName = formatStrategyName(o.strategy_id);
+
       return {
         ...o,
         trade_id: o.setup_id,
+        strategy_id: normalizedStratId,
+        strategy_name: strategyName,
         instrument: o.instrument || 'UNKNOWN',
         market: o.market || 'futures',
         bias: o.bias || 'long',
@@ -1203,12 +1260,17 @@ router.get('/analytics', async (req: Request, res: Response) => {
       standard: { label: 'Standard (<70%)', min: 0, max: 69.9, total: 0, wins: 0, losses: 0, winRate: 0, plR: 0 }
     };
 
-    for (const o of enrichedOutcomes) {
-      let setup = o;
+    // Iterate chronologically (oldest -> newest) so streaks and equity drawdown reflect true time order
+    // while `enrichedOutcomes` remains strictly sorted newest-first for `recentOutcomes`.
+    for (let i = enrichedOutcomes.length - 1; i >= 0; i--) {
+      const o = enrichedOutcomes[i];
       let tradeR = o.realized_r ?? 0;
-      const effectiveStratId = o.strategy_id || 'sentinel_v2';
-      const isWin = o.outcome_type.includes('tp');
-      const isLoss = o.outcome_type.includes('sl');
+      const effectiveStratId = normalizeStrategyId(o.strategy_id);
+      const outcomeTypeLower = String(o.outcome_type || '').toLowerCase();
+      const isBeType = outcomeTypeLower.includes('be') || outcomeTypeLower.includes('breakeven');
+      const isWin = outcomeTypeLower.includes('tp') || (Boolean(o.was_runner) && isBeType);
+      const isLoss = outcomeTypeLower.includes('sl');
+      const isPureBe = !isWin && !isLoss && isBeType;
 
       if (isWin) {
         wins++;
@@ -1273,30 +1335,22 @@ router.get('/analytics', async (req: Request, res: Response) => {
       if (isWin) convictionPerformance[cKey].wins++;
       else if (isLoss) convictionPerformance[cKey].losses++;
 
-      // Decision Matrix Rank #1 selection tracking
-      let wasRankOne = false;
+      // Decision Matrix Rank #1 selection tracking (strict: genuine Rank #1 trades only)
       let meta: any = {};
       try {
         meta = typeof o.metadata === 'string' ? JSON.parse(o.metadata) : (o.metadata || {});
       } catch {}
-      if (meta.entry_matrix_rank === 1 || meta.is_best_trade_at_entry === true) {
-        wasRankOne = true;
-      } else {
-        // Fallback approximation for historical trades: if it had a very high conviction (>=88) and liquidity (>=85)
-        const S_conviction = Math.max(0, Math.min(100, o.conviction_score || 75));
-        const S_winrate = 90; // Default approximation
-        const S_liquidity = Math.max(0, Math.min(100, o.liquidity_score || 80));
-        const S_rr = Math.min(100, Math.max(0, ((o.r_multiple_1 || 2) / 2.5) * 100));
-        const priorityScore = (0.25 * S_conviction + 0.25 * S_winrate + 0.15 * S_liquidity + 0.15 * S_rr + 0.10 * 85 + 0.10 * 95);
-        if (priorityScore >= 84.0) {
-          wasRankOne = true;
-        }
-      }
 
-      if (wasRankOne) {
+      const hasMatrixRankMeta = meta.entry_matrix_rank !== undefined || meta.is_best_trade_at_entry !== undefined;
+      const wasRankOne = meta.is_best_trade_at_entry === true || meta.entry_matrix_rank === 1;
+
+      if (!hasMatrixRankMeta) {
+        unrankedLegacyCount++;
+      } else if (wasRankOne) {
         matrixRankOneTotal++;
         if (isWin) matrixRankOneWins++;
         else if (isLoss) matrixRankOneLosses++;
+        else if (isPureBe) matrixRankOneBreakevens++;
       }
     }
 
@@ -1316,25 +1370,65 @@ router.get('/analytics', async (req: Request, res: Response) => {
 
     const invStats = await queries.getInvalidationStats();
 
-    // ── Separate Scheduled Runs vs Manual Triggers ──
-    const scheduledRuns = await queryDb(`SELECT id, run_timestamp, killzone, market, run_mode, run_state, setups_created, setups_invalidated, setups_preserved, error_detail, trigger_type, created_at FROM publish_runs WHERE trigger_type = 'scheduled' OR trigger_type IS NULL ORDER BY created_at DESC`);
-    const manualRuns = await queryDb(`SELECT id, run_timestamp, killzone, market, run_mode, run_state, setups_created, setups_invalidated, setups_preserved, error_detail, trigger_type, created_at FROM publish_runs WHERE trigger_type = 'manual' ORDER BY created_at DESC`);
+    // ── Separate Scheduled Runs vs Manual Triggers (30d SQL aggregates + archived daily totals) ──
+    const cutoff30dIso = new Date(Date.now() - 30 * 86400_000).toISOString();
+    const [
+      lastScheduledRows,
+      lastManualRows,
+      activeAggRows,
+      archivedTotals
+    ] = await Promise.all([
+      queryDb(
+        `SELECT id, run_timestamp, killzone, market, run_mode, run_state, setups_created, setups_invalidated, setups_preserved, error_detail, trigger_type, created_at
+         FROM publish_runs
+         WHERE trigger_type = 'scheduled' OR trigger_type IS NULL
+         ORDER BY created_at DESC LIMIT 1`
+      ),
+      queryDb(
+        `SELECT id, run_timestamp, killzone, market, run_mode, run_state, setups_created, setups_invalidated, setups_preserved, error_detail, trigger_type, created_at
+         FROM publish_runs
+         WHERE trigger_type = 'manual'
+         ORDER BY created_at DESC LIMIT 1`
+      ),
+      queryDb<{
+        trigger_bucket: string;
+        total_runs: number | string;
+        created: number | string;
+        invalidated: number | string;
+        preserved: number | string;
+      }>(
+        `SELECT
+           CASE WHEN trigger_type = 'manual' THEN 'manual' ELSE 'scheduled' END AS trigger_bucket,
+           COUNT(*) AS total_runs,
+           COALESCE(SUM(setups_created), 0) AS created,
+           COALESCE(SUM(setups_invalidated), 0) AS invalidated,
+           COALESCE(SUM(setups_preserved), 0) AS preserved
+         FROM publish_runs
+         WHERE created_at >= ?
+         GROUP BY CASE WHEN trigger_type = 'manual' THEN 'manual' ELSE 'scheduled' END`,
+        [cutoff30dIso]
+      ),
+      getHistoricalArchivedTriggerTotals()
+    ]);
 
-    const lastScheduledScan = scheduledRuns.length > 0 ? scheduledRuns[0] : null;
-    const lastManualTrigger = manualRuns.length > 0 ? manualRuns[0] : null;
+    const lastScheduledScan = lastScheduledRows.length > 0 ? lastScheduledRows[0] : null;
+    const lastManualTrigger = lastManualRows.length > 0 ? lastManualRows[0] : null;
+
+    const activeScheduled = activeAggRows.find(r => r.trigger_bucket === 'scheduled');
+    const activeManual = activeAggRows.find(r => r.trigger_bucket === 'manual');
 
     const scheduledStats = {
-      totalRuns: scheduledRuns.length,
-      created: scheduledRuns.reduce((acc: number, r: any) => acc + (r.setups_created || 0), 0),
-      invalidated: scheduledRuns.reduce((acc: number, r: any) => acc + (r.setups_invalidated || 0), 0),
-      preserved: scheduledRuns.reduce((acc: number, r: any) => acc + (r.setups_preserved || 0), 0)
+      totalRuns: Number(activeScheduled?.total_runs || 0) + archivedTotals.scheduled.totalRuns,
+      created: Number(activeScheduled?.created || 0) + archivedTotals.scheduled.created,
+      invalidated: Number(activeScheduled?.invalidated || 0) + archivedTotals.scheduled.invalidated,
+      preserved: Number(activeScheduled?.preserved || 0) + archivedTotals.scheduled.preserved
     };
 
     const manualStats = {
-      totalRuns: manualRuns.length,
-      created: manualRuns.reduce((acc: number, r: any) => acc + (r.setups_created || 0), 0),
-      invalidated: manualRuns.reduce((acc: number, r: any) => acc + (r.setups_invalidated || 0), 0),
-      preserved: manualRuns.reduce((acc: number, r: any) => acc + (r.setups_preserved || 0), 0)
+      totalRuns: Number(activeManual?.total_runs || 0) + archivedTotals.manual.totalRuns,
+      created: Number(activeManual?.created || 0) + archivedTotals.manual.created,
+      invalidated: Number(activeManual?.invalidated || 0) + archivedTotals.manual.invalidated,
+      preserved: Number(activeManual?.preserved || 0) + archivedTotals.manual.preserved
     };
 
     const avgTimeToFill = fillTimeCount > 0 ? Number((totalFillTimeMs / (fillTimeCount * 60000)).toFixed(1)) : 0;
@@ -1393,7 +1487,11 @@ router.get('/analytics', async (req: Request, res: Response) => {
           totalSelected: matrixRankOneTotal,
           wins: matrixRankOneWins,
           losses: matrixRankOneLosses,
-          winRate: matrixRankOneTotal > 0 ? Number(((matrixRankOneWins / (matrixRankOneWins + matrixRankOneLosses || 1)) * 100).toFixed(1)) : 0
+          breakevens: matrixRankOneBreakevens,
+          winRate: (matrixRankOneWins + matrixRankOneLosses) > 0
+            ? Number(((matrixRankOneWins / (matrixRankOneWins + matrixRankOneLosses)) * 100).toFixed(1))
+            : 0,
+          unrankedLegacyExcluded: unrankedLegacyCount
         }
       },
       lastScheduledScan,
@@ -2368,6 +2466,16 @@ router.post('/system-health/run-check', async (_req: Request, res: Response) => 
     res.json({ success: true, health, message: '🏥 System health diagnostic check completed successfully!' });
   } catch (error: any) {
     res.status(500).json({ error: 'Failed to run health check', details: error?.message || String(error) });
+  }
+});
+
+// Get Long-Term System Uptime & Reliability Summary
+router.get('/system-uptime', async (_req: Request, res: Response) => {
+  try {
+    const uptime = await getSystemUptimeSummary();
+    res.json({ success: true, uptime });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to fetch system uptime summary', details: error?.message || String(error) });
   }
 });
 

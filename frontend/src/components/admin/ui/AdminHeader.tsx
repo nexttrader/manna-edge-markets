@@ -13,6 +13,15 @@ export interface AdminTabConfig {
   alertCount?: number;
 }
 
+export interface AdminQuickShortcut {
+  label: string;
+  icon?: ConsoleIconName | 'calendar';
+  active?: boolean;
+  onClick: () => void;
+  title?: string;
+  tone?: 'emerald' | 'gold' | 'cyan';
+}
+
 export interface AdminHeaderProps {
   currentConsole: 'admin' | 'super_admin';
   userName?: string;
@@ -23,6 +32,7 @@ export interface AdminHeaderProps {
   onSelectTab: (tabId: string) => void;
   onOpenCommandCenter: () => void;
   onLogout: () => void;
+  quickShortcut?: AdminQuickShortcut;
   twelveDataUsage?: {
     credits_left_today: number;
     plan_daily_limit: number;
@@ -54,6 +64,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   onSelectTab,
   onOpenCommandCenter,
   onLogout,
+  quickShortcut,
   twelveDataUsage,
   onRefreshTwelveData,
   ctraderStatus,
@@ -237,6 +248,39 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
               </button>
             );
           })}
+
+          {quickShortcut && (
+            <button
+              type="button"
+              className={`console-nav-shortcut is-tone-${quickShortcut.tone || 'emerald'} ${quickShortcut.active ? 'is-active' : ''}`.trim()}
+              aria-current={quickShortcut.active ? 'page' : undefined}
+              title={quickShortcut.title || quickShortcut.label}
+              onClick={quickShortcut.onClick}
+            >
+              {quickShortcut.icon === 'calendar' || !quickShortcut.icon ? (
+                <svg
+                  className="console-svg-icon"
+                  width={14}
+                  height={14}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="4" width="18" height="18" rx="2" />
+                  <line x1="16" y1="2" x2="16" y2="6" />
+                  <line x1="8" y1="2" x2="8" y2="6" />
+                  <line x1="3" y1="10" x2="21" y2="10" />
+                </svg>
+              ) : (
+                <ConsoleIcon name={quickShortcut.icon} size={14} />
+              )}
+              <span>{quickShortcut.label}</span>
+            </button>
+          )}
         </div>
       </nav>
     </header>

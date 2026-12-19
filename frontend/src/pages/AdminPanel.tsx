@@ -85,7 +85,7 @@ export const AdminPanel: React.FC = () => {
   const [isCancellingReboot, setIsCancellingReboot] = useState(false);
   const [showDangerZone, setShowDangerZone] = useState(false);
 
-  const { runs } = usePublishRuns(15);
+  const { runs, refetch: refetchRuns } = usePublishRuns(15);
   const { resetCircuitBreaker, status } = useSystemStatus();
   const { strategies: dbStrategies, toggleStrategy } = useStrategies();
   const { setups: activeSetupsList, refetch: refetchActiveSetups } = useSetups();
@@ -184,13 +184,50 @@ export const AdminPanel: React.FC = () => {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const initialAdminTab = (searchParams.get('tab') as any) || 'overview';
+  const rawInitialSub = searchParams.get('sub');
+  const initialAnalyticsSub: 'performance' | 'outcomes' | 'reports' =
+    rawInitialSub === 'outcomes' || rawInitialSub === 'reports' ? rawInitialSub : 'performance';
   const [adminTab, setAdminTab] = useState<'overview' | 'users' | 'engine' | 'analytics' | 'history' | 'support'>(initialAdminTab);
-  const [analyticsSubTab, setAnalyticsSubTab] = useState<'performance' | 'outcomes' | 'reports'>('performance');
+  const [analyticsSubTab, setAnalyticsSubTab] = useState<'performance' | 'outcomes' | 'reports'>(initialAnalyticsSub);
   const [isCommandCenterOpen, setIsCommandCenterOpen] = useState(false);
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab');
+    const paramSub = searchParams.get('sub');
+    if (
+      paramTab &&
+      ['overview', 'users', 'engine', 'analytics', 'history', 'support'].includes(paramTab) &&
+      paramTab !== adminTab
+    ) {
+      setAdminTab(paramTab as any);
+    }
+    if (
+      paramSub &&
+      ['performance', 'outcomes', 'reports'].includes(paramSub) &&
+      paramSub !== analyticsSubTab
+    ) {
+      setAnalyticsSubTab(paramSub as any);
+    }
+  }, [searchParams]);
 
   const handleSelectTab = (tab: string) => {
     setAdminTab(tab as any);
-    setSearchParams({ tab }, { replace: true });
+    if (tab === 'analytics') {
+      setSearchParams({ tab, sub: analyticsSubTab }, { replace: true });
+    } else {
+      setSearchParams({ tab }, { replace: true });
+    }
+  };
+
+  const handleSelectAnalyticsSubTab = (sub: 'performance' | 'outcomes' | 'reports') => {
+    setAnalyticsSubTab(sub);
+    setSearchParams({ tab: 'analytics', sub }, { replace: true });
+  };
+
+  const handleOpenPerformanceCalendar = () => {
+    setAdminTab('analytics');
+    setAnalyticsSubTab('performance');
+    setSearchParams({ tab: 'analytics', sub: 'performance' }, { replace: true });
   };
 
   const handleCommandAction = (actionId: string) => {
@@ -333,6 +370,50 @@ export const AdminPanel: React.FC = () => {
   const [systemHealth, setSystemHealth] = useState<any | null>(null);
   const [isHealthChecking, setIsHealthChecking] = useState(false);
   const [isHealthPanelExpanded, setIsHealthPanelExpanded] = useState(false);
+
+  // Long-Term System Uptime & 30-Day Run Retention State
+  const [systemUptime, setSystemUptime] = useState<any | null>(null);
+  const [loadingUptime, setLoadingUptime] = useState(false);
+  const [isPruningRuns, setIsPruningRuns] = useState(false);
+
+  const fetchSystemUptime = useCallback(async () => {
+    setLoadingUptime(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/system-uptime`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setSystemUptime(data);
+    } catch {
+      // Ignore network error gracefully
+    } finally {
+      setLoadingUptime(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (adminTab === 'history') {
+      fetchSystemUptime();
+    }
+  }, [adminTab, fetchSystemUptime]);
+
+  const handlePruneOldRuns = async () => {
+    if (!window.confirm('Archive and prune publish run logs older than 30 days? Summary uptime metrics will be preserved.')) {
+      return;
+    }
+    setIsPruningRuns(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/publish-runs/prune`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to archive & prune runs');
+      alert(data.message || `Archived & pruned ${data.prunedCount ?? data.deletedCount ?? 0} run record(s) older than 30 days.`);
+      refetchRuns();
+      fetchSystemUptime();
+    } catch (err: any) {
+      alert(`⚠️ ${err.message || 'Prune failed'}`);
+    } finally {
+      setIsPruningRuns(false);
+    }
+  };
 
   const fetchSystemHealth = useCallback(async () => {
     try {
@@ -701,7 +782,7 @@ export const AdminPanel: React.FC = () => {
   const computeStrategyFeeR = (stratId: string | 'all', totalTradesCount: number) => {
     const matching = stratId === 'all'
       ? recentOutcomes
-      : recentOutcomes.filter((o: any) => (o.strategy_id || 'manna_snd') === stratId);
+      : recentOutcomes.filter((o: any) => (o.strategy_id || 'sentinel_v2') === stratId);
     if (matching.length === 0) return Number((totalTradesCount * 0.043).toFixed(2));
     const sampleFee = matching.reduce((sum: number, o: any) => sum + estimateTradeFeeR(o), 0);
     if (totalTradesCount > matching.length) {
@@ -709,6 +790,24 @@ export const AdminPanel: React.FC = () => {
     }
     return Number(sampleFee.toFixed(2));
   };
+
+  const getOutcomeStrategyMeta = (outcome: any): { label: string; badgeClass: string } => {
+    const rawId = String(outcome.strategy_id || 'sentinel_v2').toLowerCase().trim();
+    const dbMatch = dbStrategies.find((s) => s.id.toLowerCase() === rawId);
+    const resolvedName = outcome.strategy_name || dbMatch?.name;
+    if (rawId === 'manna_snd' || rawId === 'manna_scalper' || rawId === 'manna_swing') {
+      return { label: resolvedName || 'Manna SnD', badgeClass: 'is-gold' };
+    }
+    if (rawId === 'sentinel_v2' || rawId === 'manna_elite' || rawId === 'manna_elite_v1_2') {
+      return { label: resolvedName || 'Manna Elite v1.2', badgeClass: 'is-vault' };
+    }
+    if (rawId === 'elite_fractal') {
+      return { label: resolvedName || 'Elite Fractal', badgeClass: 'is-info' };
+    }
+    return { label: resolvedName || rawId, badgeClass: '' };
+  };
+
+  const cbThreshold: number = (status as any)?.threshold ?? (status?.circuitBreaker as any)?.threshold ?? 3;
   const convictionPerformance = analytics?.convictionPerformance;
   const totalOutcomePages = Math.ceil(recentOutcomes.length / OUTCOMES_PER_PAGE) || 1;
   const paginatedOutcomes = recentOutcomes.slice((outcomesPage - 1) * OUTCOMES_PER_PAGE, outcomesPage * OUTCOMES_PER_PAGE);
@@ -736,6 +835,14 @@ export const AdminPanel: React.FC = () => {
         onSelectTab={handleSelectTab}
         onOpenCommandCenter={() => setIsCommandCenterOpen(true)}
         onLogout={() => { logout(); navigate('/login'); }}
+        quickShortcut={{
+          label: 'Performance Calendar',
+          icon: 'calendar',
+          tone: 'emerald',
+          active: adminTab === 'analytics' && analyticsSubTab === 'performance',
+          title: 'Jump directly to Analytics > Performance & Calendar',
+          onClick: handleOpenPerformanceCalendar,
+        }}
       />
 
       <AdminCommandCenter
@@ -754,7 +861,7 @@ export const AdminPanel: React.FC = () => {
             <div className="console-alert-strip-body">
               <ConsoleIcon name="activity" size={16} />
               <span>
-                <strong>Circuit Breaker Tripped</strong> ({status.failureCount} / 5 failures) — Automated discovery is paused.
+                <strong>Circuit Breaker Tripped</strong> ({status.failureCount} / {cbThreshold} failures) — Automated discovery is paused.
               </span>
             </div>
             <button
@@ -1178,9 +1285,9 @@ export const AdminPanel: React.FC = () => {
               label="Analytics views"
               variant="admin"
               activeId={analyticsSubTab}
-              onSelect={(id) => setAnalyticsSubTab(id as any)}
+              onSelect={(id) => handleSelectAnalyticsSubTab(id as any)}
               items={[
-                { id: 'performance', label: 'Performance & Calendar', icon: 'analytics' },
+                { id: 'performance', label: 'Performance & Calendar', icon: 'analytics', highlight: 'emerald' },
                 { id: 'outcomes', label: 'Outcomes & Accuracy', icon: 'accuracy', badge: recentOutcomes.length },
                 { id: 'reports', label: 'Reports & Archives', icon: 'file-text', badge: perfReports.filter(r => r.status === 'draft_pending_approval').length || undefined },
               ]}
@@ -1259,6 +1366,8 @@ export const AdminPanel: React.FC = () => {
                     includeFees={includeFees}
                     onToggleFees={toggleFees}
                     viewerMode={isSuperAdmin ? 'super_admin' : 'compact'}
+                    consoleTheme={true}
+                    defaultExpanded={true}
                   />
                 )}
 
@@ -2058,7 +2167,11 @@ export const AdminPanel: React.FC = () => {
         )}
 
         {/* Decision Matrix Accuracy Tracker */}
-        {analytics?.summary?.decisionMatrixAccuracy && (
+        {analytics?.summary?.decisionMatrixAccuracy && (() => {
+          const dma = analytics.summary.decisionMatrixAccuracy as any;
+          const breakevensCount = dma.breakevens ?? 0;
+          const unrankedExcluded = dma.unrankedLegacyExcluded ?? 0;
+          return (
           <div className="console-surface">
             <div className="console-surface-header">
               <div>
@@ -2085,7 +2198,7 @@ export const AdminPanel: React.FC = () => {
                   Best Trade Win Rate
                 </span>
                 <span className="console-tabular" style={{ fontSize: '2.2rem', fontWeight: 800, margin: '6px 0', color: 'var(--op-cyan)' }}>
-                  {analytics.summary.decisionMatrixAccuracy.winRate}%
+                  {dma.winRate}%
                 </span>
                 <span style={{ fontSize: '0.78rem', color: 'var(--console-text-muted)' }}>
                   Overall Selection Accuracy
@@ -2095,31 +2208,44 @@ export const AdminPanel: React.FC = () => {
               <div
                 className="console-surface-inset"
                 style={{
-                  flex: '2 1 300px',
+                  flex: '2 1 360px',
                   display: 'flex',
                   justifyContent: 'space-around',
                   alignItems: 'center',
                   gap: '12px',
+                  flexWrap: 'wrap',
                 }}
               >
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: '0.74rem', color: 'var(--console-text-muted)', textTransform: 'uppercase', marginBottom: '4px', fontWeight: 600 }}>Rank 1 Selections</div>
-                  <div className="console-tabular" style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--console-text-primary)' }}>{analytics.summary.decisionMatrixAccuracy.totalSelected}</div>
+                  <div className="console-tabular" style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--console-text-primary)' }}>{dma.totalSelected}</div>
                 </div>
                 <div style={{ height: '30px', width: '1px', background: 'var(--console-border)' }} />
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: '0.74rem', color: 'var(--console-text-muted)', textTransform: 'uppercase', marginBottom: '4px', fontWeight: 600 }}>Wins</div>
-                  <div className="console-tabular" style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--op-green-bright)' }}>{analytics.summary.decisionMatrixAccuracy.wins}</div>
+                  <div className="console-tabular" style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--op-green-bright)' }}>{dma.wins}</div>
                 </div>
                 <div style={{ height: '30px', width: '1px', background: 'var(--console-border)' }} />
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: '0.74rem', color: 'var(--console-text-muted)', textTransform: 'uppercase', marginBottom: '4px', fontWeight: 600 }}>Losses</div>
-                  <div className="console-tabular" style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--op-red-soft)' }}>{analytics.summary.decisionMatrixAccuracy.losses}</div>
+                  <div className="console-tabular" style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--op-red-soft)' }}>{dma.losses}</div>
+                </div>
+                <div style={{ height: '30px', width: '1px', background: 'var(--console-border)' }} />
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--console-text-muted)', textTransform: 'uppercase', marginBottom: '4px', fontWeight: 600 }}>Breakevens</div>
+                  <div className="console-tabular" style={{ fontSize: '1.45rem', fontWeight: 800, color: 'var(--op-amber-soft)' }}>{breakevensCount}</div>
                 </div>
               </div>
             </div>
+
+            {unrankedExcluded > 0 && (
+              <p style={{ margin: '12px 0 0', fontSize: '0.76rem', color: 'var(--console-text-muted)', lineHeight: 1.45 }}>
+                Excluded <strong className="console-tabular" style={{ color: 'var(--console-text-secondary)' }}>{unrankedExcluded}</strong> legacy resolved {unrankedExcluded === 1 ? 'trade' : 'trades'} recorded before entry rank tracking was enabled so Rank #1 accuracy is never inflated.
+              </p>
+            )}
           </div>
-        )}
+          );
+        })()}
 
         {/* Conviction Score Performance Influence Tracker */}
         {convictionPerformance && (
@@ -2210,6 +2336,7 @@ export const AdminPanel: React.FC = () => {
                   <tr>
                     <th>Trade ID</th>
                     <th>Symbol &amp; Market</th>
+                    <th>Strategy</th>
                     <th className="is-num">Conviction</th>
                     <th>Discovered (ET)</th>
                     <th>Entered (ET)</th>
@@ -2227,6 +2354,7 @@ export const AdminPanel: React.FC = () => {
                     const rVal = getEffectiveRealizedR(o, includeFees);
                     const telegramId = formatTelegramTradeId({ id: o.setup_id || o.id, instrument: o.instrument });
                     const isCopied = copiedOutcomeTradeId === o.id || copiedOutcomeTradeId === o.setup_id;
+                    const strategyMeta = getOutcomeStrategyMeta(o);
 
                     return (
                       <tr key={o.id} style={{ cursor: 'pointer' }} onClick={() => setChartReviewSetup(convertOutcomeToReviewSetup(o))}>
@@ -2250,6 +2378,11 @@ export const AdminPanel: React.FC = () => {
                             <strong>{o.instrument || 'SETUP'}</strong>
                             <span className="console-badge">{(o.market || o.setup_market || 'futures').toUpperCase()}</span>
                           </div>
+                        </td>
+                        <td>
+                          <span className={`console-badge ${strategyMeta.badgeClass}`}>
+                            {strategyMeta.label}
+                          </span>
                         </td>
                         <td className="is-num text-gold">
                           <strong>{o.conviction_score || 85}%</strong>
@@ -2408,6 +2541,232 @@ export const AdminPanel: React.FC = () => {
               )}
             </div>
 
+            {/* Long-Term System Uptime & 30-Day Run Retention Card */}
+            {(() => {
+              const rawRoot = systemUptime?.uptime || systemUptime?.summary || systemUptime || {};
+              const last30d = rawRoot.last30d || rawRoot.last30Days || {};
+              const allTime = rawRoot.allTime || {};
+              const uptime30d = last30d.uptimePct ?? rawRoot.uptime30dPct ?? null;
+              const uptimeAllTime = allTime.uptimePct ?? rawRoot.uptimeAllTimePct ?? null;
+              const healthyHours = last30d.healthyHours ?? allTime.healthyHours ?? rawRoot.healthyHours ?? 0;
+              const degradedHours =
+                last30d.warningHours ??
+                last30d.degradedHours ??
+                allTime.warningHours ??
+                rawRoot.warningHours ??
+                rawRoot.degradedHours ??
+                0;
+              const criticalHours =
+                last30d.criticalHours ??
+                allTime.criticalHours ??
+                rawRoot.criticalHours ??
+                0;
+              const runSuccessRate =
+                last30d.runSuccessRatePct ??
+                allTime.runSuccessRatePct ??
+                rawRoot.runSuccessRatePct ??
+                null;
+              const totalRuns30d = last30d.totalRuns ?? rawRoot.activeRunsInWindow ?? null;
+              const cbTrips =
+                last30d.cbTrips ??
+                allTime.cbTrips ??
+                rawRoot.cbTrips ??
+                rawRoot.circuitBreakerTrips ??
+                0;
+              const trackingSince: string | null = rawRoot.trackingSince || null;
+
+              const rawDaily: any[] =
+                rawRoot.dailyHistory ||
+                systemUptime?.dailyHistory ||
+                rawRoot.daily ||
+                rawRoot.days ||
+                [];
+
+              const dailyByDate = new Map<string, any>();
+              rawDaily.forEach((d: any) => {
+                const key = String(d?.dayUtc || d?.day_utc || d?.date || d?.day || '').slice(0, 10);
+                if (key) dailyByDate.set(key, d);
+              });
+
+              const thirtyDaySlots = Array.from({ length: 30 }, (_, idx) => {
+                const nowUtc = new Date();
+                const dt = new Date(
+                  Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate() - (29 - idx))
+                );
+                const dateStr = dt.toISOString().slice(0, 10);
+                const entry = dailyByDate.get(dateStr);
+                if (!entry || entry.status === 'no_data') {
+                  return {
+                    dateStr,
+                    tone: 'is-nodata',
+                    tooltip: `${dateStr}: No telemetry recorded`,
+                  };
+                }
+                const dayUptime = entry.uptimePct ?? entry.uptime_pct ?? entry.uptime ?? null;
+                const failedRuns = entry.failedRuns ?? entry.failed_runs ?? 0;
+                const totalRuns = entry.totalRuns ?? entry.total_runs ?? 0;
+                const rawStatus = String(entry.status || '').toLowerCase();
+                let tone = 'is-healthy';
+                if (
+                  rawStatus === 'critical' ||
+                  rawStatus === 'down' ||
+                  (typeof dayUptime === 'number' && dayUptime < 95)
+                ) {
+                  tone = 'is-critical';
+                } else if (
+                  rawStatus === 'degraded' ||
+                  rawStatus === 'warning' ||
+                  failedRuns > 0 ||
+                  (typeof dayUptime === 'number' && dayUptime < 99.5)
+                ) {
+                  tone = 'is-degraded';
+                }
+                const pctStr = typeof dayUptime === 'number' ? `${dayUptime.toFixed(1)}% uptime` : 'Operational';
+                const runsStr =
+                  totalRuns > 0
+                    ? ` · ${failedRuns} failed / ${totalRuns} runs`
+                    : failedRuns > 0
+                    ? ` · ${failedRuns} failed runs`
+                    : '';
+                const errStr = entry.lastError ? ` · Last error: ${entry.lastError}` : '';
+                return {
+                  dateStr,
+                  tone,
+                  tooltip: `${dateStr}: ${pctStr}${runsStr}${errStr}`,
+                };
+              });
+
+              const formatPct = (val: number | null) =>
+                typeof val === 'number' && Number.isFinite(val) ? `${val.toFixed(2)}%` : '—';
+
+              return (
+                <div className="console-surface">
+                  <div className="console-surface-header">
+                    <div>
+                      <h2 className="console-surface-title">Long-Term System Uptime &amp; Reliability</h2>
+                      <p className="console-surface-desc">
+                        Rolling 30-day availability telemetry, all-time uptime, run completion rate, and circuit breaker stability
+                        {trackingSince ? ` (tracking since ${trackingSince})` : ''}.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="console-btn console-btn-sm"
+                      onClick={fetchSystemUptime}
+                      disabled={loadingUptime}
+                    >
+                      <ConsoleIcon name="refresh" size={13} />
+                      <span>{loadingUptime ? 'Refreshing...' : 'Refresh Uptime'}</span>
+                    </button>
+                  </div>
+
+                  <div className="console-uptime-kpis">
+                    <div className="console-uptime-kpi">
+                      <span className="console-uptime-kpi-label">30-Day Uptime</span>
+                      <span
+                        className="console-uptime-kpi-value"
+                        style={{
+                          color:
+                            typeof uptime30d === 'number'
+                              ? uptime30d >= 99
+                                ? 'var(--op-green-bright)'
+                                : uptime30d >= 95
+                                ? 'var(--op-amber-soft)'
+                                : 'var(--op-red-soft)'
+                              : 'var(--console-text-primary)',
+                        }}
+                      >
+                        {formatPct(uptime30d)}
+                      </span>
+                      <span className="console-uptime-kpi-sub">Rolling 30d window</span>
+                    </div>
+
+                    <div className="console-uptime-kpi">
+                      <span className="console-uptime-kpi-label">All-Time Uptime</span>
+                      <span className="console-uptime-kpi-value" style={{ color: 'var(--op-cyan)' }}>
+                        {formatPct(uptimeAllTime)}
+                      </span>
+                      <span className="console-uptime-kpi-sub">
+                        {rawRoot.totalTrackedDays ? `${rawRoot.totalTrackedDays} tracked days` : 'Cumulative reliability'}
+                      </span>
+                    </div>
+
+                    <div className="console-uptime-kpi">
+                      <span className="console-uptime-kpi-label">Healthy vs Degraded / Critical</span>
+                      <span className="console-uptime-kpi-value">
+                        <span style={{ color: 'var(--op-green-bright)' }}>{healthyHours}h</span>
+                        <span style={{ color: 'var(--console-text-muted)', fontSize: '0.95rem' }}> / </span>
+                        <span style={{ color: degradedHours > 0 ? 'var(--op-amber-soft)' : 'var(--console-text-secondary)' }}>{degradedHours}h</span>
+                        <span style={{ color: 'var(--console-text-muted)', fontSize: '0.95rem' }}> / </span>
+                        <span style={{ color: criticalHours > 0 ? 'var(--op-red-soft)' : 'var(--console-text-secondary)' }}>{criticalHours}h</span>
+                      </span>
+                      <span className="console-uptime-kpi-sub">Healthy · Degraded · Critical</span>
+                    </div>
+
+                    <div className="console-uptime-kpi">
+                      <span className="console-uptime-kpi-label">Run Success Rate</span>
+                      <span className="console-uptime-kpi-value" style={{ color: 'var(--admin-gold)' }}>
+                        {formatPct(runSuccessRate)}
+                      </span>
+                      <span className="console-uptime-kpi-sub">
+                        {totalRuns30d !== null ? `${totalRuns30d} runs in 30d window` : 'Publish cycle completion'}
+                      </span>
+                    </div>
+
+                    <div className="console-uptime-kpi">
+                      <span className="console-uptime-kpi-label">Circuit Breaker Trips</span>
+                      <span
+                        className="console-uptime-kpi-value"
+                        style={{ color: cbTrips > 0 ? 'var(--op-red-soft)' : 'var(--op-green-bright)' }}
+                      >
+                        {cbTrips}
+                      </span>
+                      <span className="console-uptime-kpi-sub">Threshold: {cbThreshold} failures</span>
+                    </div>
+                  </div>
+
+                  <div className="console-uptime-bar-wrap">
+                    <div className="console-uptime-bar-header">
+                      <span className="console-uptime-bar-title">30-Day Daily Availability Timeline</span>
+                      <div className="console-uptime-legend">
+                        <span className="console-uptime-legend-item">
+                          <span className="console-uptime-legend-dot is-healthy" />
+                          <span>Healthy</span>
+                        </span>
+                        <span className="console-uptime-legend-item">
+                          <span className="console-uptime-legend-dot is-degraded" />
+                          <span>Degraded</span>
+                        </span>
+                        <span className="console-uptime-legend-item">
+                          <span className="console-uptime-legend-dot is-critical" />
+                          <span>Critical</span>
+                        </span>
+                        <span className="console-uptime-legend-item">
+                          <span className="console-uptime-legend-dot is-nodata" />
+                          <span>No Data</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="console-uptime-bar" role="img" aria-label="30-day daily uptime status bar">
+                      {thirtyDaySlots.map((slot) => (
+                        <div
+                          key={slot.dateStr}
+                          className={`console-uptime-pill ${slot.tone}`}
+                          title={slot.tooltip}
+                        />
+                      ))}
+                    </div>
+
+                    <div className="console-uptime-axis">
+                      <span>30 days ago ({thirtyDaySlots[0]?.dateStr})</span>
+                      <span>Today ({thirtyDaySlots[thirtyDaySlots.length - 1]?.dateStr})</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Maintenance Mode + Circuit Breaker */}
             <MaintenanceControlCard />
 
@@ -2423,7 +2782,7 @@ export const AdminPanel: React.FC = () => {
                   <div className="cb-icon">{status.status === 'ok' ? 'OK' : '!'}</div>
                   <div className="cb-info">
                     <h3>{status.status === 'ok' ? 'System OK' : 'Tripped'}</h3>
-                    <span className="console-tabular">Failures: {status.failureCount} / 5 threshold</span>
+                    <span className="console-tabular">Failures: {status.failureCount} / {cbThreshold} threshold</span>
                   </div>
                 </div>
                 <button
@@ -2481,8 +2840,17 @@ export const AdminPanel: React.FC = () => {
             <div className="console-surface-header">
               <div>
                 <h2 className="console-surface-title">Publish Run History (Scheduled vs Manual)</h2>
-                <p className="console-surface-desc">Latest discovery engine publish cycles and outcome counts.</p>
+                <p className="console-surface-desc">Publish Run History (Last 30 Days) — Latest discovery engine publish cycles and outcome counts.</p>
               </div>
+              <button
+                type="button"
+                className="console-btn console-btn-sm"
+                onClick={handlePruneOldRuns}
+                disabled={isPruningRuns}
+                title="Archive summary telemetry and prune detailed publish run rows older than 30 days"
+              >
+                {isPruningRuns ? 'Pruning >30d Runs...' : 'Archive & Prune >30d Runs'}
+              </button>
             </div>
             <div className="console-table-wrap">
               <table className="console-table">

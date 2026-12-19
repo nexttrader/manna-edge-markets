@@ -137,6 +137,24 @@ export interface DailyLedgerDayIndexItem {
 
 let tablesEnsured = false;
 
+const NORMALIZED_TRADES_CACHE_TTL_MS = 45_000;
+let normalizedTradesCache: { data: DailyLedgerTrade[]; expiresAt: number } | null = null;
+let normalizedTradesInFlight: Promise<DailyLedgerTrade[]> | null = null;
+
+const RECORD_WALL_SUMMARY_CACHE_TTL_MS = 30_000;
+export interface PublicRecordWallSummary {
+  enabled: boolean;
+  publishedDayCount: number;
+  availableDays: string[];
+}
+let recordWallSummaryCache: { data: PublicRecordWallSummary; expiresAt: number } | null = null;
+let recordWallSummaryInFlight: Promise<PublicRecordWallSummary> | null = null;
+
+function invalidateRecordWallCaches(): void {
+  normalizedTradesCache = null;
+  recordWallSummaryCache = null;
+}
+
 export async function ensureDailyRecordWallTable(): Promise<void> {
   if (tablesEnsured) return;
 
@@ -176,6 +194,7 @@ export async function ensureDailyRecordWallTable(): Promise<void> {
 /** Reset internal ensured flag (used by tests after pointing to a temp DB) */
 export function resetDailyRecordWallCache(): void {
   tablesEnsured = false;
+  invalidateRecordWallCaches();
 }
 
 export function formatLedgerTradeId(id: string | undefined | null, instrument: string | undefined | null): string {
@@ -470,7 +489,7 @@ async function queryOptionalTable(sql: string, params: any[] = []): Promise<any[
   }
 }
 
-async function loadAllNormalizedTrades(): Promise<DailyLedgerTrade[]> {
+async function loadAllNormalizedTradesUncached(): Promise<DailyLedgerTrade[]> {
   const [futuresRows, forexRows, mtfRows, outcomeRows] = await Promise.all([
     queryOptionalTable(`SELECT * FROM edge_setups ORDER BY created_at DESC`),
     queryOptionalTable(`SELECT * FROM forex_edge_setups ORDER BY created_at DESC`),
@@ -584,6 +603,37 @@ async function loadAllNormalizedTrades(): Promise<DailyLedgerTrade[]> {
 
   trades.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   return trades;
+}
+
+async function loadAllNormalizedTrades(): Promise<DailyLedgerTrade[]> {
+  const useCache = process.env.NODE_ENV !== 'test';
+  if (useCache && normalizedTradesCache && Date.now() < normalizedTradesCache.expiresAt) {
+    return normalizedTradesCache.data;
+  }
+  if (useCache && normalizedTradesInFlight) {
+    return normalizedTradesInFlight;
+  }
+
+  const loader = loadAllNormalizedTradesUncached()
+    .then((trades) => {
+      if (useCache) {
+        normalizedTradesCache = {
+          data: trades,
+          expiresAt: Date.now() + NORMALIZED_TRADES_CACHE_TTL_MS,
+        };
+      }
+      return trades;
+    })
+    .finally(() => {
+      if (normalizedTradesInFlight === loader) {
+        normalizedTradesInFlight = null;
+      }
+    });
+
+  if (useCache) {
+    normalizedTradesInFlight = loader;
+  }
+  return loader;
 }
 
 export function summarizeLedgerTrades(tradingDay: string, trades: DailyLedgerTrade[]): DailyLedgerSummary {
@@ -729,6 +779,7 @@ export async function setRecordWallGlobalConfig(
      ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     [enabled ? 1 : 0, adminEmail, nowIso]
   );
+  invalidateRecordWallCaches();
   return { enabled, updatedBy: adminEmail, updatedAt: nowIso };
 }
 
@@ -944,6 +995,7 @@ export async function publishDayToRecordWall(params: {
   adminNotes?: string;
 }): Promise<{ publication: RecordWallPublication; summary: DailyLedgerSummary }> {
   await ensureDailyRecordWallTable();
+  invalidateRecordWallCaches();
   const ledger = await getDailyTradeLedger({ day: params.day });
   const csv = formatDailyLedgerCsv(ledger);
   const nowIso = new Date().toISOString();
@@ -974,6 +1026,7 @@ export async function publishDayToRecordWall(params: {
       nowIso,
     ]
   );
+  invalidateRecordWallCaches();
 
   return {
     publication: {
@@ -1001,6 +1054,7 @@ export async function unpublishDayFromRecordWall(
      WHERE trading_day = ?`,
     [nowIso, day]
   );
+  invalidateRecordWallCaches();
 
   return {
     tradingDay: day,
@@ -1013,6 +1067,50 @@ export async function unpublishDayFromRecordWall(
   };
 }
 
+export async function getPublicRecordWallSummary(): Promise<PublicRecordWallSummary> {
+  const useCache = process.env.NODE_ENV !== 'test';
+  if (useCache && recordWallSummaryCache && Date.now() < recordWallSummaryCache.expiresAt) {
+    return recordWallSummaryCache.data;
+  }
+  if (useCache && recordWallSummaryInFlight) {
+    return recordWallSummaryInFlight;
+  }
+
+  const loader = (async (): Promise<PublicRecordWallSummary> => {
+    await ensureDailyRecordWallTable();
+    const [wallConfig, rows] = await Promise.all([
+      getRecordWallGlobalConfig(),
+      queryOptionalTable(
+        `SELECT trading_day FROM daily_record_wall_publications WHERE status = 'published' ORDER BY trading_day DESC`
+      ),
+    ]);
+    const availableDays = rows
+      .map((r: any) => String(r.trading_day || ''))
+      .filter(Boolean);
+    const result: PublicRecordWallSummary = {
+      enabled: wallConfig.enabled,
+      publishedDayCount: availableDays.length,
+      availableDays,
+    };
+    if (useCache) {
+      recordWallSummaryCache = {
+        data: result,
+        expiresAt: Date.now() + RECORD_WALL_SUMMARY_CACHE_TTL_MS,
+      };
+    }
+    return result;
+  })().finally(() => {
+    if (recordWallSummaryInFlight === loader) {
+      recordWallSummaryInFlight = null;
+    }
+  });
+
+  if (useCache) {
+    recordWallSummaryInFlight = loader;
+  }
+  return loader;
+}
+
 export async function getPublicRecordWall(filters?: {
   day?: string;
   market?: LedgerMarketFilter;
@@ -1020,10 +1118,9 @@ export async function getPublicRecordWall(filters?: {
   status?: string;
 }) {
   await ensureDailyRecordWallTable();
-  const [wallConfig, pubs, allTrades] = await Promise.all([
+  const [wallConfig, pubs] = await Promise.all([
     getRecordWallGlobalConfig(),
     getPublicationsMap(),
-    loadAllNormalizedTrades(),
   ]);
 
   const publishedEntries = Array.from(pubs.values())
@@ -1051,6 +1148,8 @@ export async function getPublicRecordWall(filters?: {
       ledger: null as DailyLedgerResponse | null,
     };
   }
+
+  const allTrades = await loadAllNormalizedTrades();
 
   const tradesByDay = new Map<string, DailyLedgerTrade[]>();
   for (const t of allTrades) {

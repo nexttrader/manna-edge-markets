@@ -1,4 +1,5 @@
 import { queryDb, isPg } from './database.js';
+import { dbCache } from './cache.js';
 import { UserProfile, getAllUsers, findUserByEmail, applyCustomTrialToUser } from './user-store.js';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -126,8 +127,9 @@ export async function recordAuditLog(log: Omit<AuditLog, 'id' | 'createdAt'>): P
   return item;
 }
 
-export async function getAuditLogs(): Promise<AuditLog[]> {
-  const rows = await queryDb('SELECT * FROM admin_audit_logs ORDER BY created_at DESC');
+export async function getAuditLogs(limit: number = 150): Promise<AuditLog[]> {
+  const safeLimit = Math.min(Math.max(1, Math.floor(Number(limit) || 150)), 500);
+  const rows = await queryDb('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?', [safeLimit]);
   return rows.map((r: any) => ({
     id: r.id,
     adminEmail: r.admin_email,
@@ -328,20 +330,58 @@ export async function getUserTags(userId: string): Promise<UserTag[]> {
 }
 
 export async function getGroups(): Promise<UserGroup[]> {
-  const groups = await queryDb('SELECT * FROM user_groups ORDER BY created_at DESC');
-  const res: UserGroup[] = [];
-  for (const g of groups) {
-    const mappings = await queryDb('SELECT COUNT(*) as count FROM user_group_mappings WHERE group_id = ?', [g.id]);
-    res.push({
-      id: g.id,
-      name: g.name,
-      description: g.description,
-      tierAssignment: g.tier_assignment,
-      createdAt: g.created_at,
-      memberCount: parseInt(mappings[0].count) || 0
-    });
-  }
-  return res;
+  const rows = await queryDb(
+    `SELECT g.*, COALESCE(c.cnt, 0) AS member_count
+     FROM user_groups g
+     LEFT JOIN (
+       SELECT group_id, COUNT(*) AS cnt
+       FROM user_group_mappings
+       GROUP BY group_id
+     ) c ON c.group_id = g.id
+     ORDER BY g.created_at DESC`
+  );
+  return rows.map((g: any) => ({
+    id: g.id,
+    name: g.name,
+    description: g.description,
+    tierAssignment: g.tier_assignment,
+    createdAt: g.created_at,
+    memberCount: Number(g.member_count) || 0
+  }));
+}
+
+export interface UserTagsAndGroupsMap {
+  tagsByUser: Record<string, string[]>;
+  groupsByUser: Record<string, string[]>;
+}
+
+export async function getAllUserTagsAndGroupsMap(): Promise<UserTagsAndGroupsMap> {
+  return dbCache.cached<UserTagsAndGroupsMap>(
+    'user_mgmt',
+    'all_user_tags_groups_map',
+    20_000,
+    async () => {
+      const [tagRows, groupRows] = await Promise.all([
+        queryDb('SELECT m.user_id, t.name FROM user_tags t JOIN user_tag_mappings m ON t.id = m.tag_id'),
+        queryDb('SELECT m.user_id, g.name FROM user_groups g JOIN user_group_mappings m ON g.id = m.group_id')
+      ]);
+
+      const tagsByUser: Record<string, string[]> = {};
+      for (const row of tagRows as any[]) {
+        if (!tagsByUser[row.user_id]) tagsByUser[row.user_id] = [];
+        tagsByUser[row.user_id].push(row.name);
+      }
+
+      const groupsByUser: Record<string, string[]> = {};
+      for (const row of groupRows as any[]) {
+        if (!groupsByUser[row.user_id]) groupsByUser[row.user_id] = [];
+        groupsByUser[row.user_id].push(row.name);
+      }
+
+      return { tagsByUser, groupsByUser };
+    },
+    { clone: false }
+  );
 }
 
 export async function createGroup(name: string, description?: string, tierAssignment: string = 'futures_forex'): Promise<UserGroup> {
@@ -453,8 +493,9 @@ export async function getNotificationsForUser(userId: string): Promise<Notificat
   }));
 }
 
-export async function getNotificationLogs(): Promise<NotificationItem[]> {
-  const rows = await queryDb('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 500');
+export async function getNotificationLogs(limit: number = 100): Promise<NotificationItem[]> {
+  const safeLimit = Math.min(Math.max(1, Math.floor(Number(limit) || 100)), 300);
+  const rows = await queryDb('SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?', [safeLimit]);
   return rows.map((r: any) => ({
     id: r.id,
     userId: r.user_id,

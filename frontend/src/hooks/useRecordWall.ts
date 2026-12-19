@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE } from '../config';
 
 export interface DailyLedgerTrade {
@@ -106,6 +106,8 @@ export interface RecordWallOverallStats {
 export interface PublicRecordWallData {
   enabled: boolean;
   publishedDayCount: number;
+  isAvailable?: boolean;
+  availableDays?: string[];
   days: RecordWallDayItem[];
   overallStats: RecordWallOverallStats;
   selectedDay: string | null;
@@ -117,6 +119,66 @@ export interface PublicRecordWallData {
   } | null;
 }
 
+const RECORD_WALL_CACHE_TTL_MS = 60_000;
+const recordWallCache = new Map<string, { ts: number; data: PublicRecordWallData }>();
+const recordWallInFlight = new Map<string, Promise<PublicRecordWallData>>();
+
+async function fetchRecordWallDeduped(
+  queryString: string,
+  force = false
+): Promise<PublicRecordWallData> {
+  const now = Date.now();
+  if (!force) {
+    const cached = recordWallCache.get(queryString);
+    if (cached && now - cached.ts < RECORD_WALL_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    const existing = recordWallInFlight.get(queryString);
+    if (existing) {
+      return existing;
+    }
+  }
+
+  const url = queryString
+    ? `${API_BASE}/api/record-wall?${queryString}`
+    : `${API_BASE}/api/record-wall`;
+
+  const reqPromise = (async (): Promise<PublicRecordWallData> => {
+    const res = await fetch(url);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Failed to load Verified Record Wall');
+    }
+    const normalized: PublicRecordWallData = {
+      ...json,
+      days: Array.isArray(json.days) ? json.days : [],
+      overallStats: json.overallStats ?? {
+        daysPublished: json.publishedDayCount ?? 0,
+        totalPublished: 0,
+        resolvedTrades: 0,
+        wins: 0,
+        losses: 0,
+        breakevens: 0,
+        supersededCount: 0,
+        invalidatedCount: 0,
+        winRate: 0,
+        totalRealizedR: 0,
+      },
+      selectedDay: json.selectedDay ?? (Array.isArray(json.availableDays) ? json.availableDays[0] ?? null : null),
+      ledger: json.ledger ?? null,
+    };
+    recordWallCache.set(queryString, { ts: Date.now(), data: normalized });
+    return normalized;
+  })().finally(() => {
+    if (recordWallInFlight.get(queryString) === reqPromise) {
+      recordWallInFlight.delete(queryString);
+    }
+  });
+
+  recordWallInFlight.set(queryString, reqPromise);
+  return reqPromise;
+}
+
 export function useRecordWall(options?: {
   day?: string;
   market?: 'all' | 'futures' | 'forex';
@@ -124,41 +186,74 @@ export function useRecordWall(options?: {
   status?: string;
   summaryOnly?: boolean;
 }) {
-  const [data, setData] = useState<PublicRecordWallData | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-
+  // When called with no arguments (DashboardHeader, Dashboard, HomePage), fetch lightweight summaryOnly=1
+  const summaryOnly = options === undefined ? true : Boolean(options.summaryOnly);
   const day = options?.day;
   const market = options?.market || 'all';
   const style = options?.style || 'all';
   const status = options?.status || 'all';
 
-  const refresh = useCallback(async () => {
+  const qs = new URLSearchParams();
+  if (summaryOnly) {
+    qs.set('summaryOnly', '1');
+  } else {
+    if (day) qs.set('day', day);
+    if (market !== 'all') qs.set('market', market);
+    if (style !== 'all') qs.set('style', style);
+    if (status !== 'all') qs.set('status', status);
+  }
+  const queryString = qs.toString();
+
+  const [data, setData] = useState<PublicRecordWallData | null>(() => {
+    const cached = recordWallCache.get(queryString);
+    return cached && Date.now() - cached.ts < RECORD_WALL_CACHE_TTL_MS ? cached.data : null;
+  });
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cached = recordWallCache.get(queryString);
+    return !(cached && Date.now() - cached.ts < RECORD_WALL_CACHE_TTL_MS);
+  });
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const load = useCallback(async (force = false) => {
+    const cached = !force ? recordWallCache.get(queryString) : undefined;
+    if (cached && Date.now() - cached.ts < RECORD_WALL_CACHE_TTL_MS) {
+      setData(cached.data);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams();
-      if (day) qs.set('day', day);
-      if (market !== 'all') qs.set('market', market);
-      if (style !== 'all') qs.set('style', style);
-      if (status !== 'all') qs.set('status', status);
-
-      const res = await fetch(`${API_BASE}/api/record-wall?${qs.toString()}`);
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || 'Failed to load Verified Record Wall');
+      const json = await fetchRecordWallDeduped(queryString, force);
+      if (mountedRef.current) {
+        setData(json);
       }
-      setData(json);
     } catch (err: any) {
-      setError(err?.message || 'Unable to load Verified Record Wall');
+      if (mountedRef.current) {
+        setError(err?.message || 'Unable to load Verified Record Wall');
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
-  }, [day, market, style, status]);
+  }, [queryString]);
+
+  const refresh = useCallback(() => load(true), [load]);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    void load(false);
+  }, [load]);
 
   return {
     data,

@@ -6,6 +6,7 @@ export interface ConsoleSubNavItem {
   label: string;
   icon?: ConsoleIconName;
   badge?: number | string;
+  highlight?: 'emerald' | 'gold' | 'cyan';
 }
 
 interface ConsoleSubNavProps {
@@ -61,7 +62,7 @@ export const ConsoleSubNav: React.FC<ConsoleSubNavProps> = ({
               role="tab"
               aria-selected={isSelected}
               tabIndex={isSelected ? 0 : -1}
-              className={`console-subnav-tab ${isSelected ? 'is-active' : ''}`}
+              className={`console-subnav-tab ${isSelected ? 'is-active' : ''} ${item.highlight ? `is-highlight-${item.highlight}` : ''}`.trim()}
               onClick={() => onSelect(item.id)}
               onKeyDown={(e) => handleKeyDown(e, idx)}
             >

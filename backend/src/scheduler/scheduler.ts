@@ -4,8 +4,10 @@ import { Killzone } from '../discovery/types';
 import { autoGenerateSessionPerformanceReports } from '../analytics/report-generator';
 import { signalAuditService } from '../analytics/signal-audit-service';
 import { earlyScanService } from './early-scan-service';
+import { prunePublishRunsOlderThan30Days } from '../diagnostics/uptime-tracker';
 
 let scheduledTasks: cron.ScheduledTask[] = [];
+let startupPruneTimer: NodeJS.Timeout | null = null;
 
 export function startScheduler(
     onKillzoneBoundary: (kz: KillzoneInfo) => Promise<void>,
@@ -205,6 +207,30 @@ export function startScheduler(
     });
     scheduledTasks.push(earlyForexScanTask);
 
+    // 6. Daily 30-day publish_runs archival & retention pruning (04:15 UTC)
+    const publishRunsPruneTask = cron.schedule('15 4 * * *', async () => {
+        try {
+            await prunePublishRunsOlderThan30Days();
+        } catch (error) {
+            console.error('Error in daily publish_runs 30-day prune job:', error);
+        }
+    }, {
+        timezone: 'UTC'
+    });
+    scheduledTasks.push(publishRunsPruneTask);
+
+    // One-time startup archive & prune after 60s delay so server boot stays instant
+    if (startupPruneTimer) clearTimeout(startupPruneTimer);
+    startupPruneTimer = setTimeout(async () => {
+        startupPruneTimer = null;
+        try {
+            await prunePublishRunsOlderThan30Days();
+        } catch (err) {
+            console.error('Error in startup publish_runs 30-day prune:', err);
+        }
+    }, 60_000);
+    startupPruneTimer.unref?.();
+
     // Initial startup check for warning notice if within 07:00-07:30 ET window
     setTimeout(async () => {
         try {
@@ -214,12 +240,16 @@ export function startScheduler(
         }
     }, 5000);
     
-    console.log(`Scheduler started with ${scheduledTasks.length} America/New_York boundary, midpoint, pre-scan & early-scan jobs registered.`);
+    console.log(`Scheduler started with ${scheduledTasks.length} America/New_York boundary, midpoint, pre-scan, early-scan & retention jobs registered.`);
 }
 
 export function stopScheduler(): void {
     scheduledTasks.forEach(task => task.stop());
     scheduledTasks = [];
+    if (startupPruneTimer) {
+        clearTimeout(startupPruneTimer);
+        startupPruneTimer = null;
+    }
     console.log('Scheduler stopped.');
 }
 

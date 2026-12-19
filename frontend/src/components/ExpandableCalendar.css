@@ -565,22 +565,22 @@ html[data-theme="light"] .day-trade-count {
 }
 
 .drawer-macro-item.macro-cpi {
-  border-left: 3px solid #fb923c;
+  border-color: rgba(251, 146, 60, 0.42);
   background: rgba(251, 146, 60, 0.06);
 }
 
 .drawer-macro-item.macro-nfp {
-  border-left: 3px solid #38bdf8;
+  border-color: rgba(56, 189, 248, 0.42);
   background: rgba(56, 189, 248, 0.06);
 }
 
 .drawer-macro-item.macro-fomc {
-  border-left: 3px solid #e879f9;
+  border-color: rgba(232, 121, 249, 0.42);
   background: rgba(232, 121, 249, 0.06);
 }
 
 .drawer-macro-item.macro-election {
-  border-left: 3px solid #fb7185;
+  border-color: rgba(251, 113, 133, 0.45);
   background: rgba(251, 113, 133, 0.06);
 }
 
@@ -642,11 +642,11 @@ html[data-theme="light"] .day-trade-count {
   background: rgba(255, 255, 255, 0.03);
 }
 
-/* Border styles for sessions */
-.session-detail-card.asia-session-card { border-left: 4px solid #e056fd; }
-.session-detail-card.london-session-card { border-left: 4px solid #00e5ff; }
-.session-detail-card.ny_am-session-card { border-left: 4px solid #ffd700; }
-.session-detail-card.ny_pm-session-card { border-left: 4px solid #00e676; }
+/* Semantic full borders for sessions */
+.session-detail-card.asia-session-card { border-color: rgba(224, 86, 253, 0.36); }
+.session-detail-card.london-session-card { border-color: rgba(0, 229, 255, 0.36); }
+.session-detail-card.ny_am-session-card { border-color: rgba(255, 215, 0, 0.36); }
+.session-detail-card.ny_pm-session-card { border-color: rgba(0, 230, 118, 0.36); }
 
 .session-card-header {
   display: flex;
@@ -1589,6 +1589,1206 @@ html[data-theme="light"] .calendar-confluence-btn[data-degree="COUNTER_MACRO_BIA
 @media (max-width: 640px) {
   .monthly-strip-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ==========================================================================
+   OBSIDIAN ROYAL CONSOLE THEME (.ec-console-theme)
+   Strictly scoped to Admin Console & Super Admin Vault (consoleTheme={true}).
+   Client-facing Dashboard.tsx (viewerMode="compact") stays 100% untouched.
+   ========================================================================== */
+
+.session-calendar-wrapper.ec-console-theme {
+  margin: 0;
+  font-family: var(--font-body, 'Barlow', system-ui, sans-serif);
+  color: var(--console-text-primary, #f6f4fb);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ec-console-theme .ec-num {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.ec-console-theme .text-green {
+  color: #34d399 !important;
+}
+
+.ec-console-theme .text-red {
+  color: #f87171 !important;
+}
+
+.ec-console-theme .text-muted {
+  color: #988eb5 !important;
+}
+
+.ec-console-theme .ec-tone-gold {
+  color: #d4af37;
+}
+
+.ec-console-theme .ec-tone-amber {
+  color: #fbbf24;
+}
+
+/* Collapsed Bar */
+.ec-console-theme .ec-collapsed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: var(--console-surface-1, #110a1e);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  box-shadow: var(--shadow-console-card, 0 8px 24px -6px rgba(0, 0, 0, 0.55));
+}
+
+.ec-console-theme .ec-collapsed-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.ec-console-theme .ec-title-icon {
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 9px;
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid var(--console-border-strong, rgba(180, 150, 235, 0.26));
+  color: #d4af37;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ec-console-theme .ec-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ec-console-theme .ec-title {
+  margin: 0;
+  font-family: var(--font-body, 'Barlow', system-ui, sans-serif);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--console-text-primary, #f6f4fb);
+}
+
+.ec-console-theme .ec-subtitle {
+  font-size: 0.78rem;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-collapsed-kpis {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-kpi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  font-size: 0.78rem;
+}
+
+.ec-console-theme .ec-kpi-pill-label {
+  color: var(--console-text-muted, #988eb5);
+  font-weight: 600;
+  font-size: 0.72rem;
+}
+
+.ec-console-theme .ec-kpi-pill-sub {
+  color: var(--console-text-muted, #988eb5);
+  font-size: 0.72rem;
+}
+
+.ec-console-theme .ec-pill-sep {
+  color: rgba(180, 150, 235, 0.28);
+}
+
+/* Expanded Deck Surface */
+.ec-console-theme .ec-deck-surface {
+  background: var(--console-surface-1, #110a1e);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-console-card, 0 8px 24px -6px rgba(0, 0, 0, 0.55));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Row 1: Header Bar */
+.ec-console-theme .ec-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ec-console-theme .ec-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--console-input-bg, #0c0717);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+}
+
+.ec-console-theme .ec-month-label {
+  min-inline-size: 94px;
+  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--console-text-primary, #f6f4fb);
+  letter-spacing: 0.04em;
+}
+
+.ec-console-theme .ec-icon-btn {
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--console-text-secondary, #c4bbd9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.ec-console-theme .ec-icon-btn:hover {
+  background: var(--console-surface-3, #201635);
+  border-color: var(--console-border-strong, rgba(180, 150, 235, 0.26));
+  color: #f6f4fb;
+}
+
+.ec-console-theme .ec-risk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--console-input-bg, #0c0717);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  font-size: 0.76rem;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-risk-label {
+  font-weight: 600;
+}
+
+.ec-console-theme .ec-risk-prefix {
+  color: #d4af37;
+  font-weight: 700;
+}
+
+.ec-console-theme .ec-risk-input {
+  inline-size: 54px;
+  background: transparent;
+  border: none;
+  color: var(--console-text-primary, #f6f4fb);
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0;
+  outline: none;
+}
+
+.ec-console-theme .ec-assets-btn {
+  border-color: rgba(212, 175, 55, 0.42);
+  background: rgba(212, 175, 55, 0.1);
+  color: #f4dc85;
+}
+
+.ec-console-theme .ec-assets-btn:hover {
+  background: rgba(212, 175, 55, 0.18);
+  border-color: rgba(212, 175, 55, 0.68);
+  color: #fef3c7;
+}
+
+.ec-console-theme .is-guide-open {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+/* Row 2: 4-Card Summary KPI Strip */
+.ec-console-theme .ec-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ec-console-theme .ec-kpi-card {
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.ec-console-theme .ec-kpi-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--console-text-muted, #988eb5);
+  letter-spacing: 0.02em;
+}
+
+.ec-console-theme .ec-kpi-value {
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.ec-console-theme .ec-kpi-meta {
+  font-size: 0.74rem;
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .ec-split-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block-start: 2px;
+}
+
+.ec-console-theme .ec-split-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.82rem;
+}
+
+.ec-console-theme .ec-split-tag-name {
+  color: var(--console-text-secondary, #c4bbd9);
+  font-weight: 600;
+}
+
+.ec-console-theme .ec-policy-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ec-console-theme .ec-policy-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.76rem;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-policy-key {
+  color: var(--console-text-muted, #988eb5);
+  font-weight: 600;
+}
+
+.ec-console-theme .ec-policy-sub {
+  color: var(--console-text-secondary, #c4bbd9);
+  font-size: 0.73rem;
+}
+
+/* Row 3: 12-Month Yearly Returns Strip */
+.ec-console-theme .ec-monthly-strip {
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ec-console-theme .ec-monthly-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+}
+
+.ec-console-theme .ec-monthly-title {
+  font-weight: 700;
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .ec-monthly-ytd {
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-monthly-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ec-console-theme .ec-month-pill {
+  background: var(--console-input-bg, #0c0717);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  border-radius: 7px;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  color: var(--console-text-secondary, #c4bbd9);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.ec-console-theme .ec-month-pill:hover {
+  background: var(--console-surface-3, #201635);
+  border-color: var(--console-border-strong, rgba(180, 150, 235, 0.26));
+}
+
+.ec-console-theme .ec-month-pill.is-positive {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(52, 211, 153, 0.26);
+}
+
+.ec-console-theme .ec-month-pill.is-negative {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(248, 113, 113, 0.26);
+}
+
+.ec-console-theme .ec-month-pill.is-empty {
+  opacity: 0.52;
+}
+
+.ec-console-theme .ec-month-pill.is-active {
+  border-color: #d4af37;
+  background: rgba(212, 175, 55, 0.1);
+  opacity: 1;
+}
+
+.ec-console-theme .ec-month-pill-name {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--console-text-muted, #988eb5);
+  letter-spacing: 0.05em;
+}
+
+.ec-console-theme .ec-month-pill.is-active .ec-month-pill-name {
+  color: #d4af37;
+}
+
+.ec-console-theme .ec-month-pill-r {
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.ec-console-theme .ec-month-pill-usd {
+  font-size: 0.62rem;
+  color: var(--console-text-muted, #988eb5);
+  white-space: nowrap;
+}
+
+/* Row 4: Organized 2-Lane Control Deck */
+.ec-console-theme .ec-control-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-block-start: 2px;
+}
+
+.ec-console-theme .ec-control-lane {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-control-lane-sim {
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+}
+
+.ec-console-theme .ec-lane-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 100%;
+}
+
+.ec-console-theme .ec-lane-group-wrap {
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-lane-group-end {
+  margin-inline-start: auto;
+}
+
+.ec-console-theme .ec-lane-label {
+  font-size: 0.71rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--console-text-muted, #988eb5);
+  white-space: nowrap;
+}
+
+.ec-console-theme .ec-seg-count {
+  font-size: 0.7rem;
+  opacity: 0.76;
+}
+
+.ec-console-theme .ec-filter-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-chip-divider {
+  inline-size: 1px;
+  block-size: 18px;
+  background: var(--console-border-strong, rgba(180, 150, 235, 0.24));
+  margin-inline: 2px;
+}
+
+.ec-console-theme .ec-toggle-chip,
+.ec-console-theme .ec-degree-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.16));
+  background: var(--console-input-bg, #0c0717);
+  color: var(--console-text-secondary, #c4bbd9);
+  font-family: var(--font-body, 'Barlow', system-ui, sans-serif);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ec-console-theme .ec-toggle-chip:hover,
+.ec-console-theme .ec-degree-chip:hover {
+  background: var(--console-surface-3, #201635);
+  border-color: var(--console-border-strong, rgba(180, 150, 235, 0.28));
+  color: var(--console-text-primary, #f6f4fb);
+}
+
+.ec-console-theme .ec-toggle-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 999px;
+  background: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-toggle-chip.is-emerald-on {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.ec-console-theme .ec-toggle-chip.is-emerald-on .ec-toggle-dot {
+  background: #34d399;
+}
+
+.ec-console-theme .ec-toggle-chip.is-cyan-on {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  font-weight: 700;
+}
+
+.ec-console-theme .ec-toggle-chip.is-cyan-on .ec-toggle-dot {
+  background: #38bdf8;
+}
+
+.ec-console-theme .ec-toggle-chip.is-amber-on {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fcd34d;
+  font-weight: 700;
+}
+
+.ec-console-theme .ec-toggle-chip.is-amber-on .ec-toggle-dot {
+  background: #fbbf24;
+}
+
+.ec-console-theme .ec-degree-chip.is-active {
+  background: var(--console-surface-3, #201635);
+  border-color: var(--console-border-strong, rgba(180, 150, 235, 0.36));
+  color: var(--console-text-primary, #f6f4fb);
+  font-weight: 700;
+}
+
+.ec-console-theme .ec-degree-chip[data-degree="STRONG_CONFLUENCE"].is-active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #7dd3fc;
+}
+
+.ec-console-theme .ec-degree-chip[data-degree="EDGEFINDER_AGREES"].is-active {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.48);
+  color: #6ee7b7;
+}
+
+.ec-console-theme .ec-degree-chip[data-degree="PARTIAL_CONFLUENCE"].is-active {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fcd34d;
+}
+
+.ec-console-theme .ec-degree-chip[data-degree="EDGEFINDER_NEUTRAL"].is-active {
+  background: rgba(179, 136, 255, 0.14);
+  border-color: rgba(179, 136, 255, 0.48);
+  color: #d8c2ff;
+}
+
+.ec-console-theme .ec-degree-chip[data-degree="COUNTER_MACRO_BIAS"].is-active {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.48);
+  color: #fca5a5;
+}
+
+/* Collapsible Guide Panel */
+.ec-console-theme .ec-guide-panel {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  font-size: 0.81rem;
+  line-height: 1.5;
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .ec-guide-panel.is-best-case {
+  border-color: rgba(52, 211, 153, 0.34);
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.ec-console-theme .ec-guide-section-gap {
+  margin-block-end: 12px;
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+}
+
+.ec-console-theme .ec-guide-heading {
+  font-weight: 700;
+  font-size: 0.84rem;
+  margin-block-end: 6px;
+}
+
+.ec-console-theme .ec-guide-heading.is-emerald {
+  color: #6ee7b7;
+}
+
+.ec-console-theme .ec-guide-heading.is-cyan {
+  color: #7dd3fc;
+}
+
+.ec-console-theme .ec-guide-body {
+  margin: 0 0 8px;
+}
+
+.ec-console-theme .ec-guide-list {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Compact Macro & Session Legend Bar */
+.ec-console-theme .ec-legend-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--console-surface-1, #110a1e);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  font-size: 0.74rem;
+}
+
+.ec-console-theme .ec-legend-left,
+.ec-console-theme .ec-legend-releases {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-legend-heading {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-legend-item {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ec-console-theme .ec-legend-sep {
+  inline-size: 1px;
+  block-size: 14px;
+  background: var(--console-border-strong, rgba(180, 150, 235, 0.22));
+  margin-inline: 2px;
+}
+
+.ec-console-theme .ec-session-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-session-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .macro-month-chip {
+  background: var(--console-surface-2, #170f28);
+  border-color: var(--console-border, rgba(180, 150, 235, 0.16));
+  color: var(--console-text-primary, #f6f4fb);
+}
+
+.ec-console-theme .macro-month-chip.active {
+  border-color: #d4af37;
+  background: rgba(212, 175, 55, 0.14);
+}
+
+/* 8-Column Calendar Grid (SUN-SAT + WEEK Summary) */
+.ec-console-theme .ec-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) 104px;
+  gap: 8px;
+}
+
+.ec-console-theme .ec-week-row-contents {
+  display: contents;
+}
+
+.ec-console-theme .ec-weekday-header {
+  text-align: center;
+  padding: 8px 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--console-text-muted, #988eb5);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-block-end: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+}
+
+.ec-console-theme .calendar-day-cell {
+  background: var(--console-surface-1, #110a1e);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  border-radius: 10px;
+  min-block-size: 98px;
+  padding: 8px 9px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.ec-console-theme .calendar-day-cell:hover {
+  transform: none;
+  background: var(--console-surface-2, #170f28);
+  border-color: var(--console-border-strong, rgba(180, 150, 235, 0.3));
+}
+
+.ec-console-theme .calendar-day-cell:focus-visible {
+  outline: 2px solid #d4af37;
+  outline-offset: 2px;
+}
+
+.ec-console-theme .calendar-day-cell.outside-month {
+  opacity: 0.28;
+  background: rgba(17, 10, 30, 0.45);
+}
+
+.ec-console-theme .calendar-day-cell.ec-heat-win {
+  background: rgba(16, 185, 129, 0.075);
+  border-color: rgba(52, 211, 153, 0.25);
+}
+
+.ec-console-theme .calendar-day-cell.ec-heat-win:hover {
+  background: rgba(16, 185, 129, 0.13);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.ec-console-theme .calendar-day-cell.ec-heat-loss {
+  background: rgba(239, 68, 68, 0.075);
+  border-color: rgba(248, 113, 113, 0.25);
+}
+
+.ec-console-theme .calendar-day-cell.ec-heat-loss:hover {
+  background: rgba(239, 68, 68, 0.13);
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.ec-console-theme .calendar-day-cell.today {
+  border-color: rgba(212, 175, 55, 0.65);
+}
+
+.ec-console-theme .calendar-day-cell.selected {
+  border-color: #d4af37;
+  background: rgba(212, 175, 55, 0.12);
+}
+
+.ec-console-theme .day-number {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .calendar-day-cell.today .day-number {
+  color: #d4af37;
+}
+
+.ec-console-theme .r-pnl-pill {
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.ec-console-theme .dollar-pnl-sub {
+  font-size: 0.69rem;
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .day-market-splits {
+  background: var(--console-input-bg, #0c0717);
+  border-color: var(--console-border, rgba(180, 150, 235, 0.14));
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+/* 8th Column: Week Summary Cell */
+.ec-console-theme .ec-week-cell {
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.16));
+  border-radius: 10px;
+  padding: 8px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.ec-console-theme .ec-week-cell.is-win {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+.ec-console-theme .ec-week-cell.is-loss {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(248, 113, 113, 0.28);
+}
+
+.ec-console-theme .ec-week-cell.is-empty {
+  opacity: 0.55;
+}
+
+.ec-console-theme .ec-week-kicker {
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-week-r {
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+.ec-console-theme .ec-week-usd {
+  font-size: 0.68rem;
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .ec-week-trades {
+  font-size: 0.64rem;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-week-empty {
+  font-size: 0.85rem;
+  color: var(--console-text-muted, #988eb5);
+}
+
+/* Redesigned Session Performance Details Drawer */
+.ec-console-theme .ec-drawer {
+  margin-block-start: 4px;
+  background: var(--console-surface-1, #110a1e);
+  border: 1px solid var(--console-border-strong, rgba(180, 150, 235, 0.26));
+  border-radius: 12px;
+  box-shadow: var(--shadow-console-card, 0 8px 24px -6px rgba(0, 0, 0, 0.55));
+}
+
+.ec-console-theme .ec-drawer-header {
+  padding: 14px 18px;
+  background: var(--console-surface-2, #170f28);
+  border-block-end: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-drawer-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ec-console-theme .ec-drawer-kicker {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-drawer-header .drawer-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--console-text-primary, #f6f4fb);
+}
+
+.ec-console-theme .ec-drawer-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+
+.ec-console-theme .ec-drawer-stats .drawer-stat-pill {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--console-input-bg, #0c0717);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .ec-drawer-macro {
+  background: rgba(12, 7, 23, 0.55);
+  border-block-end: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  padding: 12px 18px;
+}
+
+.ec-console-theme .ec-sessions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 16px 18px;
+  align-items: start;
+}
+
+.ec-console-theme .ec-session-card {
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.16));
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ec-console-theme .ec-session-card.is-empty {
+  padding: 10px 14px;
+  background: rgba(23, 15, 40, 0.45);
+  border-color: var(--console-border, rgba(180, 150, 235, 0.1));
+}
+
+.ec-console-theme .ec-session-card.is-active.ec-session-asia {
+  border-color: rgba(224, 86, 253, 0.34);
+}
+.ec-console-theme .ec-session-card.is-active.ec-session-london {
+  border-color: rgba(56, 189, 248, 0.34);
+}
+.ec-console-theme .ec-session-card.is-active.ec-session-ny_am {
+  border-color: rgba(212, 175, 55, 0.36);
+}
+.ec-console-theme .ec-session-card.is-active.ec-session-ny_pm {
+  border-color: rgba(52, 211, 153, 0.34);
+}
+
+.ec-console-theme .ec-session-empty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ec-console-theme .ec-session-empty-label {
+  font-size: 0.76rem;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-session-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-end: 10px;
+  border-block-end: 1px solid var(--console-border, rgba(180, 150, 235, 0.12));
+}
+
+.ec-console-theme .ec-session-badge-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--console-text-primary, #f6f4fb);
+}
+
+.ec-console-theme .ec-session-count {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--console-surface-3, #201635);
+  border: 1px solid var(--console-border-strong, rgba(180, 150, 235, 0.24));
+  color: var(--console-text-secondary, #c4bbd9);
+}
+
+.ec-console-theme .ec-session-pnl {
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
+.ec-console-theme .ec-session-trades {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-block-size: 380px;
+  overflow-y: auto;
+}
+
+.ec-console-theme .ec-trade-row {
+  background: var(--console-input-bg, #0c0717);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.14));
+  border-radius: 9px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ec-console-theme .ec-trade-row:hover {
+  border-color: rgba(212, 175, 55, 0.42);
+  background: rgba(23, 15, 40, 0.9);
+}
+
+.ec-console-theme .ec-trade-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-trade-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-trade-symbol {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--console-text-primary, #f6f4fb);
+}
+
+.ec-console-theme .ec-trade-id-btn {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--console-surface-2, #170f28);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.2));
+  color: var(--console-text-secondary, #c4bbd9);
+  cursor: pointer;
+}
+
+.ec-console-theme .ec-trade-id-btn:hover {
+  border-color: var(--vault-purple-border, rgba(179, 136, 255, 0.45));
+  color: #e4d4ff;
+}
+
+.ec-console-theme .ec-levels-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--console-surface-1, #110a1e);
+  border: 1px solid var(--console-border, rgba(180, 150, 235, 0.1));
+}
+
+.ec-console-theme .ec-level-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.ec-console-theme .ec-level-key {
+  font-family: var(--font-body, 'Barlow', system-ui, sans-serif);
+  font-size: 0.64rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-level-val {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--console-text-primary, #f6f4fb);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ec-console-theme .ec-trade-pnl-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+}
+
+.ec-console-theme .ec-trade-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--console-text-muted, #988eb5);
+}
+
+.ec-console-theme .ec-trade-meta-left strong {
+  color: var(--console-text-primary, #f6f4fb);
+}
+
+.ec-console-theme .ec-trade-pnl-val {
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.ec-console-theme .ec-scaleout-note {
+  font-size: 0.7rem;
+  color: #d8c2ff;
+  background: rgba(179, 136, 255, 0.08);
+  border: 1px solid rgba(179, 136, 255, 0.22);
+  padding: 4px 8px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.ec-console-theme .ec-trade-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--console-border, rgba(180, 150, 235, 0.1));
+  font-size: 0.72rem;
+  color: var(--console-text-muted, #988eb5);
+}
+
+/* Console Theme Responsive Breakpoints */
+@media (max-width: 1120px) {
+  .ec-console-theme .ec-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ec-console-theme .ec-monthly-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .ec-console-theme .ec-sessions-grid {
+    grid-template-columns: 1fr;
+  }
+  .ec-console-theme .ec-lane-group-end {
+    margin-inline-start: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .ec-console-theme .ec-calendar-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .ec-console-theme .ec-week-col {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ec-console-theme .ec-kpi-strip {
+    grid-template-columns: 1fr;
+  }
+  .ec-console-theme .ec-monthly-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ec-console-theme .ec-levels-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ec-console-theme .calendar-day-cell {
+    min-block-size: 64px;
+    padding: 5px;
   }
 }
 

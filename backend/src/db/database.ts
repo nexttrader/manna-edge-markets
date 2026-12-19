@@ -30,7 +30,13 @@ export function getPgPool(): Pool {
         let connectionString = process.env.DATABASE_URL || '';
         pgPool = new Pool({
             connectionString,
-            ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false }
+            ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false },
+            max: 15,
+            idleTimeoutMillis: 30000,
+            connectionTimeoutMillis: 10000
+        });
+        pgPool.on('error', (err) => {
+            console.error('PG pool idle client error:', err.message);
         });
     }
     return pgPool;
@@ -522,6 +528,34 @@ export async function initializeDatabase(): Promise<void> {
                         created_at TEXT NOT NULL
                     );
 
+                    CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_desc ON admin_audit_logs(created_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_notifications_created_desc ON notifications(created_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_user_group_mappings_group_id ON user_group_mappings(group_id);
+                    CREATE INDEX IF NOT EXISTS idx_user_tag_mappings_tag_id ON user_tag_mappings(tag_id);
+                    CREATE INDEX IF NOT EXISTS idx_user_profiles_status ON user_profiles(status);
+                    CREATE INDEX IF NOT EXISTS idx_coupons_created_desc ON coupons(created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS system_uptime_daily (
+                        day_utc TEXT PRIMARY KEY,
+                        scheduled_runs INTEGER DEFAULT 0,
+                        manual_runs INTEGER DEFAULT 0,
+                        committed_runs INTEGER DEFAULT 0,
+                        failed_runs INTEGER DEFAULT 0,
+                        dry_run_runs INTEGER DEFAULT 0,
+                        setups_created INTEGER DEFAULT 0,
+                        setups_invalidated INTEGER DEFAULT 0,
+                        setups_preserved INTEGER DEFAULT 0,
+                        health_checks_total INTEGER DEFAULT 0,
+                        health_checks_healthy INTEGER DEFAULT 0,
+                        health_checks_warning INTEGER DEFAULT 0,
+                        health_checks_critical INTEGER DEFAULT 0,
+                        cb_trips INTEGER DEFAULT 0,
+                        avg_db_latency_ms REAL DEFAULT 0,
+                        avg_feed_latency_ms REAL DEFAULT 0,
+                        last_error_detail TEXT,
+                        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                    );
+
                     CREATE TABLE IF NOT EXISTS support_tickets (
                         id TEXT PRIMARY KEY,
                         created_at TEXT NOT NULL,
@@ -770,6 +804,37 @@ export async function initializeDatabase(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_edge_setups_superseded_state ON edge_setups(superseded, signal_state);
         CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_state_created_desc ON forex_edge_setups(signal_state, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_forex_edge_setups_superseded_state ON forex_edge_setups(superseded, signal_state);
+        CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_desc ON admin_audit_logs(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_notifications_created_desc ON notifications(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_user_group_mappings_group_id ON user_group_mappings(group_id);
+        CREATE INDEX IF NOT EXISTS idx_user_tag_mappings_tag_id ON user_tag_mappings(tag_id);
+        CREATE INDEX IF NOT EXISTS idx_user_profiles_status ON user_profiles(status);
+        CREATE INDEX IF NOT EXISTS idx_coupons_created_desc ON coupons(created_at DESC);
+      `);
+    } catch {}
+
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS system_uptime_daily (
+          day_utc TEXT PRIMARY KEY,
+          scheduled_runs INTEGER DEFAULT 0,
+          manual_runs INTEGER DEFAULT 0,
+          committed_runs INTEGER DEFAULT 0,
+          failed_runs INTEGER DEFAULT 0,
+          dry_run_runs INTEGER DEFAULT 0,
+          setups_created INTEGER DEFAULT 0,
+          setups_invalidated INTEGER DEFAULT 0,
+          setups_preserved INTEGER DEFAULT 0,
+          health_checks_total INTEGER DEFAULT 0,
+          health_checks_healthy INTEGER DEFAULT 0,
+          health_checks_warning INTEGER DEFAULT 0,
+          health_checks_critical INTEGER DEFAULT 0,
+          cb_trips INTEGER DEFAULT 0,
+          avg_db_latency_ms REAL DEFAULT 0,
+          avg_feed_latency_ms REAL DEFAULT 0,
+          last_error_detail TEXT,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
       `);
     } catch {}
 

@@ -3,7 +3,7 @@ import * as queries from '../db/queries';
 import { queryDb } from '../db/database';
 import { getCurrentKillzone, getNextKillzoneBoundary, isTradingSessionActive } from '../scheduler/killzone-mapper';
 import { earlyScanService } from '../scheduler/early-scan-service';
-import { getLiveCurrentPrice, getLiveCandles, getLiveQuoteDetails, getFastCachedQuoteDetails, prefetchLiveQuotes, warmChartCandles } from '../discovery/yahoo-provider';
+import { getLiveCurrentPriceSWR, getLiveCandles, getLiveQuoteDetails, getFastCachedQuoteDetails, prefetchLiveQuotes, prefetchLiveQuotesSWR, warmChartCandles } from '../discovery/yahoo-provider';
 import { calculateAssetMatrix } from '../analytics/decision-matrix';
 import { outcomeDetector } from '../outcomes/outcome-detector';
 import { getIBKRGatewayStatus, getInMemoryIbkrPriceInfo } from '../discovery/ib-provider';
@@ -14,7 +14,7 @@ import {
   getDynamicSessionStatusSync,
   refreshDynamicPerformanceTracker
 } from '../analytics/dynamic-performance-tracker';
-import { buildEdgeFinderSnapshot, findEdgeFinderScorecard } from '../edge-finder/edge-finder-service';
+import { getCachedEdgeFinderSnapshotSync, findEdgeFinderScorecard } from '../edge-finder/edge-finder-service';
 import { computeSignalCardConfluence } from '../edge-finder/confluence-analytics';
 
 const router = express.Router();
@@ -80,169 +80,136 @@ router.get('/system/maintenance', async (_req: Request, res: Response) => {
   }
 });
 
-router.get('/accelerate/active-setups', async (req: Request, res: Response) => {
-  try {
-    const role = (req.query.role as string) || 'trader';
-    const email = (req.query.email as string) || (req.query.userEmail as string) || '';
+const ACTIVE_SETUPS_CACHE_TTL_MS = 3_000;
+const activeSetupsCache = new Map<string, { ts: number; setups: any[] }>();
+const activeSetupsInFlight = new Map<string, Promise<any[]>>();
 
-    if (!email) {
-      return res.status(401).json({ success: false, error: 'Authentication required. Please sign in to view live signals.', setups: [] });
+async function assembleActiveSetups(
+  role: string,
+  email: string,
+  market: string,
+  assetVisibility: string
+): Promise<any[]> {
+  // getAllActiveSetups / getActiveSetups already exclude setups that have a matching outcome
+  const [initialRawSetups, hiddenIds, disabledAssets] = await Promise.all([
+    market === 'all' ? queries.getAllActiveSetups() : queries.getActiveSetups(market),
+    queries.getHiddenStrategyIdsForRole(role, email),
+    queries.getDisabledDisplayAssets()
+  ]);
+
+  let rawSetups = initialRawSetups;
+  if (role === 'super_admin') {
+    if (assetVisibility === 'displayed_only') {
+      rawSetups = rawSetups.filter(s => !disabledAssets.includes(s.instrument));
+    } else if (assetVisibility === 'hidden_only') {
+      rawSetups = rawSetups.filter(s => disabledAssets.includes(s.instrument));
     }
+  } else {
+    rawSetups = rawSetups.filter(s => isStrategyVisible(s.strategy_id, hiddenIds) && !disabledAssets.includes(s.instrument));
+  }
 
-    if (role !== 'admin' && role !== 'super_admin') {
-      const userProfile = await findUserByEmail(email);
-      if (userProfile) {
-        const isTrialExpired = userProfile.isTrial && (
-          userProfile.trialExpired || 
-          (userProfile.trialExpiresAt && new Date(userProfile.trialExpiresAt).getTime() <= Date.now())
-        );
-        if (userProfile.status === 'expired' || isTrialExpired) {
-          return res.status(403).json({
-            success: false,
-            trialExpired: true,
-            error: 'Your 14-day free trial has concluded. Please fill out an access request to continue.',
-            setups: []
-          });
-        }
-      }
-    }
+  const uniqueInstruments = Array.from(new Set(rawSetups.map((s: any) => s.instrument).filter(Boolean)));
+  const uniqueStrategies = Array.from(new Set(rawSetups.map((s: any) => s.strategy_id || 'sentinel_v2')));
+  const halvedFloorMap = new Map<string, boolean>();
 
-    const maintenance = await queries.getMaintenanceState();
-    if (maintenance.enabled && role !== 'admin' && role !== 'super_admin') {
-      return res.json({
-        success: true,
-        maintenanceMode: true,
-        maintenanceMessage: maintenance.message,
-        estimatedReturnTime: maintenance.estimatedReturnTime,
-        setups: []
-      });
-    }
-
-    outcomeDetector.triggerBackgroundEvaluation();
-    const market = (req.query.market as string) || 'all';
-    // getAllActiveSetups / getActiveSetups already exclude setups that have a matching outcome
-    const [initialRawSetups, hiddenIds, disabledAssets] = await Promise.all([
-      market === 'all' ? queries.getAllActiveSetups() : queries.getActiveSetups(market),
-      queries.getHiddenStrategyIdsForRole(role, email),
-      queries.getDisabledDisplayAssets()
-    ]);
-
-    const assetVisibility = (req.query.asset_visibility || req.query.asset_filter || 'all').toString();
-
-    let rawSetups = initialRawSetups;
-    if (role === 'super_admin') {
-      if (assetVisibility === 'displayed_only') {
-        rawSetups = rawSetups.filter(s => !disabledAssets.includes(s.instrument));
-      } else if (assetVisibility === 'hidden_only') {
-        rawSetups = rawSetups.filter(s => disabledAssets.includes(s.instrument));
-      }
-    } else {
-      rawSetups = rawSetups.filter(s => isStrategyVisible(s.strategy_id, hiddenIds) && !disabledAssets.includes(s.instrument));
-    }
-
-    const uniqueInstruments = Array.from(new Set(rawSetups.map((s: any) => s.instrument).filter(Boolean)));
-    const uniqueStrategies = Array.from(new Set(rawSetups.map((s: any) => s.strategy_id || 'sentinel_v2')));
-    const halvedFloorMap = new Map<string, boolean>();
-
-    const [, ibkrMap] = await Promise.all([
-      prefetchLiveQuotes(uniqueInstruments),
-      prefetchIbkrPriceInfoMap(uniqueInstruments),
-      Promise.all(
-        uniqueStrategies.map(async (stratId) => {
-          halvedFloorMap.set(stratId, await queries.isHalvedFloorTp1BeEnabled(stratId));
-        })
-      )
-    ]);
-
-    const enrichedSetups = await Promise.all(
-      rawSetups.map(async (setup: any) => {
-        const isAssetDisplayEnabled = !disabledAssets.includes(setup.instrument);
-        const currentPrice = await getLiveCurrentPrice(setup.instrument);
-        const { ibkrPrice, isIbkrFresh } = ibkrMap.get(setup.instrument) || { ibkrPrice: null, isIbkrFresh: false };
-        const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
-        let initialStop = setup.initial_stop;
-
-        // If initial_stop is missing or equal to entry (e.g. when stop moved to BE), infer original risk from TP1 / R1
-        if (!initialStop || Math.abs(entryPrice - initialStop) < 0.000001) {
-          const tpDist = Math.abs((setup.tp1 || 0) - entryPrice);
-          const inferredRisk = (setup.r_multiple_1 && setup.r_multiple_1 > 0) ? (tpDist / setup.r_multiple_1) : (tpDist / 2.0);
-          initialStop = setup.bias === 'long' ? (entryPrice - inferredRisk) : (entryPrice + inferredRisk);
-        }
-
-        const risk = Math.abs(entryPrice - initialStop);
-        let unrealizedR: number | undefined = undefined;
-        let unrealizedPL: number | undefined = undefined;
-        let distanceToEntryR: number | undefined = undefined;
-
-        if (risk > 0) {
-          if (currentPrice >= setup.entry_zone_low && currentPrice <= setup.entry_zone_high) {
-            distanceToEntryR = 0;
-          } else {
-            const distPrice = Math.abs(currentPrice - entryPrice);
-            distanceToEntryR = Number((distPrice / risk).toFixed(2));
-          }
-        }
-
-        if (setup.signal_state === 'active') {
-          const isLong = setup.bias === 'long';
-          const diff = isLong ? (currentPrice - entryPrice) : (entryPrice - currentPrice);
-
-          unrealizedPL = Number(diff.toFixed(5));
-          if (risk > 0) {
-            unrealizedR = Number((diff / risk).toFixed(2));
-          }
-        }
-
-        const stratKey = setup.strategy_id || 'sentinel_v2';
-        const isTp1BeOnly = halvedFloorMap.get(stratKey) ?? false;
-        const beThreshold = setup.strategy_id === 'sentinel_v2' ? 1.5 : 1.0;
-        const isEarlyBeEligible = !isTp1BeOnly && (unrealizedR !== undefined && unrealizedR >= beThreshold);
-
-        const isBreakeven = Boolean(
-          setup.is_breakeven === 1 ||
-          setup.is_breakeven === true ||
-          setup.invalidation_reason === 'tp1_hit' ||
-          isEarlyBeEligible
-        );
-
-        if (isBreakeven && !setup.is_breakeven && setup.signal_state === 'active') {
-          setup.is_breakeven = 1;
-          if (!setup.initial_stop) {
-            setup.initial_stop = setup.stop;
-          }
-          setup.stop = entryPrice;
-          const tbl = (setup.market || '').toLowerCase() === 'forex' ? 'forex_edge_setups' : 'edge_setups';
-          queryDb(`UPDATE ${tbl} SET is_breakeven = 1, stop = ?, initial_stop = COALESCE(initial_stop, ?) WHERE id = ?`, [entryPrice, setup.stop, setup.id]).catch(() => {});
-        }
-
-        return {
-          ...setup,
-          current_price: currentPrice,
-          ibkr_price: ibkrPrice,
-          is_ibkr_fresh: isIbkrFresh,
-          unrealized_pl: unrealizedPL,
-          unrealizedR: unrealizedR,
-          distance_to_entry_r: distanceToEntryR,
-          is_breakeven: isBreakeven ? 1 : 0,
-          halved_floor_tp1_be: isTp1BeOnly ? 1 : 0,
-          asset_display_enabled: isAssetDisplayEnabled
-        };
+  const [, ibkrMap] = await Promise.all([
+    prefetchLiveQuotesSWR(uniqueInstruments, 1200),
+    prefetchIbkrPriceInfoMap(uniqueInstruments),
+    Promise.all(
+      uniqueStrategies.map(async (stratId) => {
+        halvedFloorMap.set(stratId, await queries.isHalvedFloorTp1BeEnabled(stratId));
       })
+    )
+  ]);
+
+  const enrichedSetups = rawSetups.map((setup: any) => {
+    const isAssetDisplayEnabled = !disabledAssets.includes(setup.instrument);
+    const { ibkrPrice, isIbkrFresh } = ibkrMap.get(setup.instrument) || { ibkrPrice: null, isIbkrFresh: false };
+    const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
+    const fallbackPrice = (isIbkrFresh && ibkrPrice && ibkrPrice > 0) ? ibkrPrice : (entryPrice || 0);
+    const currentPrice = getLiveCurrentPriceSWR(setup.instrument, fallbackPrice);
+    let initialStop = setup.initial_stop;
+
+    // If initial_stop is missing or equal to entry (e.g. when stop moved to BE), infer original risk from TP1 / R1
+    if (!initialStop || Math.abs(entryPrice - initialStop) < 0.000001) {
+      const tpDist = Math.abs((setup.tp1 || 0) - entryPrice);
+      const inferredRisk = (setup.r_multiple_1 && setup.r_multiple_1 > 0) ? (tpDist / setup.r_multiple_1) : (tpDist / 2.0);
+      initialStop = setup.bias === 'long' ? (entryPrice - inferredRisk) : (entryPrice + inferredRisk);
+    }
+
+    const risk = Math.abs(entryPrice - initialStop);
+    let unrealizedR: number | undefined = undefined;
+    let unrealizedPL: number | undefined = undefined;
+    let distanceToEntryR: number | undefined = undefined;
+
+    if (risk > 0) {
+      if (currentPrice >= setup.entry_zone_low && currentPrice <= setup.entry_zone_high) {
+        distanceToEntryR = 0;
+      } else {
+        const distPrice = Math.abs(currentPrice - entryPrice);
+        distanceToEntryR = Number((distPrice / risk).toFixed(2));
+      }
+    }
+
+    if (setup.signal_state === 'active') {
+      const isLong = setup.bias === 'long';
+      const diff = isLong ? (currentPrice - entryPrice) : (entryPrice - currentPrice);
+
+      unrealizedPL = Number(diff.toFixed(5));
+      if (risk > 0) {
+        unrealizedR = Number((diff / risk).toFixed(2));
+      }
+    }
+
+    const stratKey = setup.strategy_id || 'sentinel_v2';
+    const isTp1BeOnly = halvedFloorMap.get(stratKey) ?? false;
+    const beThreshold = setup.strategy_id === 'sentinel_v2' ? 1.5 : 1.0;
+    const isEarlyBeEligible = !isTp1BeOnly && (unrealizedR !== undefined && unrealizedR >= beThreshold);
+
+    const isBreakeven = Boolean(
+      setup.is_breakeven === 1 ||
+      setup.is_breakeven === true ||
+      setup.invalidation_reason === 'tp1_hit' ||
+      isEarlyBeEligible
     );
 
-    const finalSetups = enrichedSetups
-      .filter((s: any) => {
-        const targetR1 = s.r_multiple_1 || 2.0;
-        if (s.unrealizedR !== undefined) {
-          if (s.unrealizedR >= targetR1 || s.unrealizedR <= -1.0) {
-            return false; // Exclude cards that reached 2R (TP1) or -1R (SL)
-          }
+    if (isBreakeven && !setup.is_breakeven && setup.signal_state === 'active') {
+      setup.is_breakeven = 1;
+      if (!setup.initial_stop) {
+        setup.initial_stop = setup.stop;
+      }
+      setup.stop = entryPrice;
+      const tbl = (setup.market || '').toLowerCase() === 'forex' ? 'forex_edge_setups' : 'edge_setups';
+      queryDb(`UPDATE ${tbl} SET is_breakeven = 1, stop = ?, initial_stop = COALESCE(initial_stop, ?) WHERE id = ?`, [entryPrice, setup.stop, setup.id]).catch(() => {});
+    }
+
+    return {
+      ...setup,
+      current_price: currentPrice,
+      ibkr_price: ibkrPrice,
+      is_ibkr_fresh: isIbkrFresh,
+      unrealized_pl: unrealizedPL,
+      unrealizedR: unrealizedR,
+      distance_to_entry_r: distanceToEntryR,
+      is_breakeven: isBreakeven ? 1 : 0,
+      halved_floor_tp1_be: isTp1BeOnly ? 1 : 0,
+      asset_display_enabled: isAssetDisplayEnabled
+    };
+  });
+
+  const finalSetups = enrichedSetups
+    .filter((s: any) => {
+      const targetR1 = s.r_multiple_1 || 2.0;
+      if (s.unrealizedR !== undefined) {
+        if (s.unrealizedR >= targetR1 || s.unrealizedR <= -1.0) {
+          return false; // Exclude cards that reached 2R (TP1) or -1R (SL)
         }
-        return true;
-      })
-      .map((setup: any) => {
-        let metaObj: any = {};
-        try { metaObj = typeof setup.metadata === 'string' ? JSON.parse(setup.metadata) : (setup.metadata || {}); } catch {}
+      }
+      return true;
+    })
+    .map((setup: any) => {
+      let metaObj: any = {};
+      try { metaObj = typeof setup.metadata === 'string' ? JSON.parse(setup.metadata) : (setup.metadata || {}); } catch {}
 
       const oppSetup = enrichedSetups.find((other: any) => {
         if (other.id === setup.id) return false;
@@ -302,48 +269,143 @@ router.get('/accelerate/active-setups', async (req: Request, res: Response) => {
       };
     });
 
-    const edgeSnapshot =
-      process.env.NODE_ENV !== 'test'
-        ? await buildEdgeFinderSnapshot(false).catch(() => null)
-        : null;
-    const edgeScorecards = edgeSnapshot?.scorecards || [];
+  const edgeSnapshot =
+    process.env.NODE_ENV !== 'test'
+      ? getCachedEdgeFinderSnapshotSync()
+      : null;
+  const edgeScorecards = edgeSnapshot?.scorecards || [];
 
-    const filteredActiveSetups = finalSetups.filter((setup: any) => {
-      // Never serve COUNTER_MACRO_BIAS trades on live Signal Cards (they remain tracked in DB & analytics)
-      if (edgeScorecards.length > 0 && setup.instrument && setup.bias) {
-        const sc = findEdgeFinderScorecard(setup.instrument, edgeScorecards);
-        if (sc) {
-          const conf = computeSignalCardConfluence(setup.bias, sc);
-          if (conf.categoryKey === 'COUNTER_MACRO_BIAS') {
-            return false;
-          }
+  const filteredActiveSetups = finalSetups.filter((setup: any) => {
+    // Never serve COUNTER_MACRO_BIAS trades on live Signal Cards (they remain tracked in DB & analytics)
+    if (edgeScorecards.length > 0 && setup.instrument && setup.bias) {
+      const sc = findEdgeFinderScorecard(setup.instrument, edgeScorecards);
+      if (sc) {
+        const conf = computeSignalCardConfluence(setup.bias, sc);
+        if (conf.categoryKey === 'COUNTER_MACRO_BIAS') {
+          return false;
         }
       }
+    }
 
-      if (setup.signal_state !== 'active' || !setup.current_price || !setup.stop) return true;
-      const isLong = (setup.bias || 'long').toLowerCase() === 'long';
-      const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
-      const initialStop = setup.initial_stop || setup.stop;
-      const risk = Math.abs(entryPrice - initialStop);
-      const tp2 = setup.tp2 || (isLong ? (entryPrice + risk * 3.0) : (entryPrice - risk * 3.0));
+    if (setup.signal_state !== 'active' || !setup.current_price || !setup.stop) return true;
+    const isLong = (setup.bias || 'long').toLowerCase() === 'long';
+    const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
+    const initialStop = setup.initial_stop || setup.stop;
+    const risk = Math.abs(entryPrice - initialStop);
+    const tp2 = setup.tp2 || (isLong ? (entryPrice + risk * 3.0) : (entryPrice - risk * 3.0));
 
-      if (isLong) {
-        if (setup.current_price >= tp2) return false;
-        if (setup.is_breakeven && setup.current_price <= setup.stop) return false;
-        if (setup.current_price <= initialStop) return false;
-      } else {
-        if (setup.current_price <= tp2) return false;
-        if (setup.is_breakeven && setup.current_price >= setup.stop) return false;
-        if (setup.current_price >= initialStop) return false;
+    if (isLong) {
+      if (setup.current_price >= tp2) return false;
+      if (setup.is_breakeven && setup.current_price <= setup.stop) return false;
+      if (setup.current_price <= initialStop) return false;
+    } else {
+      if (setup.current_price <= tp2) return false;
+      if (setup.is_breakeven && setup.current_price >= setup.stop) return false;
+      if (setup.current_price >= initialStop) return false;
+    }
+    return true;
+  });
+
+  return filteredActiveSetups.sort((a: any, b: any) => (b.conviction_score || 0) - (a.conviction_score || 0));
+}
+
+function getAssembledActiveSetupsCached(
+  cacheKey: string,
+  role: string,
+  email: string,
+  market: string,
+  assetVisibility: string
+): Promise<any[]> {
+  const useCache = process.env.NODE_ENV !== 'test';
+  if (useCache) {
+    const cached = activeSetupsCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < ACTIVE_SETUPS_CACHE_TTL_MS) {
+      return Promise.resolve(cached.setups);
+    }
+    const inFlight = activeSetupsInFlight.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+  }
+
+  const promise = assembleActiveSetups(role, email, market, assetVisibility)
+    .then((setups) => {
+      if (useCache) {
+        if (activeSetupsCache.size > 100) {
+          const cutoff = Date.now() - ACTIVE_SETUPS_CACHE_TTL_MS;
+          for (const [k, v] of activeSetupsCache.entries()) {
+            if (v.ts < cutoff) activeSetupsCache.delete(k);
+          }
+        }
+        activeSetupsCache.set(cacheKey, { ts: Date.now(), setups });
       }
-      return true;
+      return setups;
+    })
+    .finally(() => {
+      if (activeSetupsInFlight.get(cacheKey) === promise) {
+        activeSetupsInFlight.delete(cacheKey);
+      }
     });
 
+  if (useCache) {
+    activeSetupsInFlight.set(cacheKey, promise);
+  }
+  return promise;
+}
+
+router.get('/accelerate/active-setups', async (req: Request, res: Response) => {
+  try {
+    const role = (req.query.role as string) || 'trader';
+    const email = (req.query.email as string) || (req.query.userEmail as string) || '';
+
+    if (!email) {
+      return res.status(401).json({ success: false, error: 'Authentication required. Please sign in to view live signals.', setups: [] });
+    }
+
+    const market = (req.query.market as string) || 'all';
+    const assetVisibility = (req.query.asset_visibility || req.query.asset_filter || 'all').toString();
+    const cacheKey = role === 'admin'
+      ? `${role}:${email.trim().toLowerCase()}:${market}:${assetVisibility}`
+      : `${role}:${market}:${assetVisibility}`;
+    const needsUserCheck = role !== 'admin' && role !== 'super_admin';
+
+    const [userProfile, maintenance, sortedSetups] = await Promise.all([
+      needsUserCheck ? findUserByEmail(email) : Promise.resolve(null),
+      queries.getMaintenanceState(),
+      getAssembledActiveSetupsCached(cacheKey, role, email, market, assetVisibility)
+    ]);
+
+    if (needsUserCheck && userProfile) {
+      const isTrialExpired = userProfile.isTrial && (
+        userProfile.trialExpired || 
+        (userProfile.trialExpiresAt && new Date(userProfile.trialExpiresAt).getTime() <= Date.now())
+      );
+      if (userProfile.status === 'expired' || isTrialExpired) {
+        return res.status(403).json({
+          success: false,
+          trialExpired: true,
+          error: 'Your 14-day free trial has concluded. Please fill out an access request to continue.',
+          setups: []
+        });
+      }
+    }
+
+    if (maintenance.enabled && needsUserCheck) {
+      return res.json({
+        success: true,
+        maintenanceMode: true,
+        maintenanceMessage: maintenance.message,
+        estimatedReturnTime: maintenance.estimatedReturnTime,
+        setups: []
+      });
+    }
+
+    outcomeDetector.triggerBackgroundEvaluation();
     const kz = getCurrentKillzone(new Date());
     
     res.json({
-      setups: filteredActiveSetups.sort((a: any, b: any) => (b.conviction_score || 0) - (a.conviction_score || 0)),
-      count: filteredActiveSetups.length,
+      setups: sortedSetups,
+      count: sortedSetups.length,
       killzone: kz?.killzone || 'unknown',
       timestamp: new Date().toISOString()
     });
@@ -403,39 +465,38 @@ router.get('/accelerate/runner-setups', async (req: Request, res: Response) => {
 
     const uniqueInstruments = Array.from(new Set(rawSetups.map((s: any) => s.instrument).filter(Boolean)));
     const [, ibkrMap] = await Promise.all([
-      prefetchLiveQuotes(uniqueInstruments),
+      prefetchLiveQuotesSWR(uniqueInstruments, 1200),
       prefetchIbkrPriceInfoMap(uniqueInstruments)
     ]);
 
-    const enrichedSetups = await Promise.all(
-      rawSetups.map(async (setup: any) => {
-        const currentPrice = await getLiveCurrentPrice(setup.instrument);
-        const { ibkrPrice, isIbkrFresh } = ibkrMap.get(setup.instrument) || { ibkrPrice: null, isIbkrFresh: false };
-        const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
-        let initialStop = setup.initial_stop || setup.stop;
-        const risk = Math.abs(entryPrice - initialStop);
+    const enrichedSetups = rawSetups.map((setup: any) => {
+      const { ibkrPrice, isIbkrFresh } = ibkrMap.get(setup.instrument) || { ibkrPrice: null, isIbkrFresh: false };
+      const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
+      const fallbackPrice = (isIbkrFresh && ibkrPrice && ibkrPrice > 0) ? ibkrPrice : (entryPrice || 0);
+      const currentPrice = getLiveCurrentPriceSWR(setup.instrument, fallbackPrice);
+      let initialStop = setup.initial_stop || setup.stop;
+      const risk = Math.abs(entryPrice - initialStop);
 
-        const isLong = setup.bias === 'long';
-        const diff = isLong ? (currentPrice - entryPrice) : (entryPrice - currentPrice);
-        const unrealizedPL = Number(diff.toFixed(5));
-        const unrealizedR = risk > 0 ? Number((diff / risk).toFixed(2)) : 2.0;
+      const isLong = setup.bias === 'long';
+      const diff = isLong ? (currentPrice - entryPrice) : (entryPrice - currentPrice);
+      const unrealizedPL = Number(diff.toFixed(5));
+      const unrealizedR = risk > 0 ? Number((diff / risk).toFixed(2)) : 2.0;
 
-        const decimals = setup.market === 'forex' ? 5 : 2;
-        const tp2 = setup.tp2 || Number((isLong ? (entryPrice + risk * 3.0) : (entryPrice - risk * 3.0)).toFixed(decimals));
+      const decimals = setup.market === 'forex' ? 5 : 2;
+      const tp2 = setup.tp2 || Number((isLong ? (entryPrice + risk * 3.0) : (entryPrice - risk * 3.0)).toFixed(decimals));
 
-        return {
-          ...setup,
-          tp2,
-          current_price: currentPrice,
-          ibkr_price: ibkrPrice,
-          is_ibkr_fresh: isIbkrFresh,
-          unrealized_pl: unrealizedPL,
-          unrealizedR: unrealizedR,
-          is_breakeven: 1,
-          asset_display_enabled: !disabledAssets.includes(setup.instrument)
-        };
-      })
-    );
+      return {
+        ...setup,
+        tp2,
+        current_price: currentPrice,
+        ibkr_price: ibkrPrice,
+        is_ibkr_fresh: isIbkrFresh,
+        unrealized_pl: unrealizedPL,
+        unrealizedR: unrealizedR,
+        is_breakeven: 1,
+        asset_display_enabled: !disabledAssets.includes(setup.instrument)
+      };
+    });
 
     res.json({
       setups: enrichedSetups,
@@ -643,26 +704,26 @@ router.get('/accelerate/decision-matrix', async (req: Request, res: Response) =>
 
     const uniqueInstruments = Array.from(new Set(rawSetups.map((s: any) => s.instrument).filter(Boolean)));
     const [, ibkrMap] = await Promise.all([
-      prefetchLiveQuotes(uniqueInstruments),
+      prefetchLiveQuotesSWR(uniqueInstruments, 1200),
       prefetchIbkrPriceInfoMap(uniqueInstruments)
     ]);
 
     const priceMap: Record<string, number> = {};
-    const enrichedSetups = await Promise.all(
-      rawSetups.map(async (setup: any) => {
-        const currentPrice = await getLiveCurrentPrice(setup.instrument);
-        const { ibkrPrice, isIbkrFresh } = ibkrMap.get(setup.instrument) || { ibkrPrice: null, isIbkrFresh: false };
-        if (currentPrice) {
-          priceMap[setup.instrument] = currentPrice;
-        }
-        return {
-          ...setup,
-          current_price: currentPrice,
-          ibkr_price: ibkrPrice,
-          is_ibkr_fresh: isIbkrFresh
-        };
-      })
-    );
+    const enrichedSetups = rawSetups.map((setup: any) => {
+      const { ibkrPrice, isIbkrFresh } = ibkrMap.get(setup.instrument) || { ibkrPrice: null, isIbkrFresh: false };
+      const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;
+      const fallbackPrice = (isIbkrFresh && ibkrPrice && ibkrPrice > 0) ? ibkrPrice : (entryPrice || 0);
+      const currentPrice = getLiveCurrentPriceSWR(setup.instrument, fallbackPrice);
+      if (currentPrice) {
+        priceMap[setup.instrument] = currentPrice;
+      }
+      return {
+        ...setup,
+        current_price: currentPrice,
+        ibkr_price: ibkrPrice,
+        is_ibkr_fresh: isIbkrFresh
+      };
+    });
 
     const matrixItems = calculateAssetMatrix(enrichedSetups, priceMap);
     const topFocus = matrixItems.length > 0 ? matrixItems[0] : null;
@@ -758,6 +819,19 @@ router.get('/scan-status', async (_req: Request, res: Response) => {
 
 router.get('/record-wall', async (req: Request, res: Response) => {
   try {
+    const summaryOnly = req.query.summaryOnly === '1' || req.query.summaryOnly === 'true';
+    if (summaryOnly) {
+      const { getPublicRecordWallSummary } = await import('../analytics/daily-ledger-service');
+      const summary = await getPublicRecordWallSummary();
+      return res.json({
+        success: true,
+        isAvailable: Boolean(summary.enabled && summary.publishedDayCount > 0),
+        enabled: summary.enabled,
+        publishedDayCount: summary.publishedDayCount,
+        availableDays: summary.availableDays,
+      });
+    }
+
     const { getPublicRecordWall } = await import('../analytics/daily-ledger-service');
     const day = req.query.day ? String(req.query.day) : undefined;
     const market = (req.query.market ? String(req.query.market) : 'all') as 'all' | 'futures' | 'forex';

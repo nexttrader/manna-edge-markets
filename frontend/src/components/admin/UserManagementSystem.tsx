@@ -147,7 +147,26 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const [notifications, setNotifications] = useState<NotificationLog[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [warningMsg, setWarningMsg] = useState<string>('');
   const [successMsg, setSuccessMsg] = useState<string>('');
+  const [loadedTabs, setLoadedTabs] = useState<{
+    coupons: boolean;
+    auditLogs: boolean;
+    notifications: boolean;
+  }>({
+    coupons: false,
+    auditLogs: false,
+    notifications: false
+  });
+  const [tabLoading, setTabLoading] = useState<{
+    coupons: boolean;
+    auditLogs: boolean;
+    notifications: boolean;
+  }>({
+    coupons: false,
+    auditLogs: false,
+    notifications: false
+  });
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -229,10 +248,62 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const [autoResumeDate, setAutoResumeDate] = useState<string>('');
   const [applyCouponCode, setApplyCouponCode] = useState<string>('');
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
+  const adminAuthHeaders: Record<string, string> = {
     'x-admin-email': adminEmail,
     'x-admin-role': isSuperAdmin ? 'super_admin' : adminRole
+  };
+
+  const jsonApiHeaders: Record<string, string> = {
+    ...adminAuthHeaders,
+    'Content-Type': 'application/json'
+  };
+
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+  const fetchJsonWithRetry = async <T = any>(
+    url: string,
+    options: RequestInit = {},
+    retries = 1
+  ): Promise<T> => {
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch(url, options);
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+          await sleep(800);
+          continue;
+        }
+        const contentType = res.headers.get('content-type') || '';
+        const isJson = contentType.includes('application/json');
+        if (!res.ok) {
+          let serverMessage = `Request failed (${res.status})`;
+          if (isJson) {
+            try {
+              const errBody = await res.json();
+              serverMessage = errBody?.error || errBody?.message || serverMessage;
+            } catch {
+              // Keep HTTP status fallback
+            }
+          }
+          throw new Error(serverMessage);
+        }
+        if (!isJson) {
+          throw new Error(`Unexpected response format (${res.status})`);
+        }
+        return (await res.json()) as T;
+      } catch (err: any) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        const isTransientNetworkError =
+          err instanceof TypeError ||
+          /failed to fetch|networkerror|load failed/i.test(lastError.message);
+        if (isTransientNetworkError && attempt < retries) {
+          await sleep(800);
+          continue;
+        }
+        throw lastError;
+      }
+    }
+    throw lastError || new Error('Request failed');
   };
 
   // Close open modals on Escape
@@ -259,43 +330,184 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showAddUserModal, showCouponModal, showTagModal, showGroupModal, showBroadcastModal, showExportModal]);
 
-  // Fetch Data on Load
-  const fetchAllData = async () => {
+  // Targeted Slice Fetchers (reduces egress & avoids full 6-endpoint reloads)
+  const fetchUsersSlice = async (): Promise<boolean> => {
+    try {
+      const uData = await fetchJsonWithRetry<{ users?: UserProfile[] }>(
+        `${API_BASE}/api/admin/system/users`,
+        { headers: adminAuthHeaders }
+      );
+      if (Array.isArray(uData.users)) {
+        setUsers(uData.users);
+        setSelectedUser(prev =>
+          prev ? uData.users!.find(u => u.id === prev.id) || prev : null
+        );
+      }
+      return true;
+    } catch (err: any) {
+      setErrorMsg('Failed to refresh users directory: ' + err.message);
+      return false;
+    }
+  };
+
+  const fetchTagsSlice = async (): Promise<boolean> => {
+    try {
+      const tData = await fetchJsonWithRetry<{ tags?: UserTag[] }>(
+        `${API_BASE}/api/admin/system/tags`,
+        { headers: adminAuthHeaders }
+      );
+      if (Array.isArray(tData.tags)) setTags(tData.tags);
+      return true;
+    } catch (err: any) {
+      setWarningMsg('Unable to sync user tags right now: ' + err.message);
+      return false;
+    }
+  };
+
+  const fetchGroupsSlice = async (): Promise<boolean> => {
+    try {
+      const gData = await fetchJsonWithRetry<{ groups?: UserGroup[] }>(
+        `${API_BASE}/api/admin/system/groups`,
+        { headers: adminAuthHeaders }
+      );
+      if (Array.isArray(gData.groups)) setGroups(gData.groups);
+      return true;
+    } catch (err: any) {
+      setWarningMsg('Unable to sync cohort groups right now: ' + err.message);
+      return false;
+    }
+  };
+
+  const fetchCouponsSlice = async () => {
+    setTabLoading(prev => ({ ...prev, coupons: true }));
+    try {
+      const cData = await fetchJsonWithRetry<{ coupons?: Coupon[] }>(
+        `${API_BASE}/api/admin/system/coupons`,
+        { headers: adminAuthHeaders }
+      );
+      if (Array.isArray(cData.coupons)) setCoupons(cData.coupons);
+      setLoadedTabs(prev => ({ ...prev, coupons: true }));
+    } catch (err: any) {
+      setWarningMsg('Unable to load coupons right now: ' + err.message);
+    } finally {
+      setTabLoading(prev => ({ ...prev, coupons: false }));
+    }
+  };
+
+  const fetchAuditLogsSlice = async () => {
+    setTabLoading(prev => ({ ...prev, auditLogs: true }));
+    try {
+      const aData = await fetchJsonWithRetry<{ auditLogs?: AuditLog[] }>(
+        `${API_BASE}/api/admin/system/audit-logs`,
+        { headers: adminAuthHeaders }
+      );
+      if (Array.isArray(aData.auditLogs)) setAuditLogs(aData.auditLogs);
+      setLoadedTabs(prev => ({ ...prev, auditLogs: true }));
+    } catch (err: any) {
+      setWarningMsg('Unable to load audit logs right now: ' + err.message);
+    } finally {
+      setTabLoading(prev => ({ ...prev, auditLogs: false }));
+    }
+  };
+
+  const fetchNotificationsSlice = async () => {
+    setTabLoading(prev => ({ ...prev, notifications: true }));
+    try {
+      const nData = await fetchJsonWithRetry<{ notifications?: NotificationLog[] }>(
+        `${API_BASE}/api/admin/system/notifications/logs`,
+        { headers: adminAuthHeaders }
+      );
+      if (Array.isArray(nData.notifications)) setNotifications(nData.notifications);
+      setLoadedTabs(prev => ({ ...prev, notifications: true }));
+    } catch (err: any) {
+      setWarningMsg('Unable to load notification logs right now: ' + err.message);
+    } finally {
+      setTabLoading(prev => ({ ...prev, notifications: false }));
+    }
+  };
+
+  // Initial Mount: fetch ONLY core directory endpoints (/users, /tags, /groups) via Promise.allSettled
+  const fetchCoreDirectory = async () => {
     setLoading(true);
     setErrorMsg('');
+    setWarningMsg('');
     try {
-      const [uRes, cRes, tRes, gRes, aRes, nRes] = await Promise.all([
-        fetch(`${API_BASE}/api/admin/system/users`, { headers: apiHeaders }),
-        fetch(`${API_BASE}/api/admin/system/coupons`, { headers: apiHeaders }),
-        fetch(`${API_BASE}/api/admin/system/tags`, { headers: apiHeaders }),
-        fetch(`${API_BASE}/api/admin/system/groups`, { headers: apiHeaders }),
-        fetch(`${API_BASE}/api/admin/system/audit-logs`, { headers: apiHeaders }),
-        fetch(`${API_BASE}/api/admin/system/notifications/logs`, { headers: apiHeaders })
+      const [usersResult, tagsResult, groupsResult] = await Promise.allSettled([
+        fetchJsonWithRetry<{ users?: UserProfile[] }>(`${API_BASE}/api/admin/system/users`, { headers: adminAuthHeaders }),
+        fetchJsonWithRetry<{ tags?: UserTag[] }>(`${API_BASE}/api/admin/system/tags`, { headers: adminAuthHeaders }),
+        fetchJsonWithRetry<{ groups?: UserGroup[] }>(`${API_BASE}/api/admin/system/groups`, { headers: adminAuthHeaders })
       ]);
 
-      const uData = await uRes.json();
-      const cData = await cRes.json();
-      const tData = await tRes.json();
-      const gData = await gRes.json();
-      const aData = await aRes.json();
-      const nData = await nRes.json();
+      const secondaryFailures: string[] = [];
 
-      if (uData.users) setUsers(uData.users);
-      if (cData.coupons) setCoupons(cData.coupons);
-      if (tData.tags) setTags(tData.tags);
-      if (gData.groups) setGroups(gData.groups);
-      if (aData.auditLogs) setAuditLogs(aData.auditLogs);
-      if (nData.notifications) setNotifications(nData.notifications);
-    } catch (err: any) {
-      setErrorMsg('Failed to sync system data from server: ' + err.message);
+      if (usersResult.status === 'fulfilled' && Array.isArray(usersResult.value.users)) {
+        setUsers(usersResult.value.users);
+      } else if (usersResult.status === 'rejected') {
+        setErrorMsg('Failed to sync users directory: ' + (usersResult.reason?.message || 'Network error'));
+      }
+
+      if (tagsResult.status === 'fulfilled' && Array.isArray(tagsResult.value.tags)) {
+        setTags(tagsResult.value.tags);
+      } else if (tagsResult.status === 'rejected') {
+        secondaryFailures.push('tags');
+      }
+
+      if (groupsResult.status === 'fulfilled' && Array.isArray(groupsResult.value.groups)) {
+        setGroups(groupsResult.value.groups);
+      } else if (groupsResult.status === 'rejected') {
+        secondaryFailures.push('cohort groups');
+      }
+
+      if (secondaryFailures.length > 0 && usersResult.status === 'fulfilled') {
+        setWarningMsg(`Directory loaded, but ${secondaryFailures.join(' & ')} could not be synced. Click Refresh to retry.`);
+      }
     } finally {
       setLoading(false);
     }
   };
 
+  const handleRefreshActiveView = async () => {
+    setWarningMsg('');
+    setErrorMsg('');
+    if (activeTab === 'coupons') {
+      await fetchCouponsSlice();
+      return;
+    }
+    if (activeTab === 'audit_logs') {
+      await fetchAuditLogsSlice();
+      return;
+    }
+    if (activeTab === 'notifications') {
+      await fetchNotificationsSlice();
+      return;
+    }
+    if (activeTab === 'tags_groups') {
+      setLoading(true);
+      await Promise.allSettled([fetchTagsSlice(), fetchGroupsSlice()]);
+      setLoading(false);
+      return;
+    }
+    await fetchCoreDirectory();
+  };
+
   useEffect(() => {
-    fetchAllData();
+    fetchCoreDirectory();
   }, []);
+
+  // Lazy-load heavy tabs ONLY when first opened
+  useEffect(() => {
+    if (activeTab === 'coupons' && !loadedTabs.coupons && !tabLoading.coupons) {
+      fetchCouponsSlice();
+    } else if (activeTab === 'audit_logs' && !loadedTabs.auditLogs && !tabLoading.auditLogs) {
+      fetchAuditLogsSlice();
+    } else if (activeTab === 'notifications' && !loadedTabs.notifications && !tabLoading.notifications) {
+      fetchNotificationsSlice();
+    }
+  }, [activeTab, loadedTabs.coupons, loadedTabs.auditLogs, loadedTabs.notifications]);
+
+  const markAuditLogsStale = () => {
+    setLoadedTabs(prev => (prev.auditLogs ? { ...prev, auditLogs: false } : prev));
+  };
 
   const showNotification = (msg: string, isError = false) => {
     if (isError) {
@@ -320,17 +532,17 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/users`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/users`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify(newUserForm)
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`User ${data.user.name} created successfully.`);
         setShowAddUserModal(false);
         setNewUserForm({ name: '', email: '', role: 'trader', tier: 'futures_forex', isTrial: false, preferredMarket: 'Both', riskLimit: '1%' });
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
       } else {
         showNotification(data.error || 'Failed to create user', true);
       }
@@ -341,16 +553,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
   const handlePauseUser = async (userId: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/users/${userId}/pause`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/users/${userId}/pause`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify({ autoResumeDate: autoResumeDate || undefined })
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Subscription paused for ${data.user.name}`);
         setSelectedUser(data.user);
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
       } else {
         showNotification(data.error, true);
       }
@@ -361,15 +573,15 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
   const handleResumeUser = async (userId: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/users/${userId}/resume`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/users/${userId}/resume`, {
         method: 'POST',
-        headers: apiHeaders
+        headers: adminAuthHeaders
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Subscription resumed for ${data.user.name}`);
         setSelectedUser(data.user);
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
       } else {
         showNotification(data.error, true);
       }
@@ -385,16 +597,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
     }
     setSavingCustomDates(true);
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/users/${userId}/custom-dates`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/users/${userId}/custom-dates`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify({ startDate: customStartDate, endDate: customEndDate, billingCycle: 'custom' })
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Subscription dates updated & converted to active membership for ${data.user.name}`);
         setSelectedUser(data.user);
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
       } else {
         showNotification(data.error || 'Failed to update custom subscription dates', true);
       }
@@ -407,16 +619,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
   const handleSaveProfile = async (userId: string, role: string, tier: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/users/${userId}`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/users/${userId}`, {
         method: 'PUT',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify({ role, tier })
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Profile settings updated successfully for ${data.user.name}`);
         setSelectedUser(data.user);
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
       } else {
         showNotification(data.error || 'Failed to update profile settings', true);
       }
@@ -427,16 +639,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
   const handleExtendTrial = async (userId: string, days = 7) => {
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/users/${userId}/extend-trial`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/users/${userId}/extend-trial`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify({ days })
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Trial extended by ${days} days for ${data.user.name}`);
         setSelectedUser(data.user);
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
       } else {
         showNotification(data.error, true);
       }
@@ -448,16 +660,19 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const handleApplyCoupon = async (userEmail: string) => {
     if (!applyCouponCode) return;
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/coupons/apply`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/coupons/apply`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify({ code: applyCouponCode, userEmail })
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(data.message);
         setApplyCouponCode('');
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
+        if (loadedTabs.coupons) {
+          await fetchCouponsSlice();
+        }
       } else {
         showNotification(data.message || data.error, true);
       }
@@ -470,16 +685,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
     e.preventDefault();
     try {
       const validUntil = new Date(Date.now() + newCouponForm.validDays * 86400000).toISOString();
-      const res = await fetch(`${API_BASE}/api/admin/system/coupons`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/coupons`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify({ ...newCouponForm, validUntil })
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Coupon ${data.coupon.code} created.`);
         setShowCouponModal(false);
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchCouponsSlice();
       } else {
         showNotification(data.error, true);
       }
@@ -491,17 +706,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const handleCreateTag = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/tags`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/tags`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify(newTagForm)
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Tag ${data.tag.name} created.`);
         setShowTagModal(false);
         setNewTagForm({ name: '', color: '#7c4dff', description: '' });
-        fetchAllData();
+        await fetchTagsSlice();
       }
     } catch (e: any) {
       showNotification(e.message, true);
@@ -511,17 +725,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/groups`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/groups`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify(newGroupForm)
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Cohort Group ${data.group.name} created.`);
         setShowGroupModal(false);
         setNewGroupForm({ name: '', description: '', tierAssignment: 'futures_forex' });
-        fetchAllData();
+        await fetchGroupsSlice();
       }
     } catch (e: any) {
       showNotification(e.message, true);
@@ -531,17 +744,17 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const handleBroadcastNotification = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/notifications/broadcast`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/notifications/broadcast`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify(broadcastForm)
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Announcement broadcasted to ${data.recipientCount} traders.`);
         setShowBroadcastModal(false);
         setBroadcastForm({ targetType: 'all', targetId: '', title: '', message: '' });
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchNotificationsSlice();
       }
     } catch (e: any) {
       showNotification(e.message, true);
@@ -551,16 +764,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const handleBulkAction = async (action: 'extend_trial_7d' | 'extend_sub_30d' | 'pause' | 'resume') => {
     if (selectedUserIds.length === 0) return;
     try {
-      const res = await fetch(`${API_BASE}/api/admin/system/users/bulk`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/users/bulk`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: jsonApiHeaders,
         body: JSON.stringify({ userIds: selectedUserIds, action })
       });
-      const data = await res.json();
       if (data.success) {
         showNotification(`Bulk action completed on ${data.updatedCount} accounts.`);
         setSelectedUserIds([]);
-        fetchAllData();
+        markAuditLogsStale();
+        await fetchUsersSlice();
       }
     } catch (e: any) {
       showNotification(e.message, true);
@@ -835,12 +1048,9 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
     }
 
     try {
-      const res = await fetch(`${API_BASE}/api/user-management/trials/assign`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/trials/assign`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-email': adminEmail
-        },
+        headers: jsonApiHeaders,
         body: JSON.stringify({
           targetType: ctTargetType,
           targetIds,
@@ -856,11 +1066,12 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         })
       });
 
-      const data = await res.json();
-      if (res.ok && data.success) {
+      if (data.success) {
         showTrialBanner(`Custom Trial assigned successfully to ${data.affectedCount} user(s).`, 'success');
         showNotification(`Custom Trial assigned to ${data.affectedCount} user(s).`);
-        fetchAllData();
+        markAuditLogsStale();
+        setLoadedTabs(prev => (prev.notifications ? { ...prev, notifications: false } : prev));
+        await fetchUsersSlice();
       } else {
         const errText = data.error || 'Failed to assign custom trial';
         showTrialBanner(errText, 'error');
@@ -891,9 +1102,9 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
     setCreatingTrialCoupon(true);
     try {
-      const res = await fetch(`${API_BASE}/api/user-management/coupons`, {
+      const data = await fetchJsonWithRetry(`${API_BASE}/api/admin/system/coupons`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-email': adminEmail },
+        headers: jsonApiHeaders,
         body: JSON.stringify({
           code: code.toUpperCase(),
           discountType: 'trial_extension',
@@ -903,13 +1114,15 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
           status: 'active'
         })
       });
-      const data = await res.json();
-      if (res.ok) {
+      if (data.success) {
         const msg = `Custom Coupon "${code.toUpperCase()}" created. Users redeeming this coupon will receive this Custom Trial.`;
         showTrialBanner(msg, 'success');
         showNotification(msg);
         setShowTrialCouponPrompt(false);
-        fetchAllData();
+        markAuditLogsStale();
+        if (loadedTabs.coupons) {
+          await fetchCouponsSlice();
+        }
       } else {
         const errText = data.error || 'Failed to create coupon';
         showTrialBanner(errText, 'error');
@@ -966,9 +1179,14 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
             <ConsoleIcon name="file-text" size={14} />
             <span>Export Users &amp; Email Lists</span>
           </button>
-          <button type="button" className="ums-btn-secondary" onClick={fetchAllData} disabled={loading}>
+          <button
+            type="button"
+            className="ums-btn-secondary"
+            onClick={handleRefreshActiveView}
+            disabled={loading || tabLoading.coupons || tabLoading.auditLogs || tabLoading.notifications}
+          >
             <ConsoleIcon name="refresh" size={14} />
-            <span>{loading ? 'Refreshing...' : 'Refresh Data'}</span>
+            <span>{loading || tabLoading.coupons || tabLoading.auditLogs || tabLoading.notifications ? 'Refreshing...' : 'Refresh Data'}</span>
           </button>
           <button type="button" className="ums-btn-primary" onClick={() => setShowAddUserModal(true)}>
             <span>+ Add New Trader</span>
@@ -981,6 +1199,23 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         <div className="ums-banner is-success" role="status" aria-live="polite">
           <span>{successMsg}</span>
           <button type="button" className="ums-banner-close" aria-label="Dismiss message" onClick={() => setSuccessMsg('')}>
+            <ConsoleIcon name="x" size={15} />
+          </button>
+        </div>
+      )}
+      {warningMsg && (
+        <div
+          className="ums-banner"
+          role="status"
+          aria-live="polite"
+          style={{
+            background: 'var(--admin-gold-soft, rgba(212, 175, 55, 0.14))',
+            border: '1px solid var(--admin-gold-border, rgba(212, 175, 55, 0.42))',
+            color: '#f4dc85'
+          }}
+        >
+          <span>{warningMsg}</span>
+          <button type="button" className="ums-banner-close" aria-label="Dismiss warning" onClick={() => setWarningMsg('')}>
             <ConsoleIcon name="x" size={15} />
           </button>
         </div>
@@ -1013,7 +1248,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         </div>
         <div className="ums-metric-card">
           <span className="ums-metric-label">Active Coupons</span>
-          <span className="ums-metric-value">{activeCouponsCount}</span>
+          <span className="ums-metric-value">{loadedTabs.coupons ? activeCouponsCount : '—'}</span>
           <span className="ums-metric-sub">Vouchers &amp; Trial Passes</span>
         </div>
       </div>
@@ -1050,7 +1285,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         >
           <ConsoleIcon name="ledger" size={15} />
           <span>Coupon Engine</span>
-          <span className="ums-tab-count">{coupons.length}</span>
+          {loadedTabs.coupons && <span className="ums-tab-count">{coupons.length}</span>}
         </button>
         <button
           type="button"
@@ -1931,30 +2166,45 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         <div className="ums-section-stack">
           <div className="ums-section-header">
             <h3 className="ums-section-title">System Coupon Codes &amp; Vouchers</h3>
-            <button type="button" className="ums-btn-primary" onClick={() => setShowCouponModal(true)}>
-              + Create New Coupon
-            </button>
+            <div className="ums-bulk-actions">
+              <button
+                type="button"
+                className="ums-btn-secondary"
+                onClick={fetchCouponsSlice}
+                disabled={tabLoading.coupons}
+              >
+                <ConsoleIcon name="refresh" size={14} />
+                <span>{tabLoading.coupons ? 'Loading...' : 'Refresh Coupons'}</span>
+              </button>
+              <button type="button" className="ums-btn-primary" onClick={() => setShowCouponModal(true)}>
+                + Create New Coupon
+              </button>
+            </div>
           </div>
 
-          <div className="ums-coupons-grid">
-            {coupons.map(coupon => (
-              <div key={coupon.id} className="ums-coupon-card">
-                <div className="ums-coupon-header">
-                  <span className="ums-coupon-code">{coupon.code}</span>
-                  <span className={`status-pill ${coupon.status}`}>{formatStatusLabel(coupon.status)}</span>
+          {tabLoading.coupons && !loadedTabs.coupons ? (
+            <div className="ums-helper-text">Loading coupons...</div>
+          ) : (
+            <div className="ums-coupons-grid">
+              {coupons.map(coupon => (
+                <div key={coupon.id} className="ums-coupon-card">
+                  <div className="ums-coupon-header">
+                    <span className="ums-coupon-code">{coupon.code}</span>
+                    <span className={`status-pill ${coupon.status}`}>{formatStatusLabel(coupon.status)}</span>
+                  </div>
+                  <div className="ums-coupon-detail">
+                    Type: <strong>{coupon.discountType.replace(/_/g, ' ')}</strong> (<span className="ums-num">{coupon.discountValue}{coupon.discountType === 'percentage' ? '%' : ' off'}</span>)
+                  </div>
+                  <div className="ums-coupon-meta ums-num">
+                    Redemptions: {coupon.currentRedemptions} / {coupon.maxRedemptions}
+                  </div>
+                  <div className="ums-coupon-meta">
+                    Tiers: {coupon.applicableTiers}
+                  </div>
                 </div>
-                <div className="ums-coupon-detail">
-                  Type: <strong>{coupon.discountType.replace(/_/g, ' ')}</strong> (<span className="ums-num">{coupon.discountValue}{coupon.discountType === 'percentage' ? '%' : ' off'}</span>)
-                </div>
-                <div className="ums-coupon-meta ums-num">
-                  Redemptions: {coupon.currentRedemptions} / {coupon.maxRedemptions}
-                </div>
-                <div className="ums-coupon-meta">
-                  Tiers: {coupon.applicableTiers}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -2033,9 +2283,20 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         <div className="ums-section-stack">
           <div className="ums-section-header">
             <h3 className="ums-section-title">Automated Notifications &amp; Announcements</h3>
-            <button type="button" className="ums-btn-primary" onClick={() => setShowBroadcastModal(true)}>
-              Send Broadcast Announcement
-            </button>
+            <div className="ums-bulk-actions">
+              <button
+                type="button"
+                className="ums-btn-secondary"
+                onClick={fetchNotificationsSlice}
+                disabled={tabLoading.notifications}
+              >
+                <ConsoleIcon name="refresh" size={14} />
+                <span>{tabLoading.notifications ? 'Loading...' : 'Refresh Logs'}</span>
+              </button>
+              <button type="button" className="ums-btn-primary" onClick={() => setShowBroadcastModal(true)}>
+                Send Broadcast Announcement
+              </button>
+            </div>
           </div>
 
           <div className="ums-list-card">
@@ -2043,7 +2304,9 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
               <h4>Notification Dispatch Log</h4>
             </div>
             <div className="ums-list-items">
-              {notifications.length === 0 ? (
+              {tabLoading.notifications && !loadedTabs.notifications ? (
+                <div className="ums-helper-text">Loading notification logs...</div>
+              ) : notifications.length === 0 ? (
                 <div className="ums-helper-text">No notifications dispatched yet.</div>
               ) : (
                 notifications.map(n => (
@@ -2067,22 +2330,39 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       {/* TAB 6: AUDIT LOGS */}
       {activeTab === 'audit_logs' && (
         <div className="ums-section-stack">
-          <h3 className="ums-section-title">System Admin Audit Trail</h3>
+          <div className="ums-section-header">
+            <h3 className="ums-section-title">System Admin Audit Trail</h3>
+            <button
+              type="button"
+              className="ums-btn-secondary"
+              onClick={fetchAuditLogsSlice}
+              disabled={tabLoading.auditLogs}
+            >
+              <ConsoleIcon name="refresh" size={14} />
+              <span>{tabLoading.auditLogs ? 'Loading...' : 'Refresh Audit Trail'}</span>
+            </button>
+          </div>
           <div className="ums-list-items">
-            {auditLogs.map(log => (
-              <div key={log.id} className="audit-log-item">
-                <div className="ums-audit-top">
-                  <span className="ums-audit-action">{log.action}</span>
-                  <span className="ums-notif-time">{new Date(log.createdAt).toLocaleString()}</span>
+            {tabLoading.auditLogs && !loadedTabs.auditLogs ? (
+              <div className="ums-helper-text">Loading audit logs...</div>
+            ) : auditLogs.length === 0 ? (
+              <div className="ums-helper-text">No audit entries recorded yet.</div>
+            ) : (
+              auditLogs.map(log => (
+                <div key={log.id} className="audit-log-item">
+                  <div className="ums-audit-top">
+                    <span className="ums-audit-action">{log.action}</span>
+                    <span className="ums-notif-time">{new Date(log.createdAt).toLocaleString()}</span>
+                  </div>
+                  <div className="ums-audit-meta">
+                    Executed by: <strong>{log.adminEmail}</strong> ({log.adminRole})
+                  </div>
+                  {log.detailsJson && (
+                    <pre className="ums-audit-pre">{log.detailsJson}</pre>
+                  )}
                 </div>
-                <div className="ums-audit-meta">
-                  Executed by: <strong>{log.adminEmail}</strong> ({log.adminRole})
-                </div>
-                {log.detailsJson && (
-                  <pre className="ums-audit-pre">{log.detailsJson}</pre>
-                )}
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}
