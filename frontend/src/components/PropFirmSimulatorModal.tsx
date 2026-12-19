@@ -58,7 +58,12 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   const [lockBufferUsd, setLockBufferUsd] = useState<number>(activePreset.lockTrailingAtInitialBufferUsd ?? 0);
   const [dailyLossPct, setDailyLossPct] = useState<number>(activePreset.dailyLossPct);
   const [dailyLossType, setDailyLossType] = useState<DailyLossType>(activePreset.dailyLossType);
-  const [consistencyMaxPct, setConsistencyMaxPct] = useState<number>(activePreset.consistencyMaxPct);
+  const getStageConsistency = (p: PropFirmRuleSet, s: StageMode) =>
+    s === 'funded'
+      ? (p.consistencyMaxPctFunded ?? p.consistencyMaxPct)
+      : (p.consistencyMaxPctEval ?? p.consistencyMaxPct);
+
+  const [consistencyMaxPct, setConsistencyMaxPct] = useState<number>(getStageConsistency(activePreset, 'eval'));
   const [maxContractsMicro, setMaxContractsMicro] = useState<number>(activePreset.maxContractsMicro ?? 50);
   const [requiresFlatten410, setRequiresFlatten410] = useState<boolean>(Boolean(activePreset.requiresDailyFlatten410));
   const [newsRule, setNewsRule] = useState<NewsRuleType>(activePreset.newsRuleEval);
@@ -96,7 +101,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
     setLockBufferUsd(p.lockTrailingAtInitialBufferUsd ?? 0);
     setDailyLossPct(p.dailyLossPct);
     setDailyLossType(p.dailyLossType);
-    setConsistencyMaxPct(p.consistencyMaxPct);
+    setConsistencyMaxPct(getStageConsistency(p, nextStage));
     setMaxContractsMicro(p.maxContractsMicro ?? 50);
     setRequiresFlatten410(Boolean(p.requiresDailyFlatten410));
     setNewsRule(nextStage === 'funded' ? p.newsRuleFunded : p.newsRuleEval);
@@ -113,6 +118,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   const handleSwitchStage = (nextStage: StageMode) => {
     setStage(nextStage);
     setProfitTargetPct(nextStage === 'funded' ? 0 : activePreset.profitTargetPct);
+    setConsistencyMaxPct(getStageConsistency(activePreset, nextStage));
     setNewsRule(nextStage === 'funded' ? activePreset.newsRuleFunded : activePreset.newsRuleEval);
   };
 
@@ -635,7 +641,11 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
             <div className="pfs-kpi-card">
               <div className="pfs-kpi-label">Best Day % (Consistency)</div>
               <div className={`pfs-kpi-value ${consistencyMaxPct > 0 && result.bestDayPctOfProfit > consistencyMaxPct ? 'is-warn' : 'is-pos'}`}>
-                {result.netPnlUsd > 0 ? `${result.bestDayPctOfProfit}%` : '—'}
+                {result.netPnlUsd > 0
+                  ? result.bestDayPctOfProfit > 999
+                    ? '>999%'
+                    : `${result.bestDayPctOfProfit}%`
+                  : '—'}
               </div>
               <div className="pfs-kpi-sub">
                 {result.bestDayDate}: {fmtUsd(result.bestDayPnl, true)}
@@ -652,6 +662,16 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
             <span className="pfs-stat-pill">
               News Rule Skipped: <strong>{result.skippedNewsRule}</strong>
             </span>
+            {newsRule !== 'allow' && !result.hasNewsMetadata && (
+              <span className="pfs-stat-pill is-warn" title="This strategy's history does not have CPI/NFP/FOMC window tags saved yet">
+                No news tags on dataset
+              </span>
+            )}
+            {result.cappedMaxContracts > 0 && (
+              <span className="pfs-stat-pill is-info">
+                Capped at Max Contracts: <strong>{result.cappedMaxContracts}</strong>
+              </span>
+            )}
             <span className="pfs-stat-pill">
               Daily Lock Skipped: <strong>{result.skippedDailyLock}</strong>
             </span>

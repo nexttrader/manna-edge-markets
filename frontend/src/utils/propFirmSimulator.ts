@@ -3,6 +3,7 @@ import {
   getInstrumentSpec,
   type DrawdownType,
   type DailyLossType,
+  type FxCrossRates,
   type NewsRuleType,
   type PropMarket,
 } from './propFirmPresets';
@@ -133,6 +134,8 @@ export interface PropSimResult {
   skippedNewsRule: number;
   skippedDailyLock: number;
   skippedMaxContracts: number;
+  cappedMaxContracts: number;
+  hasNewsMetadata: boolean;
   wins: number;
   losses: number;
   winRatePct: number;
@@ -263,6 +266,8 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
   let skippedNewsRule = 0;
   let skippedDailyLock = 0;
   let skippedMaxContracts = 0;
+  let cappedMaxContracts = 0;
+  let hasNewsMetadata = false;
   let wins = 0;
   let losses = 0;
   let overRiskedCount = 0;
@@ -284,6 +289,22 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
       dayLocked = false;
     }
     currentDayStr = newDay;
+  };
+
+  // Derive dynamic Forex cross conversion rates straight from dataset trades (falls back to market anchors)
+  const computeAvgRate = (pair: string): number | undefined => {
+    const vals = rawOutcomes
+      .filter((o) => String(o.instrument || '').toUpperCase() === pair)
+      .map((o) => Number(o.entry_price_recorded || o.entry_price || o.entry_price_executed || o.entry_zone_mid || 0))
+      .filter((v) => v > 0);
+    if (vals.length === 0) return undefined;
+    return vals.reduce((s, v) => s + v, 0) / vals.length;
+  };
+  const crossRates: FxCrossRates = {
+    usdJpy: computeAvgRate('USD/JPY'),
+    gbpUsd: computeAvgRate('GBP/USD'),
+    usdCad: computeAvgRate('USD/CAD'),
+    usdChf: computeAvgRate('USD/CHF'),
   };
 
   for (const trade of filtered) {
@@ -318,6 +339,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     if (auditChanged) auditCorrectedCount++;
 
     const isNewsTrade = Boolean(trade.is_news_window || meta.is_news_window);
+    if (isNewsTrade) hasNewsMetadata = true;
     const newsEventName = trade.news_event_name || meta.news_event_name || null;
 
     // Raw outcome R (verified vs pre-audit raw)
@@ -492,7 +514,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
         let microCount = Math.floor(rawMicros);
         if (maxContractsMicro > 0 && microCount > maxContractsMicro) {
           microCount = maxContractsMicro;
-          skippedMaxContracts++;
+          cappedMaxContracts++;
         }
         // Automatically use Minis only when exact multiple of 10 micros saves fees and fits prop rules
         const ratio = inst === 'SI' ? 5 : 10;
@@ -524,7 +546,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
       }
     } else {
       // FOREX — exact 0.01 micro-lot floor with true per-pair USD value
-      const usdPerUnitPerLot = getForexUsdPerPriceUnitPerStdLot(inst, entryPrice);
+      const usdPerUnitPerLot = getForexUsdPerPriceUnitPerStdLot(inst, entryPrice, crossRates);
       const riskPerStdLot = priceRisk > 0 ? priceRisk * usdPerUnitPerLot : 1000;
       const rawLots = riskUsd / riskPerStdLot;
       const flooredLots = Math.floor(rawLots * 100) / 100;
@@ -609,6 +631,20 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     totalSlippageUsd += slippageUsd;
     if (netPnlUsd > 0) wins++;
     else if (netPnlUsd < 0) losses++;
+
+    // Real intraday trailing drawdown (e.g. Apex): trail unrealized open profit (MFE peak) before exit
+    if (drawdownType === 'intraday_trailing' && !used410Flatten) {
+      const mfeR = Number(trade.mfe ?? meta.mfe_r ?? 0);
+      const peakOpenR = Number.isFinite(mfeR) && mfeR > baseR ? Math.min(mfeR, 6.0) : Math.max(0, baseR);
+      if (peakOpenR > 0) {
+        const unrealizedHigh = balance + peakOpenR * actualRiskUsd - feesUsd;
+        if (unrealizedHigh > peakBalance) {
+          peakBalance = unrealizedHigh;
+          const candidateFloor = Math.min(lockCapFloor, peakBalance - maxDrawdownUsd);
+          if (candidateFloor > floor) floor = candidateFloor;
+        }
+      }
+    }
 
     balance += netPnlUsd;
     dayPnl += netPnlUsd;
@@ -766,6 +802,8 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     skippedNewsRule,
     skippedDailyLock,
     skippedMaxContracts,
+    cappedMaxContracts,
+    hasNewsMetadata,
     wins,
     losses,
     winRatePct: evalCount > 0 ? Number(((wins / evalCount) * 100).toFixed(1)) : 0,

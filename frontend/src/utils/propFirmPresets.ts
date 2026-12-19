@@ -19,6 +19,9 @@ export interface PropFirmRuleSet {
   dailyLossType: DailyLossType;
   /** Max percentage of total profit allowed from a single trading day (0 = no cap) */
   consistencyMaxPct: number;
+  /** Optional stage-specific consistency caps (falls back to consistencyMaxPct) */
+  consistencyMaxPctEval?: number;
+  consistencyMaxPctFunded?: number;
   /** Max open contracts simultaneously (Futures) or 0 for unlimited/custom */
   maxContractsMicro?: number;
   /** Auto-flatten Futures positions at 4:10 PM ET daily */
@@ -242,26 +245,43 @@ export function getInstrumentSpec(instrument: string, market: PropMarket): Instr
   );
 }
 
+export interface FxCrossRates {
+  usdJpy?: number;
+  gbpUsd?: number;
+  usdCad?: number;
+  usdChf?: number;
+}
+
 /**
  * Accurate USD value per 1.0 price-unit move per standard 1.00 Forex lot (100,000 units).
- * Fixes non-USD quote pairs: USD/CAD uses 100,000 / entry, EUR/GBP converts GBP -> USD (~1.27),
- * JPY pairs use 100,000 / entry.
+ * Uses dynamic dataset rates when supplied (falling back to current market anchors) so
+ * cross pairs like EUR/JPY, GBP/JPY, and EUR/GBP stay accurate instead of drifting 3-4%.
  */
-export function getForexUsdPerPriceUnitPerStdLot(instrument: string, entryPrice: number): number {
+export function getForexUsdPerPriceUnitPerStdLot(
+  instrument: string,
+  entryPrice: number,
+  crossRates?: FxCrossRates
+): number {
   const sym = (instrument || '').toUpperCase();
   const safeEntry = entryPrice > 0 ? entryPrice : 1;
   if (sym.endsWith('/USD')) return 100_000;
   if (sym.startsWith('USD/')) return 100_000 / safeEntry;
   if (sym.endsWith('/JPY')) {
-    // Approx USD/JPY ~ 153 for cross-JPY quote conversion
-    return 100_000 / 153;
+    const usdJpy = crossRates?.usdJpy && crossRates.usdJpy > 50 ? crossRates.usdJpy : 158.5;
+    return 100_000 / usdJpy;
   }
   if (sym.endsWith('/GBP')) {
-    // Approx GBP/USD ~ 1.27 for EUR/GBP
-    return 100_000 * 1.27;
+    const gbpUsd = crossRates?.gbpUsd && crossRates.gbpUsd > 0.5 ? crossRates.gbpUsd : 1.31;
+    return 100_000 * gbpUsd;
   }
-  if (sym.endsWith('/CAD')) return 100_000 / 1.40;
-  if (sym.endsWith('/CHF')) return 100_000 / 0.89;
+  if (sym.endsWith('/CAD')) {
+    const usdCad = crossRates?.usdCad && crossRates.usdCad > 0.5 ? crossRates.usdCad : 1.42;
+    return 100_000 / usdCad;
+  }
+  if (sym.endsWith('/CHF')) {
+    const usdChf = crossRates?.usdChf && crossRates.usdChf > 0.5 ? crossRates.usdChf : 0.89;
+    return 100_000 / usdChf;
+  }
   return 100_000;
 }
 
@@ -279,13 +299,15 @@ export const FUTURES_PROP_PRESETS: PropFirmRuleSet[] = [
     lockTrailingAtInitialBufferUsd: 0,
     dailyLossPct: 2,
     dailyLossType: 'soft_pause',
-    consistencyMaxPct: 50,
+    consistencyMaxPct: 55,
+    consistencyMaxPctEval: 55,
+    consistencyMaxPctFunded: 0,
     maxContractsMicro: 50,
     requiresDailyFlatten410: true,
     newsRuleEval: 'allow',
     newsRuleFunded: 'allow',
     minTradingDays: 2,
-    notes: 'EOD trailing drawdown ($2K on $50K) locks at starting balance once reached. Soft daily loss lock ($1K on $50K). 50% consistency rule in Combine. Flatten by 4:10 PM ET.',
+    notes: 'EOD trailing drawdown ($2K on $50K) locks at starting balance once reached. Optional soft daily loss lock ($1K on $50K). 55% consistency rule in Combine (0% in Express). Flatten by 4:10 PM ET.',
   },
   {
     id: 'apex',
@@ -300,13 +322,15 @@ export const FUTURES_PROP_PRESETS: PropFirmRuleSet[] = [
     lockTrailingAtInitialBufferUsd: 100,
     dailyLossPct: 0,
     dailyLossType: 'none',
-    consistencyMaxPct: 30,
+    consistencyMaxPct: 0,
+    consistencyMaxPctEval: 0,
+    consistencyMaxPctFunded: 50,
     maxContractsMicro: 100,
     requiresDailyFlatten410: true,
     newsRuleEval: 'allow',
     newsRuleFunded: 'skip_5m',
     minTradingDays: 1,
-    notes: 'Intraday trailing drawdown ($2.5K on $50K) locks at initial + $100. 30% payout consistency cap on funded PA accounts. Flatten before close.',
+    notes: 'Intraday trailing drawdown ($2.5K on $50K) trails unrealized MFE peak and locks at initial + $100. No consistency rule in Eval; 50% payout cap on funded PA accounts. Flatten before close.',
   },
   {
     id: 'tradeify',
@@ -321,13 +345,15 @@ export const FUTURES_PROP_PRESETS: PropFirmRuleSet[] = [
     lockTrailingAtInitialBufferUsd: 100,
     dailyLossPct: 2.5,
     dailyLossType: 'soft_pause',
-    consistencyMaxPct: 35,
+    consistencyMaxPct: 40,
+    consistencyMaxPctEval: 40,
+    consistencyMaxPctFunded: 35,
     maxContractsMicro: 50,
     requiresDailyFlatten410: true,
     newsRuleEval: 'allow',
     newsRuleFunded: 'allow',
     minTradingDays: 1,
-    notes: 'EOD trailing drawdown ($2K on $50K). Soft daily loss limit ($1.25K on $50K). 35% consistency cap on funded payouts. Daily close flatten.',
+    notes: 'EOD trailing drawdown ($2K on $50K). Soft daily loss limit ($1.25K on $50K on Growth). 40% eval (Select) / 35% funded consistency cap. Daily close flatten.',
   },
   {
     id: 'mffu',
@@ -342,13 +368,15 @@ export const FUTURES_PROP_PRESETS: PropFirmRuleSet[] = [
     lockTrailingAtInitialBufferUsd: 100,
     dailyLossPct: 2,
     dailyLossType: 'soft_pause',
-    consistencyMaxPct: 40,
+    consistencyMaxPct: 50,
+    consistencyMaxPctEval: 50,
+    consistencyMaxPctFunded: 0,
     maxContractsMicro: 50,
     requiresDailyFlatten410: true,
     newsRuleEval: 'allow',
     newsRuleFunded: 'skip_2m',
     minTradingDays: 1,
-    notes: 'EOD trailing drawdown ($2K on $50K). Soft daily pause ($1K on $50K). Daily flatten required.',
+    notes: 'EOD trailing drawdown ($2K on $50K). Optional soft daily pause ($1K on $50K). 50% consistency on Rapid/Pro evals. Daily flatten required.',
   },
   {
     id: 'futures_custom',
@@ -442,9 +470,9 @@ export const FOREX_PROP_PRESETS: PropFirmRuleSet[] = [
     dailyLossType: 'hard_breach',
     consistencyMaxPct: 0,
     newsRuleEval: 'allow',
-    newsRuleFunded: 'allow',
+    newsRuleFunded: 'skip_2m',
     minTradingDays: 3,
-    notes: 'Static 10% max loss, 5% daily loss (4% on select higher tiers). News trading and weekend holds permitted (no straddle brackets).',
+    notes: 'Static 10% max loss (8% on newer tiers), 5% daily loss (4% on select tiers). Funded accounts restrict ±2m around high-impact news.',
   },
   {
     id: 'alpha_capital',
