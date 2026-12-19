@@ -242,7 +242,7 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
 
             {isAdmin && (
               <Link to="/admin" className={`nav-link ${location.pathname === '/admin' ? 'active' : ''}`}>
-                Admin
+                Admin Console
               </Link>
             )}
             {isSuperAdmin && (
@@ -328,23 +328,6 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
                     </div>
 
                     <div className="dropdown-divider" />
-
-                    {canAccessEdgeFinder && (
-                      <Link to="/edge-finder" className="dropdown-item" style={{ color: '#DFC46B' }} onClick={() => setShowUserMenu(false)}>
-                        🧭 Manna EdgeFinder Pro
-                      </Link>
-                    )}
-
-              {isAdmin && (
-                      <Link to="/admin" className="dropdown-item" onClick={() => setShowUserMenu(false)}>
-                        ⚙️ Admin Panel
-                      </Link>
-                    )}
-                    {isSuperAdmin && (
-                      <Link to="/vault-5287" className="dropdown-item" style={{ color: '#b388ff' }} onClick={() => setShowUserMenu(false)}>
-                        👁️ Master Desk
-                      </Link>
-                    )}
 
                     <button 
                       className="dropdown-item" 
@@ -443,7 +426,7 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
                   className={`mobile-nav-item ${location.pathname === '/admin' ? 'active' : ''}`}
                   onClick={() => setMobileMenuOpen(false)}
                 >
-                  ⚙️ Admin Control Hub
+                  🛡️ Admin Console
                 </Link>
               )}
 
@@ -453,7 +436,7 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
                   className={`mobile-nav-item master-desk-item ${location.pathname === '/vault-5287' ? 'active' : ''}`}
                   onClick={() => setMobileMenuOpen(false)}
                 >
-                  👁️ Secret Master Desk
+                  👑 Super Admin Vault
                 </Link>
               )}
             </div>

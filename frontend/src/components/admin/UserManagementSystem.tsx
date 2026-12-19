@@ -3,6 +3,7 @@ import './UserManagementSystem.css';
 import { API_BASE } from '../../config';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import { ConsoleIcon } from './ui/ConsoleIcons';
 
 export interface UserManagementProps {
   isSuperAdmin?: boolean;
@@ -98,6 +99,16 @@ export interface NotificationLog {
   message: string;
   isRead: boolean;
   createdAt: string;
+}
+
+function formatRoleLabel(role: UserProfile['role']): string {
+  if (role === 'super_admin') return 'Super Admin';
+  if (role === 'admin') return 'Admin';
+  return 'Trader';
+}
+
+function formatStatusLabel(status: string): string {
+  return status.replace(/_/g, ' ');
 }
 
 export const UserManagementSystem: React.FC<UserManagementProps> = ({
@@ -202,13 +213,16 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const [ctSelectedTagId, setCtSelectedTagId] = useState<string>('');
 
   const [assigningTrial, setAssigningTrial] = useState<boolean>(false);
-  const [trialNotice, setTrialNotice] = useState<string | null>(null);
+  const [trialNotice, setTrialNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [showTrialCouponPrompt, setShowTrialCouponPrompt] = useState<boolean>(false);
+  const [trialCouponCodeInput, setTrialCouponCodeInput] = useState<string>('');
+  const [creatingTrialCoupon, setCreatingTrialCoupon] = useState<boolean>(false);
 
-  const [newTagForm, setNewTagForm] = useState({ name: '', color: '#3b82f6', description: '' });
+  const [newTagForm, setNewTagForm] = useState({ name: '', color: '#7c4dff', description: '' });
   const [newGroupForm, setNewGroupForm] = useState({ name: '', description: '', tierAssignment: 'futures_forex' });
   const [broadcastForm, setBroadcastForm] = useState({ targetType: 'all', targetId: '', title: '', message: '' });
 
-  // Custom Dates / Pause form inside User Modal
+  // Custom Dates / Pause form inside User Editor
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
   const [savingCustomDates, setSavingCustomDates] = useState<boolean>(false);
@@ -220,6 +234,30 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
     'x-admin-email': adminEmail,
     'x-admin-role': isSuperAdmin ? 'super_admin' : adminRole
   };
+
+  // Close open modals on Escape
+  useEffect(() => {
+    const anyOpen =
+      showAddUserModal ||
+      showCouponModal ||
+      showTagModal ||
+      showGroupModal ||
+      showBroadcastModal ||
+      showExportModal;
+    if (!anyOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowAddUserModal(false);
+        setShowCouponModal(false);
+        setShowTagModal(false);
+        setShowGroupModal(false);
+        setShowBroadcastModal(false);
+        setShowExportModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAddUserModal, showCouponModal, showTagModal, showGroupModal, showBroadcastModal, showExportModal]);
 
   // Fetch Data on Load
   const fetchAllData = async () => {
@@ -262,11 +300,18 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const showNotification = (msg: string, isError = false) => {
     if (isError) {
       setErrorMsg(msg);
-      setTimeout(() => setErrorMsg(''), 4000);
+      setTimeout(() => setErrorMsg(''), 4500);
     } else {
       setSuccessMsg(msg);
-      setTimeout(() => setSuccessMsg(''), 4000);
+      setTimeout(() => setSuccessMsg(''), 4500);
     }
+  };
+
+  const showTrialBanner = (text: string, type: 'success' | 'error') => {
+    setTrialNotice({ text, type });
+    setTimeout(() => {
+      setTrialNotice(prev => (prev?.text === text ? null : prev));
+    }, 5500);
   };
 
   // ==========================================
@@ -282,7 +327,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(`User ${data.user.name} created successfully!`);
+        showNotification(`User ${data.user.name} created successfully.`);
         setShowAddUserModal(false);
         setNewUserForm({ name: '', email: '', role: 'trader', tier: 'futures_forex', isTrial: false, preferredMarket: 'Both', riskLimit: '1%' });
         fetchAllData();
@@ -347,7 +392,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(`🎉 Subscription dates updated & converted from trial to active subscription for ${data.user.name}`);
+        showNotification(`Subscription dates updated & converted to active membership for ${data.user.name}`);
         setSelectedUser(data.user);
         fetchAllData();
       } else {
@@ -432,7 +477,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(`Coupon ${data.coupon.code} created!`);
+        showNotification(`Coupon ${data.coupon.code} created.`);
         setShowCouponModal(false);
         fetchAllData();
       } else {
@@ -453,9 +498,9 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(`Tag ${data.tag.name} created!`);
+        showNotification(`Tag ${data.tag.name} created.`);
         setShowTagModal(false);
-        setNewTagForm({ name: '', color: '#3b82f6', description: '' });
+        setNewTagForm({ name: '', color: '#7c4dff', description: '' });
         fetchAllData();
       }
     } catch (e: any) {
@@ -473,7 +518,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(`Cohort Group ${data.group.name} created!`);
+        showNotification(`Cohort Group ${data.group.name} created.`);
         setShowGroupModal(false);
         setNewGroupForm({ name: '', description: '', tierAssignment: 'futures_forex' });
         fetchAllData();
@@ -493,7 +538,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(`Announcement broadcasted to ${data.recipientCount} traders!`);
+        showNotification(`Announcement broadcasted to ${data.recipientCount} traders.`);
         setShowBroadcastModal(false);
         setBroadcastForm({ targetType: 'all', targetId: '', title: '', message: '' });
         fetchAllData();
@@ -754,7 +799,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
     navigator.clipboard.writeText(text).then(() => {
       setCopiedSuccess(true);
       setTimeout(() => setCopiedSuccess(false), 2500);
-      showNotification(`Copied ${emails.length} email addresses to clipboard!`);
+      showNotification(`Copied ${emails.length} email addresses to clipboard.`);
     }).catch(err => {
       showNotification('Failed to copy to clipboard: ' + err.message, true);
     });
@@ -769,14 +814,14 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       targetIds = ctSelectedUserIds;
     } else if (ctTargetType === 'group') {
       if (!ctSelectedGroupId) {
-        alert('Please select a Cohort Group');
+        showTrialBanner('Please select a Cohort Group before assigning a trial.', 'error');
         setAssigningTrial(false);
         return;
       }
       targetIds = [ctSelectedGroupId];
     } else if (ctTargetType === 'tag') {
       if (!ctSelectedTagId) {
-        alert('Please select a Tag');
+        showTrialBanner('Please select a Tag before assigning a trial.', 'error');
         setAssigningTrial(false);
         return;
       }
@@ -784,7 +829,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
     }
 
     if (targetIds.length === 0) {
-      alert('Please select at least one target user, group, or tag.');
+      showTrialBanner('Please select at least one target user, group, or tag.', 'error');
       setAssigningTrial(false);
       return;
     }
@@ -813,30 +858,44 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setTrialNotice(`🎉 Custom Trial assigned successfully to ${data.affectedCount} user(s)!`);
-        setTimeout(() => setTrialNotice(null), 5000);
+        showTrialBanner(`Custom Trial assigned successfully to ${data.affectedCount} user(s).`, 'success');
+        showNotification(`Custom Trial assigned to ${data.affectedCount} user(s).`);
         fetchAllData();
       } else {
-        alert(`⚠️ ${data.error || 'Failed to assign custom trial'}`);
+        const errText = data.error || 'Failed to assign custom trial';
+        showTrialBanner(errText, 'error');
+        showNotification(errText, true);
       }
     } catch (err: any) {
-      alert(`⚠️ Error: ${err.message}`);
+      const errText = `Error: ${err.message}`;
+      showTrialBanner(errText, 'error');
+      showNotification(errText, true);
     } finally {
       setAssigningTrial(false);
     }
   };
 
-  const handleCreateCouponFromTrial = async () => {
+  const handleOpenTrialCouponPrompt = () => {
     const defaultCode = `${ctName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 5).toUpperCase()}${ctDays || 14}`;
-    const code = prompt('Enter a new Coupon Code for this Custom Trial config:', defaultCode);
-    if (!code) return;
+    setTrialCouponCodeInput(defaultCode);
+    setShowTrialCouponPrompt(true);
+  };
 
+  const handleCreateCouponFromTrial = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const code = trialCouponCodeInput.trim();
+    if (!code) {
+      showTrialBanner('Please enter a coupon code to generate.', 'error');
+      return;
+    }
+
+    setCreatingTrialCoupon(true);
     try {
       const res = await fetch(`${API_BASE}/api/user-management/coupons`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-admin-email': adminEmail },
         body: JSON.stringify({
-          code: code.trim().toUpperCase(),
+          code: code.toUpperCase(),
           discountType: 'trial_extension',
           discountValue: ctDays || 14,
           maxRedemptions: 1000,
@@ -846,13 +905,21 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
       });
       const data = await res.json();
       if (res.ok) {
-        alert(`🎟️ Custom Coupon "${code.toUpperCase()}" created successfully! Users redeeming this coupon will receive this Custom Trial.`);
+        const msg = `Custom Coupon "${code.toUpperCase()}" created. Users redeeming this coupon will receive this Custom Trial.`;
+        showTrialBanner(msg, 'success');
+        showNotification(msg);
+        setShowTrialCouponPrompt(false);
         fetchAllData();
       } else {
-        alert(`⚠️ ${data.error || 'Failed to create coupon'}`);
+        const errText = data.error || 'Failed to create coupon';
+        showTrialBanner(errText, 'error');
+        showNotification(errText, true);
       }
     } catch (err: any) {
-      alert(`⚠️ ${err.message}`);
+      showTrialBanner(err.message, 'error');
+      showNotification(err.message, true);
+    } finally {
+      setCreatingTrialCoupon(false);
     }
   };
 
@@ -862,37 +929,70 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
   const pausedCount = users.filter(u => u.status === 'paused').length;
   const activeCouponsCount = coupons.filter(c => c.status === 'active').length;
 
+  const matchingControlUsers = users
+    .filter(u =>
+      u.name.toLowerCase().includes(controlSearchQuery.toLowerCase()) ||
+      u.email.toLowerCase().includes(controlSearchQuery.toLowerCase())
+    )
+    .slice(0, 8);
+
   return (
     <div className="ums-container">
       {/* Header Bar */}
       <div className="ums-header">
-        <div className="ums-title-box">
-          <h2>
-            🛡️ User Management System
-            {isSuperAdmin ? (
-              <span className="ums-badge-super">Superadmin Access</span>
-            ) : (
-              <span className="ums-badge-admin">Admin Control</span>
-            )}
-          </h2>
-          <p>Manage traders, custom subscription dates, pause logic, trials, coupons, cohorts & automated alerts.</p>
+        <div className="ums-title-wrap">
+          <span className={`ums-title-icon ${isSuperAdmin ? 'is-super' : ''}`} aria-hidden="true">
+            <ConsoleIcon name="shield" size={20} />
+          </span>
+          <div className="ums-title-box">
+            <h2>
+              <span>User Management System</span>
+              {isSuperAdmin ? (
+                <span className="ums-badge-super">Superadmin Access</span>
+              ) : (
+                <span className="ums-badge-admin">Admin Control</span>
+              )}
+            </h2>
+            <p>Manage traders, custom subscription dates, pause logic, trials, coupons, cohorts &amp; automated alerts.</p>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button className="ums-btn-secondary" onClick={() => { setExportScope('all'); setShowExportModal(true); }}>
-            📥 Export Users & Email Lists
+
+        <div className="ums-header-actions">
+          <button
+            type="button"
+            className="ums-btn-secondary"
+            onClick={() => { setExportScope('all'); setShowExportModal(true); }}
+          >
+            <ConsoleIcon name="file-text" size={14} />
+            <span>Export Users &amp; Email Lists</span>
           </button>
-          <button className="ums-btn-secondary" onClick={fetchAllData} disabled={loading}>
-            {loading ? 'Refreshing...' : '🔄 Refresh Data'}
+          <button type="button" className="ums-btn-secondary" onClick={fetchAllData} disabled={loading}>
+            <ConsoleIcon name="refresh" size={14} />
+            <span>{loading ? 'Refreshing...' : 'Refresh Data'}</span>
           </button>
-          <button className="ums-btn-primary" onClick={() => setShowAddUserModal(true)}>
-            + Add New Trader
+          <button type="button" className="ums-btn-primary" onClick={() => setShowAddUserModal(true)}>
+            <span>+ Add New Trader</span>
           </button>
         </div>
       </div>
 
-      {/* Alerts */}
-      {successMsg && <div style={{ background: 'rgba(16,185,129,0.2)', color: '#34d399', padding: '0.75rem', borderRadius: '8px', border: '1px solid #10b981' }}>{successMsg}</div>}
-      {errorMsg && <div style={{ background: 'rgba(225,29,72,0.2)', color: '#f43f5e', padding: '0.75rem', borderRadius: '8px', border: '1px solid #e11d48' }}>{errorMsg}</div>}
+      {/* Inline Status Alerts */}
+      {successMsg && (
+        <div className="ums-banner is-success" role="status" aria-live="polite">
+          <span>{successMsg}</span>
+          <button type="button" className="ums-banner-close" aria-label="Dismiss message" onClick={() => setSuccessMsg('')}>
+            <ConsoleIcon name="x" size={15} />
+          </button>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="ums-banner is-error" role="alert">
+          <span>{errorMsg}</span>
+          <button type="button" className="ums-banner-close" aria-label="Dismiss error" onClick={() => setErrorMsg('')}>
+            <ConsoleIcon name="x" size={15} />
+          </button>
+        </div>
+      )}
 
       {/* Metrics Grid */}
       <div className="ums-metrics-grid">
@@ -914,93 +1014,145 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         <div className="ums-metric-card">
           <span className="ums-metric-label">Active Coupons</span>
           <span className="ums-metric-value">{activeCouponsCount}</span>
-          <span className="ums-metric-sub">Vouchers & Trial Passes</span>
+          <span className="ums-metric-sub">Vouchers &amp; Trial Passes</span>
         </div>
       </div>
 
       {/* Nav Tabs */}
-      <div className="ums-nav-tabs">
-        <button className={`ums-tab-btn ${activeTab === 'users' ? 'active' : ''}`} onClick={() => setActiveTab('users')}>
-          👥 Users Directory ({filteredUsers.length})
+      <div className="ums-nav-tabs" role="tablist" aria-label="User management sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'users'}
+          className={`ums-tab-btn ${activeTab === 'users' ? 'active' : ''}`}
+          onClick={() => setActiveTab('users')}
+        >
+          <ConsoleIcon name="users" size={15} />
+          <span>Users Directory</span>
+          <span className="ums-tab-count">{filteredUsers.length}</span>
         </button>
-        <button className={`ums-tab-btn ${activeTab === 'subscriptions' ? 'active' : ''}`} onClick={() => setActiveTab('subscriptions')}>
-          ⚡ Subscription & Trial Control
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'subscriptions'}
+          className={`ums-tab-btn ${activeTab === 'subscriptions' ? 'active' : ''}`}
+          onClick={() => setActiveTab('subscriptions')}
+        >
+          <ConsoleIcon name="engine" size={15} />
+          <span>Subscription &amp; Trial Control</span>
         </button>
-        <button className={`ums-tab-btn ${activeTab === 'coupons' ? 'active' : ''}`} onClick={() => setActiveTab('coupons')}>
-          🎟️ Coupon Code Engine ({coupons.length})
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'coupons'}
+          className={`ums-tab-btn ${activeTab === 'coupons' ? 'active' : ''}`}
+          onClick={() => setActiveTab('coupons')}
+        >
+          <ConsoleIcon name="ledger" size={15} />
+          <span>Coupon Engine</span>
+          <span className="ums-tab-count">{coupons.length}</span>
         </button>
-        <button className={`ums-tab-btn ${activeTab === 'tags_groups' ? 'active' : ''}`} onClick={() => setActiveTab('tags_groups')}>
-          🏷️ Tags & Cohort Groups
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'tags_groups'}
+          className={`ums-tab-btn ${activeTab === 'tags_groups' ? 'active' : ''}`}
+          onClick={() => setActiveTab('tags_groups')}
+        >
+          <ConsoleIcon name="assets" size={15} />
+          <span>Tags &amp; Cohorts</span>
         </button>
-        <button className={`ums-tab-btn ${activeTab === 'notifications' ? 'active' : ''}`} onClick={() => setActiveTab('notifications')}>
-          🔔 Notification Hub
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'notifications'}
+          className={`ums-tab-btn ${activeTab === 'notifications' ? 'active' : ''}`}
+          onClick={() => setActiveTab('notifications')}
+        >
+          <ConsoleIcon name="signals" size={15} />
+          <span>Notification Hub</span>
         </button>
-        <button className={`ums-tab-btn ${activeTab === 'audit_logs' ? 'active' : ''}`} onClick={() => setActiveTab('audit_logs')}>
-          📜 System Audit Logs
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'audit_logs'}
+          className={`ums-tab-btn ${activeTab === 'audit_logs' ? 'active' : ''}`}
+          onClick={() => setActiveTab('audit_logs')}
+        >
+          <ConsoleIcon name="audit" size={15} />
+          <span>Audit Logs</span>
         </button>
       </div>
 
       {/* TAB 1: USERS DIRECTORY */}
       {activeTab === 'users' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className="ums-section-stack">
           {/* Toolbar */}
           <div className="ums-toolbar">
-            <input
-              type="text"
-              className="ums-search-input"
-              placeholder="🔍 Search name, email, or user ID..."
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-            />
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <select className="ums-filter-select" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
+            <div className="ums-search-wrap">
+              <span className="ums-search-icon" aria-hidden="true">
+                <ConsoleIcon name="search" size={15} />
+              </span>
+              <input
+                type="text"
+                className="ums-search-input"
+                placeholder="Search name, email, or user ID..."
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+              />
+            </div>
+
+            <div className="ums-toolbar-filters">
+              <select className="ums-filter-select" aria-label="Filter by role" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
                 <option value="">All Roles</option>
                 <option value="trader">Trader</option>
                 <option value="admin">Admin</option>
                 <option value="super_admin">Super Admin</option>
               </select>
-              <select className="ums-filter-select" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <select className="ums-filter-select" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
                 <option value="">All Statuses</option>
                 <option value="active">Active</option>
                 <option value="paused">Paused</option>
                 <option value="expired">Expired</option>
                 <option value="suspended">Suspended</option>
+                <option value="pending_deletion">Pending Deletion</option>
               </select>
-              <select className="ums-filter-select" value={tierFilter} onChange={e => setTierFilter(e.target.value)}>
+              <select className="ums-filter-select" aria-label="Filter by tier" value={tierFilter} onChange={e => setTierFilter(e.target.value)}>
                 <option value="">All Tiers</option>
-                <option value="futures_forex">Futures & Forex</option>
+                <option value="futures_forex">Futures &amp; Forex</option>
                 <option value="forex_only">Forex Only</option>
                 <option value="free">Free Tier</option>
               </select>
               <button
                 type="button"
                 className="ums-btn-secondary"
-                style={{ whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
                 onClick={() => { setExportScope(filteredUsers.length !== users.length ? 'filtered' : 'all'); setShowExportModal(true); }}
                 title="Export user directory as CSV or clean email list"
               >
-                📥 Export Users ({filteredUsers.length})
+                <ConsoleIcon name="file-text" size={14} />
+                <span>Export ({filteredUsers.length})</span>
               </button>
             </div>
           </div>
 
           {/* Bulk Action Bar */}
           {selectedUserIds.length > 0 && (
-            <div style={{ background: 'rgba(56,189,248,0.15)', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <span>Selected <strong>{selectedUserIds.length}</strong> user(s)</span>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div className="ums-bulk-bar">
+              <span>
+                Selected <strong className="ums-num">{selectedUserIds.length}</strong> user(s)
+              </span>
+              <div className="ums-bulk-actions">
                 <button
                   type="button"
-                  className="ums-btn-secondary"
-                  style={{ borderColor: 'rgba(56,189,248,0.5)', background: 'rgba(56,189,248,0.2)' }}
+                  className="ums-btn-vault ums-btn-sm"
                   onClick={() => { setExportScope('selected'); setShowExportModal(true); }}
                 >
-                  📥 Export Selected ({selectedUserIds.length})
+                  Export Selected ({selectedUserIds.length})
                 </button>
-                <button className="ums-btn-secondary" onClick={() => handleBulkAction('extend_trial_7d')}>+7d Trial</button>
-                <button className="ums-btn-secondary" onClick={() => handleBulkAction('extend_sub_30d')}>+30d Sub</button>
-                <button className="ums-btn-secondary" onClick={() => handleBulkAction('pause')}>Pause Selected</button>
-                <button className="ums-btn-secondary" onClick={() => handleBulkAction('resume')}>Resume Selected</button>
+                <button type="button" className="ums-btn-secondary ums-btn-sm" onClick={() => handleBulkAction('extend_trial_7d')}>+7d Trial</button>
+                <button type="button" className="ums-btn-secondary ums-btn-sm" onClick={() => handleBulkAction('extend_sub_30d')}>+30d Sub</button>
+                <button type="button" className="ums-btn-secondary ums-btn-sm" onClick={() => handleBulkAction('pause')}>Pause Selected</button>
+                <button type="button" className="ums-btn-secondary ums-btn-sm" onClick={() => handleBulkAction('resume')}>Resume Selected</button>
               </div>
             </div>
           )}
@@ -1010,9 +1162,10 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
             <table className="ums-table">
               <thead>
                 <tr>
-                  <th style={{ width: '40px' }}>
+                  <th className="ums-col-checkbox">
                     <input
                       type="checkbox"
+                      aria-label="Select all filtered users"
                       onChange={e => setSelectedUserIds(e.target.checked ? filteredUsers.map(u => u.id) : [])}
                       checked={selectedUserIds.length > 0 && selectedUserIds.length === filteredUsers.length}
                     />
@@ -1022,14 +1175,14 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                   <th>Tier</th>
                   <th>Status</th>
                   <th>Subscription / Trial Expiry</th>
-                  <th>Tags & Cohorts</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th>Tags &amp; Cohorts</th>
+                  <th className="ums-col-actions">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                    <td colSpan={8} className="ums-empty-cell">
                       No matching users found.
                     </td>
                   </tr>
@@ -1039,6 +1192,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                       <td>
                         <input
                           type="checkbox"
+                          aria-label={`Select ${user.name}`}
                           checked={selectedUserIds.includes(user.id)}
                           onChange={e => {
                             if (e.target.checked) setSelectedUserIds([...selectedUserIds, user.id]);
@@ -1047,37 +1201,37 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                         />
                       </td>
                       <td>
-                        <div style={{ fontWeight: 700, color: '#f8fafc' }}>{user.name}</div>
-                        <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>{user.email}</div>
+                        <div className="ums-user-name">{user.name}</div>
+                        <div className="ums-user-email">{user.email}</div>
                       </td>
                       <td>
-                        <span className={`status-pill ${user.role === 'super_admin' ? 'expired' : user.role === 'admin' ? 'active' : 'trialing'}`}>
-                          {user.role}
+                        <span className={`ums-role-pill ${user.role}`}>
+                          {formatRoleLabel(user.role)}
                         </span>
                       </td>
                       <td>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#38bdf8' }}>{user.tier}</span>
+                        <span className="ums-tier-label">{user.tier}</span>
                       </td>
                       <td>
                         <span className={`status-pill ${user.status}`}>
-                          {user.status}
+                          {formatStatusLabel(user.status)}
                         </span>
                       </td>
                       <td>
                         {user.isTrial ? (
                           <div>
-                            <span style={{ fontSize: '0.75rem', background: 'rgba(168,85,247,0.2)', color: '#c084fc', padding: '0.15rem 0.4rem', borderRadius: '4px', fontWeight: 600 }}>VIP Trial</span>
-                            <div style={{ fontSize: '0.75rem', color: '#cbd5e1', marginTop: '2px' }}>
+                            <span className="ums-trial-tag">VIP Trial</span>
+                            <div className="ums-expiry-sub ums-num">
                               Expires: {user.trialExpiresAt ? new Date(user.trialExpiresAt).toLocaleDateString() : 'N/A'}
                             </div>
                           </div>
                         ) : (
                           <div>
-                            <span style={{ fontSize: '0.78rem', color: '#e2e8f0' }}>
+                            <span className="ums-expiry-sub ums-num">
                               {user.subscriptionEnd ? new Date(user.subscriptionEnd).toLocaleDateString() : 'Active (Custom)'}
                             </span>
                             {user.pauseStartDate && (
-                              <div style={{ fontSize: '0.7rem', color: '#fbbf24' }}>
+                              <div className="ums-paused-sub ums-num">
                                 Paused ({user.pausedRemainingDays}d frozen)
                               </div>
                             )}
@@ -1085,20 +1239,25 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                         )}
                       </td>
                       <td>
-                        {user.tags && user.tags.map(t => <span key={t} className="tag-badge" style={{ background: '#6366f1' }}>{t}</span>)}
-                        {user.groups && user.groups.map(g => <span key={g} className="group-badge">{g}</span>)}
+                        {user.tags && user.tags.map(t => (
+                          <span key={t} className="tag-badge">{t}</span>
+                        ))}
+                        {user.groups && user.groups.map(g => (
+                          <span key={g} className="group-badge">{g}</span>
+                        ))}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
+                      <td className="ums-col-actions">
+                        <div className="ums-row-actions">
                           <button
-                            className="ums-btn-secondary"
+                            type="button"
+                            className="ums-btn-vault ums-btn-sm"
                             onClick={() => handleImpersonateUser(user)}
-                            style={{ border: '1px solid #38bdf8', color: '#38bdf8' }}
                           >
-                            🕵️ Impersonate
+                            Impersonate
                           </button>
                           <button
-                            className="ums-btn-secondary"
+                            type="button"
+                            className="ums-btn-secondary ums-btn-sm"
                             onClick={() => {
                               setSelectedUser(user);
                               setActiveTab('subscriptions');
@@ -1109,7 +1268,7 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                               setAutoResumeDate(user.pauseResumeDate ? user.pauseResumeDate.split('T')[0] : '');
                             }}
                           >
-                            ⚙️ Manage User
+                            Manage
                           </button>
                         </div>
                       </td>
@@ -1124,75 +1283,60 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
       {/* TAB 2: SUBSCRIPTIONS & TRIALS CONTROL */}
       {activeTab === 'subscriptions' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          <h3>⚡ Subscription Pause, Resumption & Trial Control Center</h3>
+        <div className="ums-section-stack">
+          <h3 className="ums-section-title">Subscription Pause, Resumption &amp; Trial Control Center</h3>
 
           {/* SEARCH & SELECT TRADER */}
-          <div style={{
-            background: 'rgba(15, 23, 42, 0.8)',
-            border: '1px solid rgba(255, 215, 0, 0.3)',
-            borderRadius: '12px',
-            padding: '20px',
-            boxShadow: '0 0 25px rgba(255, 215, 0, 0.05)'
-          }}>
-            <h4 style={{ margin: 0, color: '#ffd700', fontSize: '1.05rem', fontWeight: 900, marginBottom: '8px' }}>
-              🔍 SEARCH & SELECT TRADER TO MANAGE
-            </h4>
-            <span style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'block', marginBottom: '12px' }}>
-              Search for a user by name or email address to manage their role, tier, custom dates, freeze options, or extend their trial access.
-            </span>
-            <div style={{ position: 'relative' }}>
+          <div className="ums-panel is-gold-frame">
+            <div className="ums-panel-header is-compact">
+              <div>
+                <h4 className="ums-panel-title is-gold">Search &amp; Select Trader to Manage</h4>
+                <p className="ums-panel-desc">
+                  Search for a user by name or email address to manage their role, tier, custom dates, freeze options, or extend trial access.
+                </p>
+              </div>
+            </div>
+
+            <div className="ums-control-search-wrap">
               <input
                 type="text"
+                className="ums-input"
                 placeholder="Type name or email address to search..."
                 value={controlSearchQuery}
                 onChange={e => {
                   setControlSearchQuery(e.target.value);
                   setShowControlSearchResults(true);
                 }}
-                style={{ width: '100%', padding: '10px 14px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.88rem' }}
               />
               {showControlSearchResults && controlSearchQuery.trim() && (
-                <div style={{
-                  position: 'absolute',
-                  top: '100%',
-                  left: 0,
-                  right: 0,
-                  background: '#0f172a',
-                  border: '1px solid #334155',
-                  borderRadius: '6px',
-                  marginTop: '4px',
-                  maxHeight: '200px',
-                  overflowY: 'auto',
-                  zIndex: 10,
-                  boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.5)'
-                }}>
-                  {users
-                    .filter(u => u.name.toLowerCase().includes(controlSearchQuery.toLowerCase()) || u.email.toLowerCase().includes(controlSearchQuery.toLowerCase()))
-                    .slice(0, 8)
-                    .map(u => (
-                      <div
-                        key={u.id}
-                        onClick={() => {
-                          setSelectedUser(u);
-                          setControlSearchQuery('');
-                          setShowControlSearchResults(false);
-                          const defaultStart = u.subscriptionStart ? u.subscriptionStart.split('T')[0] : new Date().toISOString().split('T')[0];
-                          const defaultEnd = u.subscriptionEnd ? u.subscriptionEnd.split('T')[0] : new Date(Date.now() + 365 * 86400000).toISOString().split('T')[0];
-                          setCustomStartDate(defaultStart);
-                          setCustomEndDate(defaultEnd);
-                          setAutoResumeDate(u.pauseResumeDate ? u.pauseResumeDate.split('T')[0] : '');
-                          setCtSelectedUserIds([u.id]);
-                        }}
-                        style={{ padding: '10px 12px', cursor: 'pointer', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '0.85rem', color: '#ccc' }}
-                        onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.05)'}
-                        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                      >
-                        <strong>{u.name}</strong> · {u.email} ({u.role} · {u.tier})
-                      </div>
-                    ))}
-                  {users.filter(u => u.name.toLowerCase().includes(controlSearchQuery.toLowerCase()) || u.email.toLowerCase().includes(controlSearchQuery.toLowerCase())).length === 0 && (
-                    <div style={{ padding: '10px 12px', fontSize: '0.85rem', color: '#64748b' }}>No matching traders found</div>
+                <div className="ums-search-dropdown" role="listbox">
+                  {matchingControlUsers.map(u => (
+                    <button
+                      type="button"
+                      key={u.id}
+                      className="ums-search-option"
+                      onClick={() => {
+                        setSelectedUser(u);
+                        setControlSearchQuery('');
+                        setShowControlSearchResults(false);
+                        const defaultStart = u.subscriptionStart ? u.subscriptionStart.split('T')[0] : new Date().toISOString().split('T')[0];
+                        const defaultEnd = u.subscriptionEnd ? u.subscriptionEnd.split('T')[0] : new Date(Date.now() + 365 * 86400000).toISOString().split('T')[0];
+                        setCustomStartDate(defaultStart);
+                        setCustomEndDate(defaultEnd);
+                        setAutoResumeDate(u.pauseResumeDate ? u.pauseResumeDate.split('T')[0] : '');
+                        setCtSelectedUserIds([u.id]);
+                      }}
+                    >
+                      <span>
+                        <strong>{u.name}</strong> · {u.email}
+                      </span>
+                      <span className="ums-search-option-meta">
+                        {formatRoleLabel(u.role)} · {u.tier}
+                      </span>
+                    </button>
+                  ))}
+                  {matchingControlUsers.length === 0 && (
+                    <div className="ums-search-empty">No matching traders found</div>
                   )}
                 </div>
               )}
@@ -1201,118 +1345,98 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
           {/* INLINE USER PROFILE EDITOR */}
           {selectedUser && (
-            <div style={{
-              background: 'rgba(15, 23, 42, 0.85)',
-              border: '1px solid rgba(255, 215, 0, 0.4)',
-              borderRadius: '12px',
-              padding: '24px',
-              boxShadow: '0 0 30px rgba(255, 215, 0, 0.08)',
-              color: '#fff'
-            }}>
-              {/* Header */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '16px', marginBottom: '20px' }}>
-                <h4 style={{ margin: 0, color: '#ffd700', fontSize: '1.25rem', fontWeight: 900 }}>
-                  ⚙️ MANAGE TRADER PROFILE: {selectedUser.name}
-                </h4>
+            <div className="ums-panel is-gold-frame">
+              <div className="ums-panel-header">
+                <div>
+                  <h4 className="ums-panel-title is-gold">Manage Trader Profile: {selectedUser.name}</h4>
+                  <p className="ums-panel-desc">{selectedUser.email}</p>
+                </div>
                 <button
+                  type="button"
+                  className="ums-btn-danger ums-btn-sm"
                   onClick={() => {
                     setSelectedUser(null);
                     setCtSelectedUserIds([]);
                   }}
-                  style={{ background: 'rgba(239, 68, 68, 0.15)', border: '1px solid #ef4444', color: '#f87171', padding: '6px 14px', borderRadius: '6px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 700 }}
                 >
-                  Clear Selection ✕
+                  <ConsoleIcon name="x" size={14} />
+                  <span>Clear Selection</span>
                 </button>
               </div>
 
-              {/* Multi-Column Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-                
+              <div className="ums-profile-grid">
                 {/* Column 1: Profile Overview */}
-                <div style={{ background: 'rgba(30,41,59,0.3)', padding: '18px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <h5 style={{ margin: 0, fontSize: '0.9rem', color: '#38bdf8', fontWeight: 800 }}>👤 Account Information</h5>
-                  
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'linear-gradient(135deg, #ffd700, #c084fc)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.5rem', fontWeight: 900, color: '#090314' }}>
+                <div className="ums-subcard is-full-height">
+                  <h5 className="ums-subcard-title">Account Information</h5>
+
+                  <div className="ums-identity-row">
+                    <div className="ums-avatar" aria-hidden="true">
                       {selectedUser.name.charAt(0).toUpperCase()}
                     </div>
                     <div>
-                      <div style={{ fontWeight: 800, fontSize: '1rem' }}>{selectedUser.name}</div>
-                      <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>{selectedUser.email}</div>
+                      <div className="ums-user-name">{selectedUser.name}</div>
+                      <div className="ums-user-email">{selectedUser.email}</div>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.85rem', marginTop: '10px' }}>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Account Status:</span>{' '}
-                      <span className={`status-pill ${selectedUser.status === 'active' ? 'active' : selectedUser.status === 'paused' ? 'paused' : 'expired'}`} style={{ display: 'inline-block', marginLeft: '4px' }}>
-                        {selectedUser.status}
+                  <div className="ums-meta-list">
+                    <div className="ums-meta-row">
+                      <span className="ums-meta-key">Account Status</span>
+                      <span className={`status-pill ${selectedUser.status}`}>
+                        {formatStatusLabel(selectedUser.status)}
                       </span>
                     </div>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Role:</span>{' '}
-                      <span className={`status-pill ${selectedUser.role === 'super_admin' ? 'expired' : selectedUser.role === 'admin' ? 'active' : 'trialing'}`} style={{ display: 'inline-block', marginLeft: '4px' }}>
-                        {selectedUser.role}
+                    <div className="ums-meta-row">
+                      <span className="ums-meta-key">Role</span>
+                      <span className={`ums-role-pill ${selectedUser.role}`}>
+                        {formatRoleLabel(selectedUser.role)}
                       </span>
                     </div>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Access Tier:</span>{' '}
-                      <span style={{ color: '#38bdf8', fontWeight: 700, marginLeft: '4px' }}>{selectedUser.tier}</span>
+                    <div className="ums-meta-row">
+                      <span className="ums-meta-key">Access Tier</span>
+                      <span className="ums-tier-label">{selectedUser.tier}</span>
                     </div>
-                    {selectedUser.isTrial ? (
-                      <div style={{ background: 'rgba(255, 215, 0, 0.08)', border: '1px solid rgba(255,215,0,0.18)', padding: '10px 12px', borderRadius: '6px', marginTop: '8px' }}>
-                        <div style={{ color: '#ffd700', fontSize: '0.78rem', fontWeight: 800 }}>⭐ Trial Active:</div>
-                        <div style={{ fontSize: '0.82rem', fontWeight: 600, marginTop: '2px', color: '#fef08a' }}>
-                          Expires: {selectedUser.trialExpiresAt ? new Date(selectedUser.trialExpiresAt).toLocaleString() : 'N/A'}
-                        </div>
-                      </div>
-                    ) : (
-                      <div style={{ background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', padding: '10px 12px', borderRadius: '6px', marginTop: '8px' }}>
-                        <div style={{ color: '#38bdf8', fontSize: '0.78rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          📅 Full Membership Active
-                        </div>
-                        <div style={{ fontSize: '0.82rem', fontWeight: 600, marginTop: '2px', color: '#e0f2fe' }}>
-                          {selectedUser.subscriptionStart ? selectedUser.subscriptionStart.split('T')[0] : 'Active'} &rarr; {selectedUser.subscriptionEnd ? selectedUser.subscriptionEnd.split('T')[0] : 'No Expiration Set'}
-                        </div>
-                      </div>
-                    )}
                   </div>
+
+                  {selectedUser.isTrial ? (
+                    <div className="ums-membership-box is-trial">
+                      <div className="ums-membership-label">Trial Active</div>
+                      <div className="ums-membership-val ums-num">
+                        Expires: {selectedUser.trialExpiresAt ? new Date(selectedUser.trialExpiresAt).toLocaleString() : 'N/A'}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ums-membership-box">
+                      <div className="ums-membership-label">Full Membership Active</div>
+                      <div className="ums-membership-val ums-num">
+                        {selectedUser.subscriptionStart ? selectedUser.subscriptionStart.split('T')[0] : 'Active'} &rarr; {selectedUser.subscriptionEnd ? selectedUser.subscriptionEnd.split('T')[0] : 'No Expiration Set'}
+                      </div>
+                    </div>
+                  )}
 
                   <button
                     type="button"
-                    className="ums-btn-primary"
+                    className="ums-btn-vault ums-btn-full ums-spacer-top"
                     onClick={() => handleImpersonateUser(selectedUser)}
-                    style={{
-                      background: 'linear-gradient(90deg, #0284c7 0%, #0369a1 100%)',
-                      color: '#fff',
-                      fontWeight: 900,
-                      width: '100%',
-                      marginTop: 'auto',
-                      padding: '10px',
-                      boxShadow: '0 0 15px rgba(2, 132, 199, 0.4)',
-                      cursor: 'pointer',
-                      border: 'none',
-                      borderRadius: '6px'
-                    }}
                   >
-                    🕵️ IMPERSONATE TRADER ACCOUNT
+                    Impersonate Trader Account
                   </button>
                 </div>
 
-                {/* Column 2: Settings Forms */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  
+                {/* Column 2: General & Custom Dates */}
+                <div className="ums-profile-col">
                   {/* Form A: General Role/Tier settings */}
-                  <div style={{ background: 'rgba(30,41,59,0.3)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                    <h5 style={{ margin: '0 0 12px 0', fontSize: '0.9rem', color: '#c084fc', fontWeight: 800 }}>⚡ General Settings</h5>
-                    
-                    <div style={{ display: 'flex', gap: '12px', marginBottom: '12px' }}>
-                      <div style={{ flex: 1 }}>
-                        <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>Role</label>
+                  <div className="ums-subcard">
+                    <h5 className="ums-subcard-title">Role &amp; Tier Access</h5>
+
+                    <div className="ums-inline-row">
+                      <div>
+                        <label className="ums-field-label" htmlFor="ums-edit-role">Role</label>
                         <select
+                          id="ums-edit-role"
+                          className="ums-select"
                           value={selectedUser.role}
                           onChange={e => setSelectedUser({ ...selectedUser, role: e.target.value as any })}
-                          style={{ width: '100%', padding: '8px', borderRadius: '4px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                         >
                           <option value="trader">Trader</option>
                           <option value="admin">Admin</option>
@@ -1320,12 +1444,13 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                         </select>
                       </div>
 
-                      <div style={{ flex: 1 }}>
-                        <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>Tier</label>
+                      <div>
+                        <label className="ums-field-label" htmlFor="ums-edit-tier">Tier</label>
                         <select
+                          id="ums-edit-tier"
+                          className="ums-select"
                           value={selectedUser.tier}
                           onChange={e => setSelectedUser({ ...selectedUser, tier: e.target.value })}
-                          style={{ width: '100%', padding: '8px', borderRadius: '4px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                         >
                           <option value="futures_forex">Futures &amp; Forex</option>
                           <option value="forex_only">Forex Only</option>
@@ -1335,153 +1460,116 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                     </div>
 
                     <button
-                      className="ums-btn-primary"
+                      type="button"
+                      className="ums-btn-primary ums-btn-full"
                       onClick={() => handleSaveProfile(selectedUser.id, selectedUser.role, selectedUser.tier)}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', border: 'none', background: '#3b82f6', color: '#fff' }}
                     >
-                      💾 Save Role &amp; Tier Access Settings
+                      Save Role &amp; Tier Access
                     </button>
                   </div>
 
                   {/* Form B: Custom Dates */}
-                  <div style={{
-                    background: 'rgba(30,41,59,0.3)',
-                    padding: '16px',
-                    borderRadius: '8px',
-                    border: customStartDate && customEndDate ? '1px solid rgba(255, 215, 0, 0.3)' : '1px solid rgba(255,255,255,0.05)',
-                    boxShadow: customStartDate && customEndDate ? '0 0 20px rgba(255, 215, 0, 0.06)' : 'none'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                      <h5 style={{ margin: 0, fontSize: '0.9rem', color: '#ffd700', fontWeight: 800 }}>📅 Custom Subscription Dates</h5>
+                  <div className={`ums-subcard ${customStartDate && customEndDate ? 'is-ready' : ''}`}>
+                    <div className="ums-subcard-header">
+                      <h5 className="ums-subcard-title">Custom Subscription Dates</h5>
                       {customStartDate && customEndDate && (
-                        <span style={{ fontSize: '0.72rem', background: 'rgba(34, 197, 94, 0.15)', color: '#4ade80', padding: '2px 8px', borderRadius: '4px', fontWeight: 700, border: '1px solid rgba(34, 197, 94, 0.3)' }}>
-                          ✓ Ready to Save
-                        </span>
+                        <span className="ums-ready-pill">Ready to Save</span>
                       )}
                     </div>
-                    <div style={{ display: 'flex', gap: '12px', marginBottom: '12px' }}>
-                      <div style={{ flex: 1 }}>
-                        <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>Start Date</label>
+
+                    <div className="ums-inline-row">
+                      <div>
+                        <label className="ums-field-label" htmlFor="ums-start-date">Start Date</label>
                         <input
+                          id="ums-start-date"
                           type="date"
+                          className={`ums-input ${customStartDate ? 'is-ready' : ''}`}
                           value={customStartDate}
                           onChange={e => setCustomStartDate(e.target.value)}
-                          style={{
-                            width: '100%',
-                            padding: '8px',
-                            borderRadius: '4px',
-                            background: '#0f172a',
-                            border: customStartDate ? '1px solid #ffd700' : '1px solid #334155',
-                            color: '#fff',
-                            fontSize: '0.85rem'
-                          }}
                         />
                       </div>
-                      <div style={{ flex: 1 }}>
-                        <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>End Date</label>
+                      <div>
+                        <label className="ums-field-label" htmlFor="ums-end-date">End Date</label>
                         <input
+                          id="ums-end-date"
                           type="date"
+                          className={`ums-input ${customEndDate ? 'is-ready' : ''}`}
                           value={customEndDate}
                           onChange={e => setCustomEndDate(e.target.value)}
-                          style={{
-                            width: '100%',
-                            padding: '8px',
-                            borderRadius: '4px',
-                            background: '#0f172a',
-                            border: customEndDate ? '1px solid #ffd700' : '1px solid #334155',
-                            color: '#fff',
-                            fontSize: '0.85rem'
-                          }}
                         />
                       </div>
                     </div>
+
                     <button
-                      className="ums-btn-primary"
+                      type="button"
+                      className="ums-btn-primary ums-btn-full"
                       onClick={() => handleCustomDates(selectedUser.id)}
                       disabled={savingCustomDates || !customStartDate || !customEndDate}
-                      style={{
-                        width: '100%',
-                        padding: '10px 14px',
-                        borderRadius: '6px',
-                        fontWeight: 800,
-                        fontSize: '0.85rem',
-                        cursor: (savingCustomDates || !customStartDate || !customEndDate) ? 'not-allowed' : 'pointer',
-                        border: 'none',
-                        background: customStartDate && customEndDate
-                          ? 'linear-gradient(135deg, #eab308 0%, #ca8a04 100%)'
-                          : 'rgba(51, 65, 85, 0.5)',
-                        color: customStartDate && customEndDate ? '#0f172a' : '#94a3b8',
-                        boxShadow: customStartDate && customEndDate ? '0 0 16px rgba(234, 179, 8, 0.45)' : 'none',
-                        transition: 'all 0.2s ease',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px'
-                      }}
                     >
-                      {savingCustomDates ? '⏳ Saving Custom Subscription Dates...' : '💾 Save Custom Subscription Dates'}
+                      {savingCustomDates ? 'Saving Custom Dates...' : 'Save Custom Subscription Dates'}
                     </button>
-                    <span style={{ fontSize: '0.72rem', color: '#38bdf8', display: 'block', marginTop: '8px', textAlign: 'center', fontWeight: 600 }}>
-                      ⚡ Setting custom dates automatically clears trial status &amp; activates membership.
+                    <span className="ums-helper-text">
+                      Setting custom dates automatically clears trial status and activates membership.
                     </span>
                   </div>
-
                 </div>
 
                 {/* Column 3: Pause/Resume, Coupons, Extensions */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  
+                <div className="ums-profile-col">
                   {/* Freeze / Pause */}
-                  <div style={{ background: 'rgba(30,41,59,0.3)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                    <h5 style={{ margin: '0 0 12px 0', fontSize: '0.9rem', color: '#fbbf24', fontWeight: 800 }}>⏸️ Freeze or Pause Access</h5>
+                  <div className="ums-subcard">
+                    <h5 className="ums-subcard-title">Freeze or Pause Access</h5>
                     {selectedUser.status === 'paused' ? (
-                      <div>
-                        <p style={{ fontSize: '0.82rem', color: '#94a3b8', margin: '0 0 12px 0' }}>
-                          Currently paused. {selectedUser.pausedRemainingDays} frozen days remaining.
+                      <>
+                        <p className="ums-helper-text">
+                          Currently paused. <strong className="ums-num">{selectedUser.pausedRemainingDays}</strong> frozen days remaining.
                         </p>
                         <button
-                          className="ums-btn-primary"
+                          type="button"
+                          className="ums-btn-success ums-btn-full"
                           onClick={() => handleResumeUser(selectedUser.id)}
-                          style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', border: 'none', background: '#22c55e', color: '#fff' }}
                         >
-                          ▶️ Resume Access
+                          Resume Access
                         </button>
-                      </div>
+                      </>
                     ) : (
-                      <div>
-                        <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>Optional Auto-Resume Date</label>
-                        <input
-                          type="date"
-                          value={autoResumeDate}
-                          onChange={e => setAutoResumeDate(e.target.value)}
-                          style={{ width: '100%', padding: '8px', borderRadius: '4px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem', marginBottom: '12px' }}
-                        />
+                      <>
+                        <div>
+                          <label className="ums-field-label" htmlFor="ums-auto-resume">Optional Auto-Resume Date</label>
+                          <input
+                            id="ums-auto-resume"
+                            type="date"
+                            className="ums-input"
+                            value={autoResumeDate}
+                            onChange={e => setAutoResumeDate(e.target.value)}
+                          />
+                        </div>
                         <button
-                          className="ums-btn-secondary"
+                          type="button"
+                          className="ums-btn-warn ums-btn-full"
                           onClick={() => handlePauseUser(selectedUser.id)}
-                          style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', border: '1px solid #fbbf24', color: '#fbbf24', background: 'transparent' }}
                         >
-                          ⏸️ Freeze Access Now
+                          Freeze Access Now
                         </button>
-                      </div>
+                      </>
                     )}
                   </div>
 
                   {/* Apply Coupon */}
-                  <div style={{ background: 'rgba(30,41,59,0.3)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                    <h5 style={{ margin: '0 0 12px 0', fontSize: '0.9rem', color: '#c084fc', fontWeight: 800 }}>🎟️ Apply Coupon Code</h5>
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                  <div className="ums-subcard">
+                    <h5 className="ums-subcard-title">Apply Coupon Code</h5>
+                    <div className="ums-inline-row">
                       <input
                         type="text"
+                        className="ums-input"
                         placeholder="Enter coupon code..."
                         value={applyCouponCode}
                         onChange={e => setApplyCouponCode(e.target.value)}
-                        style={{ flex: 1, padding: '8px', borderRadius: '4px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                       />
                       <button
-                        className="ums-btn-secondary"
+                        type="button"
+                        className="ums-btn-secondary ums-btn-auto"
                         onClick={() => handleApplyCoupon(selectedUser.email)}
-                        style={{ padding: '8px 16px', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer' }}
                       >
                         Apply
                       </button>
@@ -1489,91 +1577,90 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                   </div>
 
                   {/* Trial Extensions */}
-                  <div style={{ background: 'rgba(30,41,59,0.3)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                    <h5 style={{ margin: '0 0 12px 0', fontSize: '0.9rem', color: '#38bdf8', fontWeight: 800 }}>🎁 Trial Extension</h5>
-                    <div style={{ display: 'flex', gap: '10px' }}>
+                  <div className="ums-subcard">
+                    <h5 className="ums-subcard-title">Trial Extension</h5>
+                    <div className="ums-inline-row">
                       <button
-                        className="ums-btn-secondary"
+                        type="button"
+                        className="ums-btn-gold-outline"
                         onClick={() => handleExtendTrial(selectedUser.id, 7)}
-                        style={{ flex: 1, padding: '8px', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', border: '1px solid #38bdf8', color: '#38bdf8', background: 'transparent' }}
                       >
                         +7 Days Trial
                       </button>
                       <button
-                        className="ums-btn-secondary"
+                        type="button"
+                        className="ums-btn-gold-outline"
                         onClick={() => handleExtendTrial(selectedUser.id, 14)}
-                        style={{ flex: 1, padding: '8px', borderRadius: '6px', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', border: '1px solid #38bdf8', color: '#38bdf8', background: 'transparent' }}
                       >
                         +14 Days Trial
                       </button>
                     </div>
                   </div>
-
                 </div>
-
               </div>
             </div>
           )}
 
           {/* CUSTOM TRIAL & FEATURE PERMISSION BUILDER */}
-          <div style={{
-            background: 'rgba(15, 23, 42, 0.8)',
-            border: '1px solid rgba(56, 189, 248, 0.4)',
-            borderRadius: '12px',
-            padding: '20px',
-            boxShadow: '0 0 25px rgba(56, 189, 248, 0.1)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+          <div className="ums-panel is-vault-frame">
+            <div className="ums-panel-header">
               <div>
-                <h4 style={{ margin: 0, color: '#38bdf8', fontSize: '1.1rem', fontWeight: 900 }}>
-                  🎨 CREATE & ASSIGN CUSTOM TRIAL WITH FEATURE PERMISSIONS
-                </h4>
-                <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+                <h4 className="ums-panel-title">Create &amp; Assign Custom Trial with Feature Permissions</h4>
+                <p className="ums-panel-desc">
                   Configure custom trial durations, market access tiers, strategy limits, and assign directly to individual users, cohort groups, or tags.
-                </span>
+                </p>
               </div>
             </div>
 
             {trialNotice && (
-              <div style={{ padding: '10px 14px', background: 'rgba(34,197,94,0.15)', border: '1px solid #22c55e', color: '#4ade80', borderRadius: '6px', fontSize: '0.85rem', fontWeight: 800, marginBottom: '16px' }}>
-                {trialNotice}
+              <div
+                className={`ums-banner ${trialNotice.type === 'error' ? 'is-error' : 'is-success'}`}
+                style={{ marginBottom: '1rem' }}
+                role={trialNotice.type === 'error' ? 'alert' : 'status'}
+              >
+                <span>{trialNotice.text}</span>
+                <button
+                  type="button"
+                  className="ums-banner-close"
+                  aria-label="Dismiss trial notice"
+                  onClick={() => setTrialNotice(null)}
+                >
+                  <ConsoleIcon name="x" size={14} />
+                </button>
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px', marginBottom: '16px' }}>
-              {/* Trial Name */}
+            <div className="ums-trial-builder-grid">
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#e2e8f0', marginBottom: '6px' }}>
-                  TRIAL NAME / COHORT TITLE
-                </label>
+                <label className="ums-field-label" htmlFor="ct-name">Trial Name / Cohort Title</label>
                 <input
+                  id="ct-name"
                   type="text"
+                  className="ums-input"
                   value={ctName}
                   onChange={e => setCtName(e.target.value)}
                   placeholder="e.g. Asia Launch Cohort 14-Day VIP Trial"
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                 />
               </div>
 
-              {/* Duration Type & Length */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#fbbf24', marginBottom: '6px' }}>
-                  TRIAL DURATION & EXPIRATION
-                </label>
-                <div style={{ display: 'flex', gap: '8px' }}>
+                <label className="ums-field-label" htmlFor="ct-duration-type">Trial Duration &amp; Expiration</label>
+                <div className="ums-inline-row">
                   <select
+                    id="ct-duration-type"
+                    className="ums-select"
                     value={ctDurationType}
                     onChange={e => setCtDurationType(e.target.value as any)}
-                    style={{ padding: '8px 10px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                   >
                     <option value="days">Duration (Days)</option>
                     <option value="date">Specific End Date</option>
                   </select>
                   {ctDurationType === 'days' ? (
                     <select
+                      aria-label="Trial length in days"
+                      className="ums-select"
                       value={ctDays}
                       onChange={e => setCtDays(Number(e.target.value))}
-                      style={{ flex: 1, padding: '8px 10px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                     >
                       <option value={7}>7 Days</option>
                       <option value={14}>14 Days</option>
@@ -1584,56 +1671,51 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                     </select>
                   ) : (
                     <input
+                      aria-label="Specific trial end date"
                       type="date"
+                      className="ums-input"
                       value={ctExpiryDate}
                       onChange={e => setCtExpiryDate(e.target.value)}
-                      style={{ flex: 1, padding: '8px 10px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                     />
                   )}
                 </div>
               </div>
 
-              {/* Access Tier */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#38bdf8', marginBottom: '6px' }}>
-                  MARKET ACCESS TIER
-                </label>
+                <label className="ums-field-label" htmlFor="ct-tier">Market Access Tier</label>
                 <select
+                  id="ct-tier"
+                  className="ums-select"
                   value={ctTier}
                   onChange={e => setCtTier(e.target.value as any)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                 >
-                  <option value="futures_forex">Futures & Forex (Full Access)</option>
+                  <option value="futures_forex">Futures &amp; Forex (Full Access)</option>
                   <option value="forex_only">Forex Only</option>
                   <option value="free">Free Tier (Restricted)</option>
                 </select>
               </div>
 
-              {/* Strategy Access */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#c084fc', marginBottom: '6px' }}>
-                  STRATEGY PERMISSIONS
-                </label>
+                <label className="ums-field-label" htmlFor="ct-strategy">Strategy Permissions</label>
                 <select
+                  id="ct-strategy"
+                  className="ums-select"
                   value={ctStrategyAccess}
                   onChange={e => setCtStrategyAccess(e.target.value as any)}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                 >
-                  <option value="all">All Strategies (Manna Elite v1.2 & Manna SnD)</option>
+                  <option value="all">All Strategies (Manna Elite v1.2 &amp; Manna SnD)</option>
                   <option value="sentinel_v2">Manna Elite v1.2 Only</option>
                   <option value="manna_snd">Manna SnD Only</option>
                 </select>
               </div>
 
-              {/* Max Viewable Signals */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#34d399', marginBottom: '6px' }}>
-                  MAX SIGNALS VIEWABLE
-                </label>
+                <label className="ums-field-label" htmlFor="ct-max-signals">Max Signals Viewable</label>
                 <select
+                  id="ct-max-signals"
+                  className="ums-select"
                   value={ctMaxSignals}
                   onChange={e => setCtMaxSignals(Number(e.target.value))}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                 >
                   <option value={1}>1 Live Signal</option>
                   <option value={3}>3 Live Signals</option>
@@ -1642,65 +1724,52 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                 </select>
               </div>
 
-              {/* Position Calculator Toggle */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 800, color: '#f472b6', marginBottom: '6px' }}>
-                  POSITION CALCULATOR ACCESS
-                </label>
+                <span className="ums-field-label">Position Calculator Access</span>
                 <button
                   type="button"
                   onClick={() => setCtAllowCalculators(!ctAllowCalculators)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    background: ctAllowCalculators ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)',
-                    border: `1px solid ${ctAllowCalculators ? '#22c55e' : '#ef4444'}`,
-                    color: ctAllowCalculators ? '#4ade80' : '#f87171',
-                    fontWeight: 800,
-                    fontSize: '0.85rem',
-                    cursor: 'pointer'
-                  }}
+                  className={`${ctAllowCalculators ? 'ums-btn-success' : 'ums-btn-danger'} ums-btn-full`}
+                  aria-pressed={ctAllowCalculators}
                 >
-                  {ctAllowCalculators ? '✅ Calculators & Tools Enabled' : '🔒 Calculators Disabled'}
+                  {ctAllowCalculators ? 'Calculators & Tools Enabled' : 'Calculators Disabled'}
                 </button>
               </div>
             </div>
 
             {/* TARGET ASSIGNMENT SELECTION */}
-            <div style={{ background: 'rgba(30, 41, 59, 0.6)', padding: '14px', borderRadius: '8px', border: '1px solid #334155', marginBottom: '16px' }}>
-              <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 900, color: '#fbbf24', marginBottom: '8px' }}>
-                🎯 TARGET ASSIGNMENT (INDIVIDUAL USER, COHORT GROUP, OR TAG)
-              </label>
+            <div className="ums-target-box">
+              <span className="ums-field-label">Target Assignment (Individual User, Cohort Group, or Tag)</span>
 
-              <div style={{ display: 'flex', gap: '16px', marginBottom: '12px', flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.85rem', color: '#fff' }}>
+              <div className="ums-radio-group">
+                <label className="ums-radio-label">
                   <input type="radio" name="ctTarget" checked={ctTargetType === 'individual'} onChange={() => setCtTargetType('individual')} />
-                  👤 Specific Individual User(s)
+                  <span>Specific Individual User(s)</span>
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.85rem', color: '#fff' }}>
+                <label className="ums-radio-label">
                   <input type="radio" name="ctTarget" checked={ctTargetType === 'group'} onChange={() => setCtTargetType('group')} />
-                  👥 Entire Cohort Group
+                  <span>Entire Cohort Group</span>
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.85rem', color: '#fff' }}>
+                <label className="ums-radio-label">
                   <input type="radio" name="ctTarget" checked={ctTargetType === 'tag'} onChange={() => setCtTargetType('tag')} />
-                  🏷️ Tagged User Group
+                  <span>Tagged User Group</span>
                 </label>
               </div>
 
               {ctTargetType === 'individual' && (
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>
+                  <label className="ums-helper-text" htmlFor="ct-user-select" style={{ display: 'block', marginBottom: '6px' }}>
                     Select User(s) from directory (Hold Ctrl/Cmd to select multiple):
                   </label>
                   <select
+                    id="ct-user-select"
                     multiple
+                    className="ums-select-multi"
                     value={ctSelectedUserIds}
                     onChange={e => {
                       const opts = Array.from(e.target.selectedOptions).map(o => o.value);
                       setCtSelectedUserIds(opts);
                     }}
-                    style={{ width: '100%', height: '90px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.82rem', padding: '6px' }}
                   >
                     {users.map(u => (
                       <option key={u.id} value={u.id}>
@@ -1713,13 +1782,14 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
               {ctTargetType === 'group' && (
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>
+                  <label className="ums-helper-text" htmlFor="ct-group-select" style={{ display: 'block', marginBottom: '6px' }}>
                     Select Cohort Group:
                   </label>
                   <select
+                    id="ct-group-select"
+                    className="ums-select"
                     value={ctSelectedGroupId}
                     onChange={e => setCtSelectedGroupId(e.target.value)}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                   >
                     <option value="">Select a Group...</option>
                     {groups.map(g => (
@@ -1733,13 +1803,14 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
               {ctTargetType === 'tag' && (
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: '#94a3b8', marginBottom: '4px' }}>
+                  <label className="ums-helper-text" htmlFor="ct-tag-select" style={{ display: 'block', marginBottom: '6px' }}>
                     Select Tagged Group:
                   </label>
                   <select
+                    id="ct-tag-select"
+                    className="ums-select"
                     value={ctSelectedTagId}
                     onChange={e => setCtSelectedTagId(e.target.value)}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', background: '#0f172a', border: '1px solid #334155', color: '#fff', fontSize: '0.85rem' }}
                   >
                     <option value="">Select a Tag...</option>
                     {tags.map(t => (
@@ -1753,26 +1824,56 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
             </div>
 
             {/* ACTION BUTTONS */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', flexWrap: 'wrap' }}>
+            <div className="ums-trial-actions">
               <button
                 type="button"
-                className="ums-btn-secondary"
-                onClick={handleCreateCouponFromTrial}
-                style={{ border: '1px solid #fbbf24', color: '#fbbf24' }}
+                className="ums-btn-gold-outline"
+                onClick={handleOpenTrialCouponPrompt}
               >
-                🎟️ Generate Custom Coupon from this Config
+                Generate Custom Coupon from Config
               </button>
               <button
                 type="button"
                 className="ums-btn-primary"
                 onClick={handleAssignCustomTrial}
                 disabled={assigningTrial}
-                style={{ background: 'linear-gradient(90deg, #0284c7 0%, #0369a1 100%)', color: '#fff', fontWeight: 900 }}
               >
-                {assigningTrial ? '⏳ Assigning Trial...' : '⚡ ASSIGN CUSTOM TRIAL NOW'}
+                {assigningTrial ? 'Assigning Trial...' : 'Assign Custom Trial Now'}
               </button>
             </div>
+
+            {/* Inline Coupon Code Prompt (Replaces Blocking window.prompt) */}
+            {showTrialCouponPrompt && (
+              <form onSubmit={handleCreateCouponFromTrial} className="ums-inline-coupon-bar">
+                <label className="ums-field-label" htmlFor="ums-trial-coupon-code">
+                  New Coupon Code for This Custom Trial ({ctDays || 14}d · {ctTier})
+                </label>
+                <div className="ums-inline-coupon-row">
+                  <input
+                    id="ums-trial-coupon-code"
+                    type="text"
+                    className="ums-input"
+                    value={trialCouponCodeInput}
+                    onChange={e => setTrialCouponCodeInput(e.target.value)}
+                    placeholder="e.g. VIPCO14"
+                    autoFocus
+                  />
+                  <button type="submit" className="ums-btn-primary" disabled={creatingTrialCoupon}>
+                    {creatingTrialCoupon ? 'Creating...' : 'Confirm & Create Coupon'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ums-btn-secondary"
+                    onClick={() => setShowTrialCouponPrompt(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
+
+          {/* Subscriptions Quick Table */}
           <div className="ums-table-wrapper">
             <table className="ums-table">
               <thead>
@@ -1781,40 +1882,40 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                   <th>Current State</th>
                   <th>Subscription End Date</th>
                   <th>Pause / Auto-Resume Info</th>
-                  <th>Quick Actions</th>
+                  <th className="ums-col-actions">Quick Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {users.map(u => (
                   <tr key={u.id}>
                     <td>
-                      <div style={{ fontWeight: 700 }}>{u.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>{u.email}</div>
+                      <div className="ums-user-name">{u.name}</div>
+                      <div className="ums-user-email">{u.email}</div>
                     </td>
                     <td>
-                      <span className={`status-pill ${u.status}`}>{u.status}</span>
+                      <span className={`status-pill ${u.status}`}>{formatStatusLabel(u.status)}</span>
                     </td>
-                    <td>
+                    <td className="ums-num">
                       {u.subscriptionEnd ? new Date(u.subscriptionEnd).toLocaleDateString() : 'Custom Date'}
                     </td>
                     <td>
                       {u.status === 'paused' ? (
-                        <div style={{ color: '#fbbf24', fontSize: '0.8rem' }}>
+                        <div className="ums-paused-sub ums-num">
                           Paused on {u.pauseStartDate ? new Date(u.pauseStartDate).toLocaleDateString() : 'Now'}
                           <div>Auto-Resume: {u.pauseResumeDate ? new Date(u.pauseResumeDate).toLocaleDateString() : 'Manual'}</div>
                         </div>
                       ) : (
-                        <span style={{ color: '#64748b', fontSize: '0.8rem' }}>Not paused</span>
+                        <span className="ums-helper-text">Not paused</span>
                       )}
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <td className="ums-col-actions">
+                      <div className="ums-row-actions">
                         {u.status === 'paused' ? (
-                          <button className="ums-btn-secondary" onClick={() => handleResumeUser(u.id)}>▶️ Resume Now</button>
+                          <button type="button" className="ums-btn-success ums-btn-sm" onClick={() => handleResumeUser(u.id)}>Resume Now</button>
                         ) : (
-                          <button className="ums-btn-secondary" onClick={() => handlePauseUser(u.id)}>⏸️ Pause Access</button>
+                          <button type="button" className="ums-btn-warn ums-btn-sm" onClick={() => handlePauseUser(u.id)}>Pause Access</button>
                         )}
-                        <button className="ums-btn-secondary" onClick={() => handleExtendTrial(u.id, 7)}>+7d Trial</button>
+                        <button type="button" className="ums-btn-secondary ums-btn-sm" onClick={() => handleExtendTrial(u.id, 7)}>+7d Trial</button>
                       </div>
                     </td>
                   </tr>
@@ -1827,25 +1928,28 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
       {/* TAB 3: COUPONS ENGINE */}
       {activeTab === 'coupons' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3>🎟️ System Coupon Codes & Vouchers</h3>
-            <button className="ums-btn-primary" onClick={() => setShowCouponModal(true)}>+ Create New Coupon</button>
+        <div className="ums-section-stack">
+          <div className="ums-section-header">
+            <h3 className="ums-section-title">System Coupon Codes &amp; Vouchers</h3>
+            <button type="button" className="ums-btn-primary" onClick={() => setShowCouponModal(true)}>
+              + Create New Coupon
+            </button>
           </div>
+
           <div className="ums-coupons-grid">
             {coupons.map(coupon => (
               <div key={coupon.id} className="ums-coupon-card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="ums-coupon-header">
                   <span className="ums-coupon-code">{coupon.code}</span>
-                  <span className={`status-pill ${coupon.status}`}>{coupon.status}</span>
+                  <span className={`status-pill ${coupon.status}`}>{formatStatusLabel(coupon.status)}</span>
                 </div>
-                <div style={{ fontSize: '0.85rem', color: '#cbd5e1' }}>
-                  Type: <strong>{coupon.discountType}</strong> ({coupon.discountValue} {coupon.discountType === 'percentage' ? '%' : 'off'})
+                <div className="ums-coupon-detail">
+                  Type: <strong>{coupon.discountType.replace(/_/g, ' ')}</strong> (<span className="ums-num">{coupon.discountValue}{coupon.discountType === 'percentage' ? '%' : ' off'}</span>)
                 </div>
-                <div style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+                <div className="ums-coupon-meta ums-num">
                   Redemptions: {coupon.currentRedemptions} / {coupon.maxRedemptions}
                 </div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                <div className="ums-coupon-meta">
                   Tiers: {coupon.applicableTiers}
                 </div>
               </div>
@@ -1856,30 +1960,32 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
       {/* TAB 4: TAGS & COHORTS */}
       {activeTab === 'tags_groups' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+        <div className="ums-tags-groups-grid">
           {/* Tags Box */}
-          <div style={{ background: 'rgba(30,41,59,0.4)', padding: '1.25rem', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h4>🏷️ Dynamic User Tags</h4>
-              <button className="ums-btn-secondary" onClick={() => setShowTagModal(true)}>+ New Tag</button>
+          <div className="ums-list-card">
+            <div className="ums-list-card-header">
+              <h4>Dynamic User Tags</h4>
+              <button type="button" className="ums-btn-secondary ums-btn-sm" onClick={() => setShowTagModal(true)}>
+                + New Tag
+              </button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div className="ums-list-items">
               {tags.map(tag => (
-                <div key={tag.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(15,23,42,0.6)', padding: '0.75rem', borderRadius: '8px' }}>
+                <div key={tag.id} className="ums-list-row">
                   <div>
                     <span className="tag-badge" style={{ background: tag.color }}>{tag.name}</span>
-                    <span style={{ fontSize: '0.78rem', color: '#94a3b8', marginLeft: '0.5rem' }}>{tag.description}</span>
+                    {tag.description && <span className="ums-group-desc" style={{ marginLeft: '0.45rem' }}>{tag.description}</span>}
                   </div>
                   <button
-                    className="ums-btn-secondary"
+                    type="button"
+                    className="ums-btn-gold-outline ums-btn-sm"
                     onClick={() => {
                       setCtTargetType('tag');
                       setCtSelectedTagId(tag.id);
                       setActiveTab('subscriptions');
                     }}
-                    style={{ fontSize: '0.72rem', padding: '3px 8px' }}
                   >
-                    ⚡ Assign Trial
+                    Assign Trial
                   </button>
                 </div>
               ))}
@@ -1887,32 +1993,32 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
           </div>
 
           {/* Cohort Groups Box */}
-          <div style={{ background: 'rgba(30,41,59,0.4)', padding: '1.25rem', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h4>👥 Cohort User Groups</h4>
-              <button className="ums-btn-secondary" onClick={() => setShowGroupModal(true)}>+ New Cohort Group</button>
+          <div className="ums-list-card">
+            <div className="ums-list-card-header">
+              <h4>Cohort User Groups</h4>
+              <button type="button" className="ums-btn-secondary ums-btn-sm" onClick={() => setShowGroupModal(true)}>
+                + New Cohort Group
+              </button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div className="ums-list-items">
               {groups.map(group => (
-                <div key={group.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(15,23,42,0.6)', padding: '0.75rem', borderRadius: '8px' }}>
+                <div key={group.id} className="ums-list-row">
                   <div>
-                    <div style={{ fontWeight: 700, color: '#38bdf8' }}>{group.name}</div>
-                    <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>{group.description}</div>
+                    <div className="ums-group-name">{group.name}</div>
+                    {group.description && <div className="ums-group-desc">{group.description}</div>}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '0.8rem', background: 'rgba(51,65,85,0.8)', padding: '0.2rem 0.6rem', borderRadius: '9999px' }}>
-                      {group.memberCount || 0} members
-                    </span>
+                  <div className="ums-bulk-actions">
+                    <span className="ums-member-count">{group.memberCount || 0} members</span>
                     <button
-                      className="ums-btn-secondary"
+                      type="button"
+                      className="ums-btn-gold-outline ums-btn-sm"
                       onClick={() => {
                         setCtTargetType('group');
                         setCtSelectedGroupId(group.id);
                         setActiveTab('subscriptions');
                       }}
-                      style={{ fontSize: '0.72rem', padding: '3px 8px' }}
                     >
-                      ⚡ Assign Custom Trial
+                      Assign Trial
                     </button>
                   </div>
                 </div>
@@ -1924,25 +2030,32 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
       {/* TAB 5: NOTIFICATION HUB */}
       {activeTab === 'notifications' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3>🔔 Automated Notifications & Announcements</h3>
-            <button className="ums-btn-primary" onClick={() => setShowBroadcastModal(true)}>📢 Send Broadcast Announcement</button>
+        <div className="ums-section-stack">
+          <div className="ums-section-header">
+            <h3 className="ums-section-title">Automated Notifications &amp; Announcements</h3>
+            <button type="button" className="ums-btn-primary" onClick={() => setShowBroadcastModal(true)}>
+              Send Broadcast Announcement
+            </button>
           </div>
 
-          <div style={{ background: 'rgba(30,41,59,0.4)', padding: '1.25rem', borderRadius: '12px' }}>
-            <h4>Notification Dispatch Log</h4>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '1rem' }}>
+          <div className="ums-list-card">
+            <div className="ums-list-card-header">
+              <h4>Notification Dispatch Log</h4>
+            </div>
+            <div className="ums-list-items">
               {notifications.length === 0 ? (
-                <div style={{ color: '#64748b' }}>No notifications dispatched yet.</div>
+                <div className="ums-helper-text">No notifications dispatched yet.</div>
               ) : (
                 notifications.map(n => (
-                  <div key={n.id} style={{ background: 'rgba(15,23,42,0.6)', padding: '0.75rem', borderRadius: '8px', borderLeft: '3px solid #38bdf8' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong style={{ color: '#f8fafc' }}>{n.title}</strong>
-                      <span style={{ fontSize: '0.75rem', color: '#64748b' }}>{new Date(n.createdAt).toLocaleTimeString()}</span>
+                  <div key={n.id} className="ums-notif-item">
+                    <div className="ums-notif-top">
+                      <span className="ums-notif-title">
+                        <span className="ums-notif-dot" aria-hidden="true" />
+                        <span>{n.title}</span>
+                      </span>
+                      <span className="ums-notif-time">{new Date(n.createdAt).toLocaleTimeString()}</span>
                     </div>
-                    <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.82rem', color: '#94a3b8' }}>{n.message}</p>
+                    <p className="ums-notif-msg">{n.message}</p>
                   </div>
                 ))
               )}
@@ -1953,22 +2066,20 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
 
       {/* TAB 6: AUDIT LOGS */}
       {activeTab === 'audit_logs' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          <h3>📜 System Admin Audit Trail</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+        <div className="ums-section-stack">
+          <h3 className="ums-section-title">System Admin Audit Trail</h3>
+          <div className="ums-list-items">
             {auditLogs.map(log => (
               <div key={log.id} className="audit-log-item">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 700, color: '#38bdf8' }}>{log.action}</span>
-                  <span style={{ fontSize: '0.75rem', color: '#64748b' }}>{new Date(log.createdAt).toLocaleString()}</span>
+                <div className="ums-audit-top">
+                  <span className="ums-audit-action">{log.action}</span>
+                  <span className="ums-notif-time">{new Date(log.createdAt).toLocaleString()}</span>
                 </div>
-                <div style={{ color: '#94a3b8' }}>
+                <div className="ums-audit-meta">
                   Executed by: <strong>{log.adminEmail}</strong> ({log.adminRole})
                 </div>
                 {log.detailsJson && (
-                  <pre style={{ margin: 0, fontSize: '0.75rem', background: 'rgba(0,0,0,0.3)', padding: '0.5rem', borderRadius: '4px', overflowX: 'auto' }}>
-                    {log.detailsJson}
-                  </pre>
+                  <pre className="ums-audit-pre">{log.detailsJson}</pre>
                 )}
               </div>
             ))}
@@ -1976,46 +2087,51 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         </div>
       )}
 
-
-
-      {/* MODAL 2: ADD USER */}
+      {/* MODAL: ADD USER */}
       {showAddUserModal && (
-        <div className="ums-modal-overlay">
+        <div
+          className="ums-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => { if (e.target === e.currentTarget) setShowAddUserModal(false); }}
+        >
           <div className="ums-modal-card">
             <div className="ums-modal-header">
-              <h3>+ Provision New Trader Account</h3>
-              <button className="ums-modal-close" onClick={() => setShowAddUserModal(false)}>✕</button>
+              <h3>Provision New Trader Account</h3>
+              <button type="button" className="ums-modal-close" aria-label="Close modal" onClick={() => setShowAddUserModal(false)}>
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
             <form onSubmit={handleAddUser} className="ums-modal-body">
               <div className="ums-form-group">
-                <label>Full Name</label>
-                <input type="text" required value={newUserForm.name} onChange={e => setNewUserForm({ ...newUserForm, name: e.target.value })} />
+                <label htmlFor="ums-new-name">Full Name</label>
+                <input id="ums-new-name" type="text" required value={newUserForm.name} onChange={e => setNewUserForm({ ...newUserForm, name: e.target.value })} />
               </div>
               <div className="ums-form-group">
-                <label>Email Address</label>
-                <input type="email" required value={newUserForm.email} onChange={e => setNewUserForm({ ...newUserForm, email: e.target.value })} />
+                <label htmlFor="ums-new-email">Email Address</label>
+                <input id="ums-new-email" type="email" required value={newUserForm.email} onChange={e => setNewUserForm({ ...newUserForm, email: e.target.value })} />
               </div>
               <div className="ums-form-row">
                 <div className="ums-form-group">
-                  <label>Role</label>
-                  <select value={newUserForm.role} onChange={e => setNewUserForm({ ...newUserForm, role: e.target.value as any })}>
+                  <label htmlFor="ums-new-role">Role</label>
+                  <select id="ums-new-role" value={newUserForm.role} onChange={e => setNewUserForm({ ...newUserForm, role: e.target.value as any })}>
                     <option value="trader">Trader</option>
                     <option value="admin">Admin</option>
                   </select>
                 </div>
                 <div className="ums-form-group">
-                  <label>Tier</label>
-                  <select value={newUserForm.tier} onChange={e => setNewUserForm({ ...newUserForm, tier: e.target.value })}>
-                    <option value="futures_forex">Futures & Forex</option>
+                  <label htmlFor="ums-new-tier">Tier</label>
+                  <select id="ums-new-tier" value={newUserForm.tier} onChange={e => setNewUserForm({ ...newUserForm, tier: e.target.value })}>
+                    <option value="futures_forex">Futures &amp; Forex</option>
                     <option value="forex_only">Forex Only</option>
                     <option value="free">Free</option>
                   </select>
                 </div>
               </div>
               <div className="ums-form-group">
-                <label>
+                <label className="ums-checkbox-label">
                   <input type="checkbox" checked={newUserForm.isTrial} onChange={e => setNewUserForm({ ...newUserForm, isTrial: e.target.checked })} />
-                  Issue 21-Day VIP Trial Pass
+                  <span>Issue 21-Day VIP Trial Pass</span>
                 </label>
               </div>
               <button type="submit" className="ums-btn-primary">Create User Profile</button>
@@ -2024,36 +2140,43 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         </div>
       )}
 
-      {/* MODAL 3: CREATE COUPON */}
+      {/* MODAL: CREATE COUPON */}
       {showCouponModal && (
-        <div className="ums-modal-overlay">
+        <div
+          className="ums-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => { if (e.target === e.currentTarget) setShowCouponModal(false); }}
+        >
           <div className="ums-modal-card">
             <div className="ums-modal-header">
-              <h3>🎟️ Create Coupon Code</h3>
-              <button className="ums-modal-close" onClick={() => setShowCouponModal(false)}>✕</button>
+              <h3>Create Coupon Code</h3>
+              <button type="button" className="ums-modal-close" aria-label="Close modal" onClick={() => setShowCouponModal(false)}>
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
             <form onSubmit={handleCreateCoupon} className="ums-modal-body">
               <div className="ums-form-group">
-                <label>Coupon Code</label>
-                <input type="text" required placeholder="e.g. SUMMER50" value={newCouponForm.code} onChange={e => setNewCouponForm({ ...newCouponForm, code: e.target.value })} />
+                <label htmlFor="ums-coupon-code-input">Coupon Code</label>
+                <input id="ums-coupon-code-input" type="text" required placeholder="e.g. SUMMER50" value={newCouponForm.code} onChange={e => setNewCouponForm({ ...newCouponForm, code: e.target.value })} />
               </div>
               <div className="ums-form-row">
                 <div className="ums-form-group">
-                  <label>Discount Type</label>
-                  <select value={newCouponForm.discountType} onChange={e => setNewCouponForm({ ...newCouponForm, discountType: e.target.value as any })}>
+                  <label htmlFor="ums-coupon-type">Discount Type</label>
+                  <select id="ums-coupon-type" value={newCouponForm.discountType} onChange={e => setNewCouponForm({ ...newCouponForm, discountType: e.target.value as any })}>
                     <option value="percentage">Percentage (%)</option>
                     <option value="fixed_amount">Fixed Amount ($)</option>
                     <option value="trial_extension">Trial Extension (Days)</option>
                   </select>
                 </div>
                 <div className="ums-form-group">
-                  <label>Discount Value</label>
-                  <input type="number" required value={newCouponForm.discountValue} onChange={e => setNewCouponForm({ ...newCouponForm, discountValue: Number(e.target.value) })} />
+                  <label htmlFor="ums-coupon-val">Discount Value</label>
+                  <input id="ums-coupon-val" type="number" required value={newCouponForm.discountValue} onChange={e => setNewCouponForm({ ...newCouponForm, discountValue: Number(e.target.value) })} />
                 </div>
               </div>
               <div className="ums-form-group">
-                <label>Max Redemptions</label>
-                <input type="number" value={newCouponForm.maxRedemptions} onChange={e => setNewCouponForm({ ...newCouponForm, maxRedemptions: Number(e.target.value) })} />
+                <label htmlFor="ums-coupon-max">Max Redemptions</label>
+                <input id="ums-coupon-max" type="number" value={newCouponForm.maxRedemptions} onChange={e => setNewCouponForm({ ...newCouponForm, maxRedemptions: Number(e.target.value) })} />
               </div>
               <button type="submit" className="ums-btn-primary">Generate Coupon Code</button>
             </form>
@@ -2061,22 +2184,29 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         </div>
       )}
 
-      {/* MODAL 4: CREATE TAG */}
+      {/* MODAL: CREATE TAG */}
       {showTagModal && (
-        <div className="ums-modal-overlay">
+        <div
+          className="ums-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => { if (e.target === e.currentTarget) setShowTagModal(false); }}
+        >
           <div className="ums-modal-card">
             <div className="ums-modal-header">
-              <h3>🏷️ Create Dynamic Tag</h3>
-              <button className="ums-modal-close" onClick={() => setShowTagModal(false)}>✕</button>
+              <h3>Create Dynamic Tag</h3>
+              <button type="button" className="ums-modal-close" aria-label="Close modal" onClick={() => setShowTagModal(false)}>
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
             <form onSubmit={handleCreateTag} className="ums-modal-body">
               <div className="ums-form-group">
-                <label>Tag Name</label>
-                <input type="text" required placeholder="e.g. High Volume Trader" value={newTagForm.name} onChange={e => setNewTagForm({ ...newTagForm, name: e.target.value })} />
+                <label htmlFor="ums-tag-name">Tag Name</label>
+                <input id="ums-tag-name" type="text" required placeholder="e.g. High Volume Trader" value={newTagForm.name} onChange={e => setNewTagForm({ ...newTagForm, name: e.target.value })} />
               </div>
               <div className="ums-form-group">
-                <label>Color</label>
-                <input type="color" value={newTagForm.color} onChange={e => setNewTagForm({ ...newTagForm, color: e.target.value })} />
+                <label htmlFor="ums-tag-color">Color</label>
+                <input id="ums-tag-color" type="color" value={newTagForm.color} onChange={e => setNewTagForm({ ...newTagForm, color: e.target.value })} />
               </div>
               <button type="submit" className="ums-btn-primary">Save Tag</button>
             </form>
@@ -2084,22 +2214,29 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         </div>
       )}
 
-      {/* MODAL 5: CREATE COHORT GROUP */}
+      {/* MODAL: CREATE COHORT GROUP */}
       {showGroupModal && (
-        <div className="ums-modal-overlay">
+        <div
+          className="ums-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => { if (e.target === e.currentTarget) setShowGroupModal(false); }}
+        >
           <div className="ums-modal-card">
             <div className="ums-modal-header">
-              <h3>👥 Create Cohort Group</h3>
-              <button className="ums-modal-close" onClick={() => setShowGroupModal(false)}>✕</button>
+              <h3>Create Cohort Group</h3>
+              <button type="button" className="ums-modal-close" aria-label="Close modal" onClick={() => setShowGroupModal(false)}>
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
             <form onSubmit={handleCreateGroup} className="ums-modal-body">
               <div className="ums-form-group">
-                <label>Cohort Group Name</label>
-                <input type="text" required placeholder="e.g. Q3 Mastery Cohort" value={newGroupForm.name} onChange={e => setNewGroupForm({ ...newGroupForm, name: e.target.value })} />
+                <label htmlFor="ums-group-name">Cohort Group Name</label>
+                <input id="ums-group-name" type="text" required placeholder="e.g. Q3 Mastery Cohort" value={newGroupForm.name} onChange={e => setNewGroupForm({ ...newGroupForm, name: e.target.value })} />
               </div>
               <div className="ums-form-group">
-                <label>Description</label>
-                <input type="text" placeholder="Cohort details..." value={newGroupForm.description} onChange={e => setNewGroupForm({ ...newGroupForm, description: e.target.value })} />
+                <label htmlFor="ums-group-desc">Description</label>
+                <input id="ums-group-desc" type="text" placeholder="Cohort details..." value={newGroupForm.description} onChange={e => setNewGroupForm({ ...newGroupForm, description: e.target.value })} />
               </div>
               <button type="submit" className="ums-btn-primary">Save Cohort Group</button>
             </form>
@@ -2107,30 +2244,37 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         </div>
       )}
 
-      {/* MODAL 6: BROADCAST ANNOUNCEMENT */}
+      {/* MODAL: BROADCAST ANNOUNCEMENT */}
       {showBroadcastModal && (
-        <div className="ums-modal-overlay">
+        <div
+          className="ums-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => { if (e.target === e.currentTarget) setShowBroadcastModal(false); }}
+        >
           <div className="ums-modal-card">
             <div className="ums-modal-header">
-              <h3>📢 Broadcast Announcement Notification</h3>
-              <button className="ums-modal-close" onClick={() => setShowBroadcastModal(false)}>✕</button>
+              <h3>Broadcast Announcement Notification</h3>
+              <button type="button" className="ums-modal-close" aria-label="Close modal" onClick={() => setShowBroadcastModal(false)}>
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
             <form onSubmit={handleBroadcastNotification} className="ums-modal-body">
               <div className="ums-form-group">
-                <label>Target Audience</label>
-                <select value={broadcastForm.targetType} onChange={e => setBroadcastForm({ ...broadcastForm, targetType: e.target.value })}>
+                <label htmlFor="ums-broadcast-target">Target Audience</label>
+                <select id="ums-broadcast-target" value={broadcastForm.targetType} onChange={e => setBroadcastForm({ ...broadcastForm, targetType: e.target.value })}>
                   <option value="all">All Active Users</option>
                   <option value="tag">Specific Tag Group</option>
                   <option value="group">Specific Cohort Group</option>
                 </select>
               </div>
               <div className="ums-form-group">
-                <label>Announcement Title</label>
-                <input type="text" required placeholder="e.g. New Killzone Strategy Activated" value={broadcastForm.title} onChange={e => setBroadcastForm({ ...broadcastForm, title: e.target.value })} />
+                <label htmlFor="ums-broadcast-title">Announcement Title</label>
+                <input id="ums-broadcast-title" type="text" required placeholder="e.g. New Killzone Strategy Activated" value={broadcastForm.title} onChange={e => setBroadcastForm({ ...broadcastForm, title: e.target.value })} />
               </div>
               <div className="ums-form-group">
-                <label>Message Content</label>
-                <textarea rows={4} required placeholder="Write message..." value={broadcastForm.message} onChange={e => setBroadcastForm({ ...broadcastForm, message: e.target.value })} />
+                <label htmlFor="ums-broadcast-msg">Message Content</label>
+                <textarea id="ums-broadcast-msg" rows={4} required placeholder="Write message..." value={broadcastForm.message} onChange={e => setBroadcastForm({ ...broadcastForm, message: e.target.value })} />
               </div>
               <button type="submit" className="ums-btn-primary">Dispatch Broadcast</button>
             </form>
@@ -2138,85 +2282,96 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
         </div>
       )}
 
-      {/* MODAL 7: EXPORT USERS & EMAIL LISTS */}
+      {/* MODAL: EXPORT USERS & EMAIL LISTS */}
       {showExportModal && (
-        <div className="ums-modal-overlay">
+        <div
+          className="ums-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={e => { if (e.target === e.currentTarget) setShowExportModal(false); }}
+        >
           <div className="ums-modal-card ums-export-modal-card">
             <div className="ums-modal-header">
               <div>
-                <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  📥 Export User Directory & Email Lists
-                </h3>
-                <p style={{ margin: '0.25rem 0 0 0', color: '#94a3b8', fontSize: '0.825rem' }}>
+                <h3>Export User Directory &amp; Email Lists</h3>
+                <p className="ums-modal-subtitle">
                   Export full account details, subscription metrics, trading preferences, and marketing email lists.
                 </p>
               </div>
-              <button className="ums-modal-close" onClick={() => setShowExportModal(false)}>✕</button>
+              <button type="button" className="ums-modal-close" aria-label="Close modal" onClick={() => setShowExportModal(false)}>
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
 
-            {/* Export Scope Selector */}
-            <div className="ums-export-scope-bar">
-              <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#94a3b8' }}>Target Scope:</span>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`ums-scope-chip ${exportScope === 'all' ? 'active' : ''}`}
-                  onClick={() => setExportScope('all')}
-                >
-                  🌐 Entire User Base ({users.length})
-                </button>
-                <button
-                  type="button"
-                  className={`ums-scope-chip ${exportScope === 'filtered' ? 'active' : ''}`}
-                  onClick={() => setExportScope('filtered')}
-                >
-                  🔍 Current Filtered View ({filteredUsers.length})
-                </button>
-                {selectedUserIds.length > 0 && (
+            <div className="ums-modal-body">
+              {/* Export Scope Selector */}
+              <div className="ums-export-scope-bar">
+                <span className="ums-export-scope-label">Target Scope</span>
+                <div className="ums-scope-chips">
                   <button
                     type="button"
-                    className={`ums-scope-chip ${exportScope === 'selected' ? 'active' : ''}`}
-                    onClick={() => setExportScope('selected')}
+                    className={`ums-scope-chip ${exportScope === 'all' ? 'active' : ''}`}
+                    onClick={() => setExportScope('all')}
                   >
-                    ✓ Selected Accounts ({selectedUserIds.length})
+                    Entire User Base ({users.length})
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className={`ums-scope-chip ${exportScope === 'filtered' ? 'active' : ''}`}
+                    onClick={() => setExportScope('filtered')}
+                  >
+                    Filtered View ({filteredUsers.length})
+                  </button>
+                  {selectedUserIds.length > 0 && (
+                    <button
+                      type="button"
+                      className={`ums-scope-chip ${exportScope === 'selected' ? 'active' : ''}`}
+                      onClick={() => setExportScope('selected')}
+                    >
+                      Selected Accounts ({selectedUserIds.length})
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
 
-            {/* Export Tabs */}
-            <div className="ums-export-tabs">
-              <button
-                type="button"
-                className={`ums-export-tab-btn ${exportModalTab === 'full_csv' ? 'active' : ''}`}
-                onClick={() => setExportModalTab('full_csv')}
-              >
-                📊 Master Full CSV (41 Data Points)
-              </button>
-              <button
-                type="button"
-                className={`ums-export-tab-btn ${exportModalTab === 'campaign_csv' ? 'active' : ''}`}
-                onClick={() => setExportModalTab('campaign_csv')}
-              >
-                ✉️ CRM & Email Campaign CSV
-              </button>
-              <button
-                type="button"
-                className={`ums-export-tab-btn ${exportModalTab === 'email_list' ? 'active' : ''}`}
-                onClick={() => setExportModalTab('email_list')}
-              >
-                📋 Quick Copy Email List
-              </button>
-            </div>
+              {/* Export Tabs */}
+              <div className="ums-export-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={exportModalTab === 'full_csv'}
+                  className={`ums-export-tab-btn ${exportModalTab === 'full_csv' ? 'active' : ''}`}
+                  onClick={() => setExportModalTab('full_csv')}
+                >
+                  Master Full CSV (41 Fields)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={exportModalTab === 'campaign_csv'}
+                  className={`ums-export-tab-btn ${exportModalTab === 'campaign_csv' ? 'active' : ''}`}
+                  onClick={() => setExportModalTab('campaign_csv')}
+                >
+                  CRM &amp; Email Campaign CSV
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={exportModalTab === 'email_list'}
+                  className={`ums-export-tab-btn ${exportModalTab === 'email_list' ? 'active' : ''}`}
+                  onClick={() => setExportModalTab('email_list')}
+                >
+                  Quick Copy Email List
+                </button>
+              </div>
 
-            <div className="ums-export-body">
               {/* TAB 1: MASTER FULL CSV */}
               {exportModalTab === 'full_csv' && (
                 <div className="ums-export-content-pane">
                   <div className="ums-export-info-box">
-                    <h4 style={{ margin: '0 0 0.5rem 0', color: '#60a5fa' }}>Complete Institutional CSV Export</h4>
-                    <p style={{ margin: 0, fontSize: '0.85rem', color: '#cbd5e1', lineHeight: '1.4' }}>
-                      Exports a full spreadsheet containing <strong>41 data points</strong> per account: Account ID, Full Name, Email, Role, Account Status, Password Setup Status, Created At, Last Active, Tier, Market Access, Subscription Status, Dates, Days Remaining, Billing Cycle, Auto Renew, Pause Details, Trial Lifecycle (Started, Expiry, Days Remaining, Extended Count), Custom Strategy Allocations, Max Signals, Calculators, Preferred Market, Risk Limit, Signals Viewed, Watchlist Count, Demo Trades Tagged, Coupons Redeemed, Open Tickets, Tags, Groups, and Holding Zone Status.
+                    <h4>Complete Institutional CSV Export</h4>
+                    <p>
+                      Exports a full spreadsheet containing <strong>41 data points</strong> per account: Account ID, Full Name, Email, Role, Account Status, Password Setup Status, Created At, Last Active, Tier, Market Access, Subscription Status, Dates, Days Remaining, Billing Cycle, Auto Renew, Pause Details, Trial Lifecycle, Custom Strategy Allocations, Max Signals, Calculators, Preferred Market, Risk Limit, Signals Viewed, Watchlist Count, Demo Trades Tagged, Coupons Redeemed, Open Tickets, Tags, Groups, and Holding Zone Status.
                     </p>
                   </div>
 
@@ -2227,35 +2382,33 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                     </div>
                     <div className="ums-preview-item">
                       <span className="label">Total Records</span>
-                      <span className="val" style={{ color: '#38bdf8' }}>{getTargetUsersForExport().length}</span>
+                      <span className="val is-gold">{getTargetUsersForExport().length}</span>
                     </div>
                     <div className="ums-preview-item">
                       <span className="label">Total Columns</span>
-                      <span className="val" style={{ color: '#a855f7' }}>41</span>
+                      <span className="val is-vault">41</span>
                     </div>
                     <div className="ums-preview-item">
-                      <span className="label">Character Encoding</span>
-                      <span className="val">UTF-8 BOM (Excel Ready)</span>
+                      <span className="label">Encoding</span>
+                      <span className="val">UTF-8 BOM</span>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+                  <div className="ums-export-actions">
                     <button
                       type="button"
                       className="ums-btn-primary"
-                      style={{ flex: 1, minWidth: '220px', padding: '0.75rem 1.25rem', fontSize: '0.95rem' }}
                       onClick={() => handleClientCsvDownload('full')}
                     >
-                      ⚡ Instant Download Full CSV ({getTargetUsersForExport().length})
+                      Download Full CSV ({getTargetUsersForExport().length})
                     </button>
                     <button
                       type="button"
                       className="ums-btn-secondary"
-                      style={{ padding: '0.75rem 1.25rem', fontSize: '0.95rem' }}
                       onClick={() => handleServerCsvDownload('full')}
                       title="Download via backend server stream"
                     >
-                      🌐 Server Stream CSV
+                      Server Stream CSV
                     </button>
                   </div>
                 </div>
@@ -2264,9 +2417,9 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
               {/* TAB 2: EMAIL CAMPAIGN CSV */}
               {exportModalTab === 'campaign_csv' && (
                 <div className="ums-export-content-pane">
-                  <div className="ums-export-info-box">
-                    <h4 style={{ margin: '0 0 0.5rem 0', color: '#34d399' }}>Marketing & CRM Import CSV</h4>
-                    <p style={{ margin: 0, fontSize: '0.85rem', color: '#cbd5e1', lineHeight: '1.4' }}>
+                  <div className="ums-export-info-box is-emerald">
+                    <h4>Marketing &amp; CRM Import CSV</h4>
+                    <p>
                       Clean, standardized CSV tailored for uploading straight into <strong>Mailchimp, ConvertKit, Klaviyo, Brevo, SendGrid, Beehiiv, or Google Sheets</strong>. Includes: Email Address, Full Name, Role, Account Status, Tier, Subscription Status, Trial Status, Trial Days Remaining, Tags, Groups, Preferred Market, Created At, and Last Active.
                     </p>
                   </div>
@@ -2278,30 +2431,28 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                     </div>
                     <div className="ums-preview-item">
                       <span className="label">Total Email Rows</span>
-                      <span className="val" style={{ color: '#34d399' }}>{getTargetUsersForExport().length}</span>
+                      <span className="val is-emerald">{getTargetUsersForExport().length}</span>
                     </div>
                     <div className="ums-preview-item">
                       <span className="label">Columns</span>
-                      <span className="val">13 Essential CRM Fields</span>
+                      <span className="val">13 CRM Fields</span>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+                  <div className="ums-export-actions">
                     <button
                       type="button"
-                      className="ums-btn-primary"
-                      style={{ flex: 1, minWidth: '220px', padding: '0.75rem 1.25rem', fontSize: '0.95rem', background: 'linear-gradient(135deg, #10b981 0%, #06b6d4 100%)' }}
+                      className="ums-btn-success"
                       onClick={() => handleClientCsvDownload('email_campaign')}
                     >
-                      ✉️ Download Campaign CSV ({getTargetUsersForExport().length})
+                      Download Campaign CSV ({getTargetUsersForExport().length})
                     </button>
                     <button
                       type="button"
                       className="ums-btn-secondary"
-                      style={{ padding: '0.75rem 1.25rem', fontSize: '0.95rem' }}
                       onClick={() => handleServerCsvDownload('email_campaign')}
                     >
-                      🌐 Server Stream CSV
+                      Server Stream CSV
                     </button>
                   </div>
                 </div>
@@ -2310,26 +2461,26 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
               {/* TAB 3: QUICK COPY EMAIL LIST */}
               {exportModalTab === 'email_list' && (
                 <div className="ums-export-content-pane">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '0.85rem', color: '#94a3b8' }}>Filter Cohort:</span>
+                  <div className="ums-email-controls">
+                    <div className="ums-email-control-group">
+                      <label htmlFor="ums-cohort-select">Filter Cohort:</label>
                       <select
+                        id="ums-cohort-select"
                         className="ums-filter-select"
                         value={emailListCohort}
                         onChange={e => setEmailListCohort(e.target.value as any)}
-                        style={{ padding: '0.35rem 0.65rem', fontSize: '0.85rem' }}
                       >
                         <option value="all">All Registered Accounts ({users.length})</option>
                         <option value="active">Active Paid Subscribers ({users.filter(u => u.status === 'active' && !u.isTrial).length})</option>
                         <option value="trials">Active VIP Trialists ({users.filter(u => u.isTrial && !u.trialExpired).length})</option>
-                        <option value="expired">Expired / Lapsed Traders (Win-back) ({users.filter(u => u.status === 'expired' || u.trialExpired || ((u as any).daysRemaining !== undefined && (u as any).daysRemaining <= 0)).length})</option>
+                        <option value="expired">Expired / Lapsed Traders ({users.filter(u => u.status === 'expired' || u.trialExpired || ((u as any).daysRemaining !== undefined && (u as any).daysRemaining <= 0)).length})</option>
                         <option value="forex">Forex Traders ({users.filter(u => u.preferredMarket === 'Forex' || u.tier === 'forex_only').length})</option>
                         <option value="futures">Futures Traders ({users.filter(u => u.preferredMarket === 'Futures' || u.tier === 'futures_forex').length})</option>
                       </select>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.85rem', color: '#94a3b8' }}>Separator:</span>
+                    <div className="ums-email-control-group">
+                      <span>Separator:</span>
                       <div className="ums-sep-toggle">
                         <button
                           type="button"
@@ -2356,10 +2507,9 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                     </div>
                   </div>
 
-                  {/* Email text preview box */}
-                  <div style={{ marginTop: '0.75rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', fontSize: '0.8rem', color: '#94a3b8' }}>
-                      <span>Preview ({getCohortEmailList().length} unique emails)</span>
+                  <div>
+                    <div className="ums-email-preview-header">
+                      <span className="ums-num">Preview ({getCohortEmailList().length} unique emails)</span>
                       <span>Ready to copy into Mailchimp, SendGrid, or Email Bcc</span>
                     </div>
                     <textarea
@@ -2371,14 +2521,13 @@ export const UserManagementSystem: React.FC<UserManagementProps> = ({
                     />
                   </div>
 
-                  <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.75rem' }}>
+                  <div className="ums-export-actions">
                     <button
                       type="button"
                       className="ums-btn-primary"
-                      style={{ flex: 1, padding: '0.75rem 1.25rem', fontSize: '0.95rem' }}
                       onClick={handleCopyEmailList}
                     >
-                      {copiedSuccess ? '✓ Copied to Clipboard!' : `📋 Copy ${getCohortEmailList().length} Emails to Clipboard`}
+                      {copiedSuccess ? 'Copied to Clipboard' : `Copy ${getCohortEmailList().length} Emails to Clipboard`}
                     </button>
                   </div>
                 </div>

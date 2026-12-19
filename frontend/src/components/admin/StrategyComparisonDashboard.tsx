@@ -3,7 +3,7 @@ import { API_BASE } from '../../config';
 import './StrategyComparisonDashboard.css';
 import { EquityCurve } from './EquityCurve';
 import { estimateTradeFeeR, getTradeMarketCategory, useFeesToggle } from '../../utils/rAccounting';
-
+import { ConsoleIcon } from './ui/ConsoleIcons';
 
 interface StrategyStat {
   strategyId: string;
@@ -62,6 +62,18 @@ interface ComparisonData {
   tradeLogs: any[];
 }
 
+function formatSignedR(val: number): string {
+  const clean = Object.is(val, -0) || val === 0 ? 0 : val;
+  return clean > 0 ? `+${clean}R` : `${clean}R`;
+}
+
+function getSessionToneClass(sessionStat: { totalTrades: number; totalR: number }): string {
+  if (sessionStat.totalTrades === 0) return 'scd-val-neutral';
+  if (sessionStat.totalR > 0) return 'scd-val-positive';
+  if (sessionStat.totalR < 0) return 'scd-val-negative';
+  return 'scd-val-neutral';
+}
+
 export const StrategyComparisonDashboard: React.FC = () => {
   const [timeframe, setTimeframe] = useState<'all' | '30d' | '7d' | '24h'>('all');
   const [market, setMarket] = useState<'both' | 'futures' | 'forex'>('both');
@@ -70,7 +82,7 @@ export const StrategyComparisonDashboard: React.FC = () => {
   const [assetVisibility, setAssetVisibility] = useState<'all' | 'displayed_only' | 'hidden_only'>('all');
   const [selectedInstrument, setSelectedInstrument] = useState<string>('all');
   const [includeFees, toggleFees] = useFeesToggle();
-  
+
   const [data, setData] = useState<ComparisonData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [showPromptModal, setShowPromptModal] = useState<boolean>(false);
@@ -96,6 +108,17 @@ export const StrategyComparisonDashboard: React.FC = () => {
   useEffect(() => {
     fetchComparisonData();
   }, [timeframe, market, session, selectedStrategyId, assetVisibility, selectedInstrument]);
+
+  useEffect(() => {
+    if (!showPromptModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowPromptModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPromptModal]);
 
   const displayData = useMemo(() => {
     if (!data || !includeFees) return data;
@@ -174,7 +197,7 @@ export const StrategyComparisonDashboard: React.FC = () => {
 
   const getPromptText = () => {
     if (!data) return '';
-    
+
     let goalPrompt = '';
     if (selectedPromptGoal === 'edge') {
       goalPrompt = `You are a quantitative trading strategy auditor. Analyze the attached strategy dataset from Manna Edge Markets 2.0.
@@ -201,7 +224,7 @@ export const StrategyComparisonDashboard: React.FC = () => {
 
 ---
 
-## 📊 DATASET OVERVIEW & SUMMARY METRICS
+## DATASET OVERVIEW & SUMMARY METRICS
 - **Timestamp:** ${data.timestamp}
 - **Filters Applied:** Timeframe=${data.filters.timeframe}, Market=${data.filters.market}, Session=${data.filters.session}, AssetScope=${data.filters.assetVisibility || 'all'}
 - **Total Combined Trades:** ${data.summary.totalCombinedTrades}
@@ -222,69 +245,73 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
   };
 
   return (
-    <div className="scd-container font-mono">
+    <div className="scd-container">
       {/* Dynamic Filter Controls Card */}
       <div className="scd-filter-card">
         <div className="scd-filter-header">
           <div className="scd-title-group">
-            <span className="scd-title-icon">⚔️</span>
+            <span className="scd-title-icon" aria-hidden="true">
+              <ConsoleIcon name="analytics" size={18} />
+            </span>
             <div>
-              <div className="scd-title-text">SUPER ADMIN STRATEGY SUCCESS &amp; COMPARISON MATRIX</div>
-              <div className="scd-subtitle">Real-time 80/20 scale-out analytics with turned-off vs active asset toggle &amp; LLM prompt exporter</div>
+              <h2 className="scd-title-text">Strategy Performance &amp; Comparison Matrix</h2>
+              <p className="scd-subtitle">
+                Real-time 80/20 scale-out analytics with turned-off vs active asset scope and LLM prompt export.
+              </p>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div className="scd-header-actions">
             <button
               type="button"
               onClick={toggleFees}
-              style={{
-                padding: '7px 14px',
-                borderRadius: '8px',
-                border: `1px solid ${includeFees ? 'rgba(245,158,11,0.75)' : 'rgba(255,255,255,0.2)'}`,
-                background: includeFees ? 'rgba(245,158,11,0.2)' : 'rgba(0,0,0,0.35)',
-                color: includeFees ? '#fbbf24' : 'rgba(255,255,255,0.8)',
-                fontWeight: 700,
-                fontSize: '0.78rem',
-                cursor: 'pointer',
-              }}
+              className={`scd-fees-btn ${includeFees ? 'is-active' : ''}`}
+              aria-pressed={includeFees}
               title="Toggle estimated broker round-turn fees & commissions on/off"
             >
-              💸 Fees: {includeFees ? 'ON' : 'OFF'}
+              <span className="scd-fees-dot" aria-hidden="true" />
+              <span>Fees: {includeFees ? 'ON' : 'OFF'}</span>
             </button>
             <button type="button" className="scd-refresh-btn" onClick={fetchComparisonData}>
-              🔄 {loading ? 'Computing...' : 'Refresh Analytics'}
+              <ConsoleIcon name="refresh" size={14} />
+              <span>{loading ? 'Computing...' : 'Refresh Analytics'}</span>
             </button>
           </div>
         </div>
 
-        {/* ── Asset Scope Switcher Bar (Turned Off vs On) ── */}
+        {/* Asset Scope Switcher Bar (Turned Off vs On) */}
         <div className="scd-asset-scope-bar">
-          <span className="scd-scope-label">🎯 Asset Scope (Results View):</span>
+          <span className="scd-scope-label">Asset Scope</span>
           <div className="scd-scope-pill-group">
             <button
               type="button"
               className={`scd-scope-btn ${assetVisibility === 'all' ? 'active all' : ''}`}
+              aria-pressed={assetVisibility === 'all'}
               onClick={() => setAssetVisibility('all')}
               title="Show results including both publicly displayed and turned-off / stealth assets"
             >
-              🌐 All Assets (Turned Off + On)
+              <span className="scd-dot is-vault" aria-hidden="true" />
+              <span>All Assets (Turned Off + On)</span>
             </button>
             <button
               type="button"
               className={`scd-scope-btn ${assetVisibility === 'displayed_only' ? 'active displayed' : ''}`}
+              aria-pressed={assetVisibility === 'displayed_only'}
               onClick={() => setAssetVisibility('displayed_only')}
               title="Show results for publicly displayed assets only (what clients & admins see)"
             >
-              🟢 Displayed Assets Only
+              <span className="scd-dot is-positive" aria-hidden="true" />
+              <span>Displayed Assets Only</span>
             </button>
             <button
               type="button"
               className={`scd-scope-btn ${assetVisibility === 'hidden_only' ? 'active hidden' : ''}`}
+              aria-pressed={assetVisibility === 'hidden_only'}
               onClick={() => setAssetVisibility('hidden_only')}
               title="Show results for turned-off / stealth assets only (internal Super Admin research)"
             >
-              🕶️ Turned-Off / Stealth Only
+              <span className="scd-dot is-warn" aria-hidden="true" />
+              <span>Turned-Off / Stealth Only</span>
             </button>
           </div>
         </div>
@@ -303,44 +330,44 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
 
           {/* Market Filter */}
           <div className="scd-filter-group">
-            <span className="scd-filter-label">Market Scope</span>
-            <select className="scd-select" value={market} onChange={(e) => setMarket(e.target.value as any)}>
-              <option value="both">🌐 All Markets (Futures + Forex)</option>
-              <option value="futures">📈 Futures Only</option>
-              <option value="forex">💱 Forex Only</option>
+            <label className="scd-filter-label" htmlFor="scd-market-select">Market Scope</label>
+            <select id="scd-market-select" className="scd-select" value={market} onChange={(e) => setMarket(e.target.value as any)}>
+              <option value="both">All Markets (Futures + Forex)</option>
+              <option value="futures">Futures Only</option>
+              <option value="forex">Forex Only</option>
             </select>
           </div>
 
           {/* Session Filter */}
           <div className="scd-filter-group">
-            <span className="scd-filter-label">Killzone Session</span>
-            <select className="scd-select" value={session} onChange={(e) => setSession(e.target.value as any)}>
-              <option value="all">⚡ All Killzone Sessions</option>
-              <option value="london">🇬🇧 London Session</option>
-              <option value="ny_am">🇺🇸 NY AM Session</option>
-              <option value="ny_pm">🌇 NY PM Session</option>
-              <option value="asia">🌏 Asian Session</option>
+            <label className="scd-filter-label" htmlFor="scd-session-select">Killzone Session</label>
+            <select id="scd-session-select" className="scd-select" value={session} onChange={(e) => setSession(e.target.value as any)}>
+              <option value="all">All Killzone Sessions</option>
+              <option value="london">London Session</option>
+              <option value="ny_am">NY AM Session</option>
+              <option value="ny_pm">NY PM Session</option>
+              <option value="asia">Asian Session</option>
             </select>
           </div>
 
           {/* Target Strategy Filter */}
           <div className="scd-filter-group">
-            <span className="scd-filter-label">Strategy Scope</span>
-            <select className="scd-select" value={selectedStrategyId} onChange={(e) => setSelectedStrategyId(e.target.value)}>
-              <option value="all">📊 All Registered Strategies</option>
+            <label className="scd-filter-label" htmlFor="scd-strategy-select">Strategy Scope</label>
+            <select id="scd-strategy-select" className="scd-select" value={selectedStrategyId} onChange={(e) => setSelectedStrategyId(e.target.value)}>
+              <option value="all">All Registered Strategies</option>
               {(data?.strategies || []).map(s => (
-                <option key={s.strategyId} value={s.strategyId}>🎯 {s.strategyName} ({s.strategyId})</option>
+                <option key={s.strategyId} value={s.strategyId}>{s.strategyName} ({s.strategyId})</option>
               ))}
             </select>
           </div>
 
           {/* Target Instrument Filter */}
           <div className="scd-filter-group">
-            <span className="scd-filter-label">Instrument Filter</span>
-            <select className="scd-select" value={selectedInstrument} onChange={(e) => setSelectedInstrument(e.target.value)}>
-              <option value="all">🌐 All Assets / Instruments</option>
+            <label className="scd-filter-label" htmlFor="scd-instrument-select">Instrument Filter</label>
+            <select id="scd-instrument-select" className="scd-select" value={selectedInstrument} onChange={(e) => setSelectedInstrument(e.target.value)}>
+              <option value="all">All Assets / Instruments</option>
               <optgroup label="Futures">
-                <option value="ES">ES (E-mini S&P 500)</option>
+                <option value="ES">ES (E-mini S&amp;P 500)</option>
                 <option value="NQ">NQ (E-mini Nasdaq 100)</option>
                 <option value="YM">YM (E-mini Dow)</option>
                 <option value="GC">GC (Gold Futures)</option>
@@ -364,11 +391,14 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
         </div>
       </div>
 
-      {/* ── Asset Scope Comparative Edge Banner ── */}
+      {/* Asset Scope Comparative Edge Banner */}
       {data?.summary?.assetScopeComparison && (
         <div className="scd-asset-comparison-card">
           <div className="comparison-card-title">
-            <span>🔬 ASSET VISIBILITY SCOPE COMPARISON (DISPLAYED VS TURNED-OFF ASSETS)</span>
+            <span className="comparison-title-left">
+              <span>Asset Visibility Scope Comparison (Displayed vs Turned-Off)</span>
+              {includeFees && <span className="scd-gross-tag">(Gross)</span>}
+            </span>
             <span className="current-scope-badge">
               Active View: {assetVisibility === 'all' ? 'All Assets' : assetVisibility === 'displayed_only' ? 'Displayed Assets Only' : 'Turned-Off Assets Only'}
             </span>
@@ -377,8 +407,8 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
           <div className="comparison-columns-grid">
             <div className={`scope-col ${assetVisibility === 'displayed_only' ? 'highlighted' : ''}`}>
               <div className="col-header">
-                <span className="col-icon">🟢</span>
-                <span className="col-name">DISPLAYED ASSETS (CLIENT VISIBLE)</span>
+                <span className="scd-dot is-positive" aria-hidden="true" />
+                <span className="col-name">Displayed Assets (Client Visible)</span>
               </div>
               <div className="col-metrics">
                 <div className="col-metric">
@@ -387,25 +417,25 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
                 </div>
                 <div className="col-metric">
                   <span className="c-label">Win Rate</span>
-                  <span className="c-val text-emerald">{data.summary.assetScopeComparison.displayedAssets.winRate}%</span>
+                  <span className="c-val scd-val-positive">{data.summary.assetScopeComparison.displayedAssets.winRate}%</span>
                 </div>
                 <div className="col-metric">
-                  <span className="c-label">Net Realized R</span>
-                  <span className={`c-val ${data.summary.assetScopeComparison.displayedAssets.totalR >= 0 ? 'text-emerald' : 'text-rose'}`}>
-                    {data.summary.assetScopeComparison.displayedAssets.totalR > 0 ? `+${data.summary.assetScopeComparison.displayedAssets.totalR}R` : `${data.summary.assetScopeComparison.displayedAssets.totalR}R`}
+                  <span className="c-label">Realized R</span>
+                  <span className={`c-val ${data.summary.assetScopeComparison.displayedAssets.totalR > 0 ? 'scd-val-positive' : data.summary.assetScopeComparison.displayedAssets.totalR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+                    {formatSignedR(data.summary.assetScopeComparison.displayedAssets.totalR)}
                   </span>
                 </div>
                 <div className="col-metric">
                   <span className="c-label">Expectancy</span>
-                  <span className="c-val">{data.summary.assetScopeComparison.displayedAssets.expectancyR}R</span>
+                  <span className="c-val">{formatSignedR(data.summary.assetScopeComparison.displayedAssets.expectancyR)}</span>
                 </div>
               </div>
             </div>
 
             <div className={`scope-col ${assetVisibility === 'hidden_only' ? 'highlighted' : ''}`}>
               <div className="col-header">
-                <span className="col-icon">🕶️</span>
-                <span className="col-name">TURNED-OFF / STEALTH (SUPER ADMIN ONLY)</span>
+                <span className="scd-dot is-warn" aria-hidden="true" />
+                <span className="col-name">Turned-Off / Stealth (Super Admin Only)</span>
               </div>
               <div className="col-metrics">
                 <div className="col-metric">
@@ -414,25 +444,25 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
                 </div>
                 <div className="col-metric">
                   <span className="c-label">Win Rate</span>
-                  <span className="c-val text-amber">{data.summary.assetScopeComparison.hiddenAssets.winRate}%</span>
+                  <span className="c-val scd-val-warn">{data.summary.assetScopeComparison.hiddenAssets.winRate}%</span>
                 </div>
                 <div className="col-metric">
-                  <span className="c-label">Net Realized R</span>
-                  <span className={`c-val ${data.summary.assetScopeComparison.hiddenAssets.totalR >= 0 ? 'text-emerald' : 'text-rose'}`}>
-                    {data.summary.assetScopeComparison.hiddenAssets.totalR > 0 ? `+${data.summary.assetScopeComparison.hiddenAssets.totalR}R` : `${data.summary.assetScopeComparison.hiddenAssets.totalR}R`}
+                  <span className="c-label">Realized R</span>
+                  <span className={`c-val ${data.summary.assetScopeComparison.hiddenAssets.totalR > 0 ? 'scd-val-positive' : data.summary.assetScopeComparison.hiddenAssets.totalR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+                    {formatSignedR(data.summary.assetScopeComparison.hiddenAssets.totalR)}
                   </span>
                 </div>
                 <div className="col-metric">
                   <span className="c-label">Expectancy</span>
-                  <span className="c-val">{data.summary.assetScopeComparison.hiddenAssets.expectancyR}R</span>
+                  <span className="c-val">{formatSignedR(data.summary.assetScopeComparison.hiddenAssets.expectancyR)}</span>
                 </div>
               </div>
             </div>
 
             <div className={`scope-col combined ${assetVisibility === 'all' ? 'highlighted' : ''}`}>
               <div className="col-header">
-                <span className="col-icon">🌐</span>
-                <span className="col-name">COMBINED SYSTEM (ALL TRACKED)</span>
+                <span className="scd-dot is-vault" aria-hidden="true" />
+                <span className="col-name">Combined System (All Tracked)</span>
               </div>
               <div className="col-metrics">
                 <div className="col-metric">
@@ -441,17 +471,17 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
                 </div>
                 <div className="col-metric">
                   <span className="c-label">Win Rate</span>
-                  <span className="c-val text-cyan">{data.summary.assetScopeComparison.allAssets.winRate}%</span>
+                  <span className="c-val scd-val-info">{data.summary.assetScopeComparison.allAssets.winRate}%</span>
                 </div>
                 <div className="col-metric">
-                  <span className="c-label">Net Realized R</span>
-                  <span className={`c-val ${data.summary.assetScopeComparison.allAssets.totalR >= 0 ? 'text-emerald' : 'text-rose'}`}>
-                    {data.summary.assetScopeComparison.allAssets.totalR > 0 ? `+${data.summary.assetScopeComparison.allAssets.totalR}R` : `${data.summary.assetScopeComparison.allAssets.totalR}R`}
+                  <span className="c-label">Realized R</span>
+                  <span className={`c-val ${data.summary.assetScopeComparison.allAssets.totalR > 0 ? 'scd-val-positive' : data.summary.assetScopeComparison.allAssets.totalR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+                    {formatSignedR(data.summary.assetScopeComparison.allAssets.totalR)}
                   </span>
                 </div>
                 <div className="col-metric">
                   <span className="c-label">Expectancy</span>
-                  <span className="c-val">{data.summary.assetScopeComparison.allAssets.expectancyR}R</span>
+                  <span className="c-val">{formatSignedR(data.summary.assetScopeComparison.allAssets.expectancyR)}</span>
                 </div>
               </div>
             </div>
@@ -462,33 +492,49 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
       {/* Executive Summary Highlights Banner */}
       {displayData && (
         <div className="scd-highlights-grid">
-          <div className="scd-highlight-box gold">
-            <span className="scd-highlight-label">📊 Combined System R-Gain {includeFees ? '(Net Fees)' : '(Gross)'}</span>
-            <span className="scd-highlight-value" style={{ color: '#ffab00' }}>
-              {displayData.summary.totalCombinedR > 0 ? `+${displayData.summary.totalCombinedR}R` : `${displayData.summary.totalCombinedR}R`}
+          <div className="scd-highlight-box">
+            <div className="scd-highlight-top">
+              <span className="scd-highlight-label">
+                Combined System R-Gain {includeFees ? '(Net Fees)' : '(Gross)'}
+              </span>
+              <span className="scd-dot is-gold" aria-hidden="true" />
+            </div>
+            <span className={`scd-highlight-value ${displayData.summary.totalCombinedR > 0 ? 'scd-val-gold' : displayData.summary.totalCombinedR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+              {formatSignedR(displayData.summary.totalCombinedR)}
             </span>
-            <span className="scd-highlight-sub">{displayData.summary.totalCombinedTrades} Total Resolved Trades</span>
+            <span className="scd-highlight-sub">
+              <span className="scd-num">{displayData.summary.totalCombinedTrades}</span> Total Resolved Trades
+            </span>
           </div>
 
-          <div className="scd-highlight-box green">
-            <span className="scd-highlight-label">🏆 Top Win-Rate Strategy</span>
-            <span className="scd-highlight-value" style={{ color: '#00e676' }}>
+          <div className="scd-highlight-box">
+            <div className="scd-highlight-top">
+              <span className="scd-highlight-label">Top Win-Rate Strategy</span>
+              <span className="scd-dot is-positive" aria-hidden="true" />
+            </div>
+            <span className="scd-highlight-value scd-val-positive">
               {displayData.summary.bestWinRateStrategy ? `${displayData.summary.bestWinRateStrategy.winRate}%` : 'N/A'}
             </span>
             <span className="scd-highlight-sub">{displayData.summary.bestWinRateStrategy?.name || 'No data'}</span>
           </div>
 
-          <div className="scd-highlight-box cyan">
-            <span className="scd-highlight-label">🚀 Top Expectancy Strategy</span>
-            <span className="scd-highlight-value" style={{ color: '#00e5ff' }}>
-              {displayData.summary.bestExpectancyStrategy ? `${displayData.summary.bestExpectancyStrategy.expectancyR > 0 ? '+' : ''}${displayData.summary.bestExpectancyStrategy.expectancyR}R` : 'N/A'}
+          <div className="scd-highlight-box">
+            <div className="scd-highlight-top">
+              <span className="scd-highlight-label">Top Expectancy Strategy</span>
+              <span className="scd-dot is-info" aria-hidden="true" />
+            </div>
+            <span className="scd-highlight-value scd-val-info">
+              {displayData.summary.bestExpectancyStrategy ? formatSignedR(displayData.summary.bestExpectancyStrategy.expectancyR) : 'N/A'}
             </span>
             <span className="scd-highlight-sub">{displayData.summary.bestExpectancyStrategy?.name || 'No data'}</span>
           </div>
 
-          <div className="scd-highlight-box purple">
-            <span className="scd-highlight-label">🛡️ Active Tracked Engines</span>
-            <span className="scd-highlight-value" style={{ color: '#ce93d8' }}>
+          <div className="scd-highlight-box">
+            <div className="scd-highlight-top">
+              <span className="scd-highlight-label">Active Tracked Engines</span>
+              <span className="scd-dot is-vault" aria-hidden="true" />
+            </div>
+            <span className="scd-highlight-value scd-val-vault">
               {displayData.summary.totalStrategiesTracked}
             </span>
             <span className="scd-highlight-sub">Manna Elite v1.2 &amp; Custom Engines</span>
@@ -500,120 +546,147 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
       <div className="scd-llm-card">
         <div className="scd-llm-header">
           <div className="scd-llm-title">
-            <span>🤖</span> LARGE LANGUAGE MODEL (LLM) DATASET EXPORTER &amp; AI PROMPT GENERATOR
+            <span className="scd-llm-icon" aria-hidden="true">
+              <ConsoleIcon name="file-text" size={16} />
+            </span>
+            <span>LLM Dataset Exporter &amp; AI Prompt Generator</span>
           </div>
 
           <div className="scd-llm-actions">
-            <button type="button" className="scd-export-btn gold" onClick={() => handleDownloadExport('markdown')}>
-              📥 Download Prompt Dataset (.md)
+            <button type="button" className="scd-export-btn is-gold" onClick={() => handleDownloadExport('markdown')}>
+              Download Prompt Dataset (.md)
             </button>
-            <button type="button" className="scd-export-btn cyan" onClick={() => handleDownloadExport('json')}>
-              📥 Download JSON Dataset (.json)
+            <button type="button" className="scd-export-btn is-vault" onClick={() => handleDownloadExport('json')}>
+              Download JSON (.json)
             </button>
             <button type="button" className="scd-export-btn" onClick={() => handleDownloadExport('csv')}>
-              📥 Download Trade Logs (.csv)
+              Download Trade Logs (.csv)
             </button>
-            <button type="button" className="scd-export-btn gold" style={{ background: 'rgba(255, 171, 0, 0.25)' }} onClick={() => setShowPromptModal(true)}>
-              ⚡ Copy AI Prompt &amp; Data
+            <button type="button" className="scd-export-btn is-primary-gold" onClick={() => setShowPromptModal(true)}>
+              Copy AI Prompt &amp; Data
             </button>
           </div>
         </div>
 
         <div className="scd-llm-desc">
-          Export prompt-ready strategy datasets optimized specifically for consumption by Large Language Models (**ChatGPT**, **Claude 3.5 Sonnet**, **Gemini 1.5 Pro**, **DeepSeek R1**). Includes pre-formatted executive summary tables, detailed setup parameters, conviction tiers, killzone performance split, and granular trade logs.
+          Export prompt-ready strategy datasets optimized specifically for consumption by Large Language Models (<strong>ChatGPT</strong>, <strong>Claude 3.5 Sonnet</strong>, <strong>Gemini 1.5 Pro</strong>, <strong>DeepSeek R1</strong>). Includes pre-formatted executive summary tables, detailed setup parameters, conviction tiers, killzone performance split, and granular trade logs.
         </div>
       </div>
 
       {/* Side-by-Side Strategy Stat Cards Grid */}
       <div className="scd-cards-grid">
-        {(displayData?.strategies || []).map((s) => (
-          <div key={s.strategyId} className="scd-strat-card">
-            <div className="scd-strat-header">
+        {(displayData?.strategies || []).map((s) => {
+          const totalMarketTrades = s.marketBreakdown.futures.totalTrades + s.marketBreakdown.forex.totalTrades;
+          const futuresPct = totalMarketTrades > 0 ? (s.marketBreakdown.futures.totalTrades / totalMarketTrades) * 100 : 50;
+          const forexPct = totalMarketTrades > 0 ? (s.marketBreakdown.forex.totalTrades / totalMarketTrades) * 100 : 50;
+
+          return (
+            <div key={s.strategyId} className="scd-strat-card">
+              <div className="scd-strat-header">
+                <div>
+                  <div className="scd-strat-name">{s.strategyName}</div>
+                  <div className="scd-strat-meta">
+                    <span className="scd-num">{s.totalSignals}</span> Signals Generated (<span className="scd-num">{s.activeSignals}</span> Active)
+                  </div>
+                </div>
+                <span className="scd-strat-id-badge">{s.strategyId}</span>
+              </div>
+
+              {/* Metrics Trio */}
+              <div className="scd-metrics-trio">
+                <div className="scd-metric-item">
+                  <span className={`scd-metric-val ${s.winRate >= 60 ? 'scd-val-positive' : s.winRate >= 45 ? 'scd-val-gold' : 'scd-val-negative'}`}>
+                    {s.winRate}%
+                  </span>
+                  <span className="scd-metric-lbl">Win Rate</span>
+                </div>
+
+                <div className="scd-metric-item">
+                  <span className={`scd-metric-val ${s.totalRealizedR > 0 ? 'scd-val-positive' : s.totalRealizedR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+                    {formatSignedR(s.totalRealizedR)}
+                  </span>
+                  <span className="scd-metric-lbl">Realized R</span>
+                </div>
+
+                <div className="scd-metric-item">
+                  <span className={`scd-metric-val ${s.expectancyR > 0 ? 'scd-val-info' : s.expectancyR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+                    {formatSignedR(s.expectancyR)}
+                  </span>
+                  <span className="scd-metric-lbl">Expectancy</span>
+                </div>
+              </div>
+
+              {/* Outcome Pills */}
+              <div className="scd-outcomes-bar">
+                <span className="scd-outcome-pill win scd-num">
+                  {s.wins} Wins ({s.tp1Hits} TP1 / {s.tp2Hits} TP2)
+                </span>
+                <span className="scd-outcome-pill loss scd-num">{s.losses} Losses</span>
+                <span className="scd-outcome-pill be scd-num">{s.breakevens} BE</span>
+                <span className="scd-outcome-pill">
+                  Profit Factor: <strong className="scd-num">{s.profitFactor}</strong>
+                </span>
+              </div>
+
+              {/* Market Split Bar */}
+              <div className="scd-market-split">
+                <div className="scd-split-row">
+                  <span className="scd-val-gold">
+                    Futures: <span className="scd-num">{s.marketBreakdown.futures.winRate}% ({formatSignedR(s.marketBreakdown.futures.totalR)})</span>
+                  </span>
+                  <span className="scd-val-vault">
+                    Forex: <span className="scd-num">{s.marketBreakdown.forex.winRate}% ({formatSignedR(s.marketBreakdown.forex.totalR)})</span>
+                  </span>
+                </div>
+                <div className="scd-split-bar-bg">
+                  <div className="scd-split-bar-fill futures" style={{ width: `${futuresPct}%` }} />
+                  <div className="scd-split-bar-fill forex" style={{ width: `${forexPct}%` }} />
+                </div>
+              </div>
+
+              {/* Killzone Sessions Grid */}
               <div>
-                <div className="scd-strat-name">{s.strategyName}</div>
-                <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '2px' }}>
-                  {s.totalSignals} Signals Generated ({s.activeSignals} Active)
+                <div className="scd-section-micro-label">Session Performance Breakdown</div>
+                <div className="scd-sessions-grid">
+                  <div className="scd-session-box">
+                    <span className="scd-session-name">London</span>
+                    <span className={`scd-session-stat ${getSessionToneClass(s.sessionBreakdown.london)}`}>
+                      {s.sessionBreakdown.london.winRate}% ({formatSignedR(s.sessionBreakdown.london.totalR)})
+                    </span>
+                  </div>
+                  <div className="scd-session-box">
+                    <span className="scd-session-name">NY AM</span>
+                    <span className={`scd-session-stat ${getSessionToneClass(s.sessionBreakdown.ny_am)}`}>
+                      {s.sessionBreakdown.ny_am.winRate}% ({formatSignedR(s.sessionBreakdown.ny_am.totalR)})
+                    </span>
+                  </div>
+                  <div className="scd-session-box">
+                    <span className="scd-session-name">NY PM</span>
+                    <span className={`scd-session-stat ${getSessionToneClass(s.sessionBreakdown.ny_pm)}`}>
+                      {s.sessionBreakdown.ny_pm.winRate}% ({formatSignedR(s.sessionBreakdown.ny_pm.totalR)})
+                    </span>
+                  </div>
+                  <div className="scd-session-box">
+                    <span className="scd-session-name">Asia</span>
+                    <span className={`scd-session-stat ${getSessionToneClass(s.sessionBreakdown.asia)}`}>
+                      {s.sessionBreakdown.asia.winRate}% ({formatSignedR(s.sessionBreakdown.asia.totalR)})
+                    </span>
+                  </div>
                 </div>
               </div>
-              <span className="scd-strat-id-badge">{s.strategyId}</span>
-            </div>
 
-            {/* Metrics Trio */}
-            <div className="scd-metrics-trio">
-              <div className="scd-metric-item">
-                <span className={`scd-metric-val ${s.winRate >= 60 ? 'green' : s.winRate >= 45 ? 'gold' : 'red'}`}>
-                  {s.winRate}%
+              {/* Execution Speeds & Conviction */}
+              <div className="scd-strat-footer">
+                <span>
+                  Avg Fill: <strong>{s.avgFillDurationMin}m</strong> · Hold: <strong>{s.avgHoldDurationMin}m</strong>
                 </span>
-                <span className="scd-metric-lbl">Win Rate</span>
-              </div>
-
-              <div className="scd-metric-item">
-                <span className={`scd-metric-val ${s.totalRealizedR >= 0 ? 'green' : 'red'}`}>
-                  {s.totalRealizedR > 0 ? `+${s.totalRealizedR}R` : `${s.totalRealizedR}R`}
+                <span>
+                  High Conviction Win: <strong>{s.convictionDistribution.highTier.winRate}%</strong>
                 </span>
-                <span className="scd-metric-lbl">Realized R</span>
-              </div>
-
-              <div className="scd-metric-item">
-                <span className={`scd-metric-val ${s.expectancyR >= 0 ? 'cyan' : 'red'}`}>
-                  {s.expectancyR > 0 ? `+${s.expectancyR}R` : `${s.expectancyR}R`}
-                </span>
-                <span className="scd-metric-lbl">Expectancy</span>
               </div>
             </div>
-
-            {/* Outcome Pills */}
-            <div className="scd-outcomes-bar">
-              <span className="scd-outcome-pill win">🏆 {s.wins} Wins ({s.tp1Hits} TP1 / {s.tp2Hits} TP2)</span>
-              <span className="scd-outcome-pill loss">❌ {s.losses} Losses</span>
-              <span className="scd-outcome-pill be">⚖️ {s.breakevens} BE</span>
-              <span className="scd-outcome-pill">📊 Profit Factor: <b>{s.profitFactor}</b></span>
-            </div>
-
-            {/* Market Split Bar */}
-            <div className="scd-market-split">
-              <div className="scd-split-row">
-                <span style={{ color: '#00e5ff' }}>📈 Futures: {s.marketBreakdown.futures.winRate}% ({s.marketBreakdown.futures.totalR}R)</span>
-                <span style={{ color: '#ce93d8' }}>💱 Forex: {s.marketBreakdown.forex.winRate}% ({s.marketBreakdown.forex.totalR}R)</span>
-              </div>
-              <div className="scd-split-bar-bg">
-                <div className="scd-split-bar-fill futures" style={{ width: `${s.marketBreakdown.futures.totalTrades + s.marketBreakdown.forex.totalTrades > 0 ? (s.marketBreakdown.futures.totalTrades / (s.marketBreakdown.futures.totalTrades + s.marketBreakdown.forex.totalTrades)) * 100 : 50}%` }} />
-                <div className="scd-split-bar-fill forex" style={{ width: `${s.marketBreakdown.futures.totalTrades + s.marketBreakdown.forex.totalTrades > 0 ? (s.marketBreakdown.forex.totalTrades / (s.marketBreakdown.futures.totalTrades + s.marketBreakdown.forex.totalTrades)) * 100 : 50}%` }} />
-              </div>
-            </div>
-
-            {/* Killzone Sessions Grid */}
-            <div>
-              <div style={{ fontSize: '0.72rem', color: '#aaa', fontWeight: 700, marginBottom: '8px' }}>
-                SESSION PERFORMANCE BREAKDOWN
-              </div>
-              <div className="scd-sessions-grid">
-                <div className="scd-session-box">
-                  <span>🇬🇧 London</span>
-                  <span style={{ color: '#00e676', fontWeight: 800 }}>{s.sessionBreakdown.london.winRate}% ({s.sessionBreakdown.london.totalR}R)</span>
-                </div>
-                <div className="scd-session-box">
-                  <span>🇺🇸 NY AM</span>
-                  <span style={{ color: '#00e676', fontWeight: 800 }}>{s.sessionBreakdown.ny_am.winRate}% ({s.sessionBreakdown.ny_am.totalR}R)</span>
-                </div>
-                <div className="scd-session-box">
-                  <span>🌇 NY PM</span>
-                  <span style={{ color: '#00e676', fontWeight: 800 }}>{s.sessionBreakdown.ny_pm.winRate}% ({s.sessionBreakdown.ny_pm.totalR}R)</span>
-                </div>
-                <div className="scd-session-box">
-                  <span>🌏 Asia</span>
-                  <span style={{ color: '#00e676', fontWeight: 800 }}>{s.sessionBreakdown.asia.winRate}% ({s.sessionBreakdown.asia.totalR}R)</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Execution Speeds & Conviction */}
-            <div style={{ fontSize: '0.75rem', color: '#888', display: 'flex', justifyContent: 'space-between', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px' }}>
-              <span>⏱️ Avg Fill: <b>{s.avgFillDurationMin}m</b> | Hold: <b>{s.avgHoldDurationMin}m</b></span>
-              <span>🎯 High Conviction Win: <b>{s.convictionDistribution.highTier.winRate}%</b></span>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Equity Curve — cumulative R per strategy */}
@@ -627,11 +700,15 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
 
       {/* Comparative Strategy Matrix Table */}
       {displayData && displayData.strategies.length > 0 && (
-        <div style={{ background: 'rgba(18, 18, 28, 0.85)', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '12px', padding: '20px' }}>
-          <h3 style={{ margin: '0 0 16px 0', fontSize: '1.05rem', color: '#ffab00', fontWeight: 800 }}>
-            📋 COMPARATIVE PERFORMANCE MATRIX {includeFees ? '· NET OF FEES' : '· GROSS 80/20 R'}
-          </h3>
-
+        <div className="scd-matrix-card">
+          <div className="scd-matrix-header">
+            <h3 className="scd-matrix-title">
+              <span>Comparative Performance Matrix</span>
+              <span className={`scd-matrix-mode-pill ${includeFees ? 'is-net' : ''}`}>
+                {includeFees ? 'Net of Fees' : 'Gross 80/20 R'}
+              </span>
+            </h3>
+          </div>
 
           <div className="scd-table-wrapper">
             <table className="scd-table">
@@ -639,31 +716,37 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
                 <tr>
                   <th>Strategy Name</th>
                   <th>ID</th>
-                  <th>Win Rate</th>
-                  <th>Total Trades</th>
-                  <th>Realized R</th>
-                  <th>Expectancy</th>
-                  <th>Profit Factor</th>
-                  <th>Futures Win Rate</th>
-                  <th>Forex Win Rate</th>
-                  <th>Avg Fill</th>
-                  <th>Avg Hold</th>
+                  <th className="is-num">Win Rate</th>
+                  <th className="is-num">Total Trades</th>
+                  <th className="is-num">Realized R</th>
+                  <th className="is-num">Expectancy</th>
+                  <th className="is-num">Profit Factor</th>
+                  <th className="is-num">Futures WR</th>
+                  <th className="is-num">Forex WR</th>
+                  <th className="is-num">Avg Fill</th>
+                  <th className="is-num">Avg Hold</th>
                 </tr>
               </thead>
               <tbody>
                 {displayData.strategies.map((s) => (
                   <tr key={s.strategyId}>
-                    <td style={{ fontWeight: 800, color: '#fff' }}>{s.strategyName}</td>
+                    <td className="scd-cell-strong">{s.strategyName}</td>
                     <td><span className="scd-strat-id-badge">{s.strategyId}</span></td>
-                    <td style={{ fontWeight: 900, color: s.winRate >= 60 ? '#00e676' : s.winRate >= 45 ? '#ffab00' : '#ff1744' }}>{s.winRate}%</td>
-                    <td>{s.totalTrades}</td>
-                    <td style={{ fontWeight: 900, color: s.totalRealizedR >= 0 ? '#00e676' : '#ff1744' }}>{s.totalRealizedR > 0 ? `+${s.totalRealizedR}R` : `${s.totalRealizedR}R`}</td>
-                    <td style={{ fontWeight: 800, color: '#00e5ff' }}>{s.expectancyR > 0 ? `+${s.expectancyR}R` : `${s.expectancyR}R`}</td>
-                    <td>{s.profitFactor}</td>
-                    <td>{s.marketBreakdown.futures.winRate}%</td>
-                    <td>{s.marketBreakdown.forex.winRate}%</td>
-                    <td>{s.avgFillDurationMin}m</td>
-                    <td>{s.avgHoldDurationMin}m</td>
+                    <td className={`is-num scd-cell-strong ${s.winRate >= 60 ? 'scd-val-positive' : s.winRate >= 45 ? 'scd-val-gold' : 'scd-val-negative'}`}>
+                      {s.winRate}%
+                    </td>
+                    <td className="is-num">{s.totalTrades}</td>
+                    <td className={`is-num scd-cell-strong ${s.totalRealizedR > 0 ? 'scd-val-positive' : s.totalRealizedR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+                      {formatSignedR(s.totalRealizedR)}
+                    </td>
+                    <td className={`is-num scd-cell-strong ${s.expectancyR > 0 ? 'scd-val-info' : s.expectancyR < 0 ? 'scd-val-negative' : 'scd-val-neutral'}`}>
+                      {formatSignedR(s.expectancyR)}
+                    </td>
+                    <td className="is-num">{s.profitFactor}</td>
+                    <td className="is-num">{s.marketBreakdown.futures.winRate}%</td>
+                    <td className="is-num">{s.marketBreakdown.forex.winRate}%</td>
+                    <td className="is-num">{s.avgFillDurationMin}m</td>
+                    <td className="is-num">{s.avgHoldDurationMin}m</td>
                   </tr>
                 ))}
               </tbody>
@@ -674,41 +757,83 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
 
       {/* Copy AI Prompt Modal */}
       {showPromptModal && (
-        <div className="scd-modal-overlay">
+        <div
+          className="scd-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="scd-prompt-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPromptModal(false);
+          }}
+        >
           <div className="scd-modal-card">
             <div className="scd-modal-header">
-              <div className="scd-modal-title">🤖 COPY AI PROMPT &amp; STRATEGY DATASET</div>
-              <button type="button" className="scd-modal-close" onClick={() => setShowPromptModal(false)}>✕</button>
+              <h3 id="scd-prompt-modal-title" className="scd-modal-title">
+                <ConsoleIcon name="file-text" size={16} />
+                <span>Copy AI Prompt &amp; Strategy Dataset</span>
+              </h3>
+              <button
+                type="button"
+                className="scd-modal-close"
+                aria-label="Close modal"
+                onClick={() => setShowPromptModal(false)}
+              >
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
 
             <div className="scd-modal-body">
-              <div style={{ fontSize: '0.8rem', color: '#ccc' }}>
-                Select your analysis goal to customize the AI prompt, then click **Copy to Clipboard**. You can paste this entire prompt directly into ChatGPT, Claude 3.5 Sonnet, or Gemini!
+              <p className="scd-modal-intro">
+                Select your analysis goal to customize the AI prompt, then click <strong>Copy to Clipboard</strong>. You can paste this entire prompt directly into ChatGPT, Claude 3.5 Sonnet, or Gemini.
+              </p>
+
+              <div className="scd-prompt-selector" role="tablist" aria-label="Analysis goal presets">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedPromptGoal === 'edge'}
+                  className={`scd-prompt-chip ${selectedPromptGoal === 'edge' ? 'active' : ''}`}
+                  onClick={() => setSelectedPromptGoal('edge')}
+                >
+                  Strategy Edge Audit
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedPromptGoal === 'session'}
+                  className={`scd-prompt-chip ${selectedPromptGoal === 'session' ? 'active' : ''}`}
+                  onClick={() => setSelectedPromptGoal('session')}
+                >
+                  Session &amp; Market Regime
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedPromptGoal === 'rmult'}
+                  className={`scd-prompt-chip ${selectedPromptGoal === 'rmult' ? 'active' : ''}`}
+                  onClick={() => setSelectedPromptGoal('rmult')}
+                >
+                  R-Multiple Target Tuning
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedPromptGoal === 'drawdown'}
+                  className={`scd-prompt-chip ${selectedPromptGoal === 'drawdown' ? 'active' : ''}`}
+                  onClick={() => setSelectedPromptGoal('drawdown')}
+                >
+                  Drawdown &amp; Loss Diagnostic
+                </button>
               </div>
 
-              <div className="scd-prompt-selector">
-                <button type="button" className={`scd-prompt-chip ${selectedPromptGoal === 'edge' ? 'active' : ''}`} onClick={() => setSelectedPromptGoal('edge')}>
-                  ⚔️ Strategy Edge Audit
-                </button>
-                <button type="button" className={`scd-prompt-chip ${selectedPromptGoal === 'session' ? 'active' : ''}`} onClick={() => setSelectedPromptGoal('session')}>
-                  ⏳ Session &amp; Market Regime
-                </button>
-                <button type="button" className={`scd-prompt-chip ${selectedPromptGoal === 'rmult' ? 'active' : ''}`} onClick={() => setSelectedPromptGoal('rmult')}>
-                  🎯 R-Multiple Target Tuning
-                </button>
-                <button type="button" className={`scd-prompt-chip ${selectedPromptGoal === 'drawdown' ? 'active' : ''}`} onClick={() => setSelectedPromptGoal('drawdown')}>
-                  🔍 Drawdown &amp; Loss Diagnostic
-                </button>
-              </div>
+              <pre className="scd-prompt-preview">{getPromptText()}</pre>
 
-              <div className="scd-prompt-preview">
-                {getPromptText()}
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', marginTop: '12px' }}>
-                <button type="button" className="scd-filter-btn" onClick={() => setShowPromptModal(false)}>Cancel</button>
-                <button type="button" className="scd-export-btn gold" onClick={handleCopyPromptToClipboard}>
-                  📋 Copy Complete Prompt to Clipboard
+              <div className="scd-modal-footer">
+                <button type="button" className="scd-export-btn" onClick={() => setShowPromptModal(false)}>
+                  Cancel
+                </button>
+                <button type="button" className="scd-export-btn is-primary-gold" onClick={handleCopyPromptToClipboard}>
+                  Copy Complete Prompt to Clipboard
                 </button>
               </div>
             </div>
@@ -718,8 +843,9 @@ ${JSON.stringify(data.tradeLogs.slice(0, 100), null, 2)}`;
 
       {/* Copied Toast Notification */}
       {copiedToast && (
-        <div className="scd-toast">
-          ✅ AI Prompt &amp; Dataset copied to clipboard! Paste into ChatGPT / Claude / Gemini.
+        <div className="scd-toast" role="status" aria-live="polite">
+          <ConsoleIcon name="accuracy" size={16} />
+          <span>AI Prompt &amp; Dataset copied to clipboard. Ready to paste into ChatGPT, Claude, or Gemini.</span>
         </div>
       )}
     </div>

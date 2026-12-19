@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { API_BASE } from '../../config';
+import { ConsoleIcon } from './ui/ConsoleIcons';
 import './BrokerAutoExecutionPanel.css';
 
 interface AssetFeedRule {
@@ -91,8 +92,28 @@ interface OrderLog {
   created_at: string;
 }
 
+interface ToggleSwitchProps {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+  disabled?: boolean;
+}
+
+const BrokerSwitch: React.FC<ToggleSwitchProps> = ({ checked, onChange, label, disabled }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    disabled={disabled}
+    className="bf-switch"
+    onClick={() => onChange(!checked)}
+  />
+);
+
 export const BrokerAutoExecutionPanel: React.FC = () => {
   const [config, setConfig] = useState<BrokerFeedConfig | null>(null);
+  const [savedConfig, setSavedConfig] = useState<BrokerFeedConfig | null>(null);
   const [todayStats, setTodayStats] = useState<TodayStats | null>(null);
   const [microSpecs, setMicroSpecs] = useState<Record<string, MicroSpec>>({});
   const [logs, setLogs] = useState<OrderLog[]>([]);
@@ -101,8 +122,20 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
   const [testing, setTesting] = useState(false);
   const [simulating, setSimulating] = useState<string | null>(null);
   const [flattening, setFlattening] = useState(false);
-  const [banner, setBanner] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(null);
   const [pxAccounts, setPxAccounts] = useState<Array<{ id: string; name: string; balance?: number }>>([]);
+
+  const showToast = useCallback((type: 'ok' | 'err' | 'info', text: string) => {
+    setToast({ type, text });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.text === text ? null : prev));
+    }, 5000);
+  }, []);
+
+  const isDirty = useMemo(() => {
+    if (!config || !savedConfig) return false;
+    return JSON.stringify(config) !== JSON.stringify(savedConfig);
+  }, [config, savedConfig]);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -110,18 +143,19 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       const json = await res.json();
       if (res.ok && json.success) {
         setConfig(json.config);
+        setSavedConfig(json.config);
         setTodayStats(json.todayStats);
         setMicroSpecs(json.microSpecs || {});
         setLogs(json.logs || []);
       } else {
-        setBanner({ type: 'err', text: json.error || 'Failed to load broker auto-execution status.' });
+        showToast('err', json.error || 'Failed to load broker auto-execution status.');
       }
     } catch (err: any) {
-      setBanner({ type: 'err', text: err?.message || 'Network error loading broker feed.' });
+      showToast('err', err?.message || 'Network error loading broker feed.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     fetchStatus();
@@ -131,7 +165,6 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
     const target = overrideConfig || config;
     if (!target) return;
     setSaving(true);
-    setBanner(null);
     try {
       const res = await fetch(`${API_BASE}/api/super-admin/broker-feed/config`, {
         method: 'PUT',
@@ -141,21 +174,28 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       const json = await res.json();
       if (res.ok && json.success) {
         setConfig(json.config);
+        setSavedConfig(json.config);
         if (json.todayStats) setTodayStats(json.todayStats);
-        setBanner({ type: 'ok', text: 'Broker Auto-Execution settings saved.' });
+        showToast('ok', 'Broker Auto-Execution settings saved.');
       } else {
-        setBanner({ type: 'err', text: json.error || 'Failed to save settings.' });
+        showToast('err', json.error || 'Failed to save settings.');
       }
     } catch (err: any) {
-      setBanner({ type: 'err', text: err?.message || 'Save failed.' });
+      showToast('err', err?.message || 'Save failed.');
     } finally {
       setSaving(false);
     }
   };
 
+  const handleDiscard = () => {
+    if (savedConfig) {
+      setConfig(savedConfig);
+      showToast('info', 'Unsaved configuration changes discarded.');
+    }
+  };
+
   const handleApplyPreset = async (mode: 'eval_sprint' | 'funded_growth') => {
     setSaving(true);
-    setBanner(null);
     try {
       const res = await fetch(`${API_BASE}/api/super-admin/broker-feed/preset`, {
         method: 'POST',
@@ -165,19 +205,19 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       const json = await res.json();
       if (res.ok && json.success) {
         setConfig(json.config);
+        setSavedConfig(json.config);
         if (json.todayStats) setTodayStats(json.todayStats);
-        setBanner({
-          type: 'ok',
-          text:
-            mode === 'eval_sprint'
-              ? 'Applied Eval Sprint Preset ($300/trade, -$750 daily lockout, +$1,400 consistency cap, RTY/CL/NQ Intraday Micros).'
-              : 'Applied Funded Growth Preset ($150/trade, -$450 daily lockout, steady compounding).'
-        });
+        showToast(
+          'ok',
+          mode === 'eval_sprint'
+            ? 'Applied Eval Sprint Preset ($300/trade, -$750 daily lockout, +$1,400 consistency cap, RTY/CL/NQ Intraday Micros).'
+            : 'Applied Funded Growth Preset ($150/trade, -$450 daily lockout, steady compounding).'
+        );
       } else {
-        setBanner({ type: 'err', text: json.error || 'Failed to apply preset.' });
+        showToast('err', json.error || 'Failed to apply preset.');
       }
     } catch (err: any) {
-      setBanner({ type: 'err', text: err?.message || 'Preset failed.' });
+      showToast('err', err?.message || 'Preset failed.');
     } finally {
       setSaving(false);
     }
@@ -186,14 +226,20 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
   const handleTestConnection = async () => {
     if (!config) return;
     setTesting(true);
-    setBanner(null);
     try {
       // Save credentials first so the backend tests what is in the form
-      await fetch(`${API_BASE}/api/super-admin/broker-feed/config`, {
+      const saveRes = await fetch(`${API_BASE}/api/super-admin/broker-feed/config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(config)
       });
+      if (saveRes.ok) {
+        const saveJson = await saveRes.json().catch(() => null);
+        if (saveJson?.config) {
+          setConfig(saveJson.config);
+          setSavedConfig(saveJson.config);
+        }
+      }
       const res = await fetch(`${API_BASE}/api/super-admin/broker-feed/test-connection`, {
         method: 'POST'
       });
@@ -201,12 +247,12 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       if (json.accounts && Array.isArray(json.accounts)) {
         setPxAccounts(json.accounts);
       }
-      setBanner({
-        type: json.success ? 'ok' : 'err',
-        text: json.message || (json.success ? 'Connection succeeded.' : 'Connection failed.')
-      });
+      showToast(
+        json.success ? 'ok' : 'err',
+        json.message || (json.success ? 'Connection succeeded.' : 'Connection failed.')
+      );
     } catch (err: any) {
-      setBanner({ type: 'err', text: err?.message || 'Connection test error.' });
+      showToast('err', err?.message || 'Connection test error.');
     } finally {
       setTesting(false);
     }
@@ -214,7 +260,6 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
 
   const handleSimulateSignal = async (instrument: string, tradingStyle: 'INTRADAY' | 'SCALP' = 'INTRADAY') => {
     setSimulating(instrument);
-    setBanner(null);
     try {
       const res = await fetch(`${API_BASE}/api/super-admin/broker-feed/simulate-signal`, {
         method: 'POST',
@@ -224,16 +269,16 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       const json = await res.json();
       if (res.ok && json.success) {
         if (json.logs) setLogs(json.logs);
-        setBanner({
-          type: json.record?.status === 'SKIPPED' ? 'info' : 'ok',
-          text: json.record?.message || `Simulated ${instrument} signal.`
-        });
+        showToast(
+          json.record?.status === 'SKIPPED' ? 'info' : 'ok',
+          json.record?.message || `Simulated ${instrument} signal.`
+        );
         fetchStatus();
       } else {
-        setBanner({ type: 'err', text: json.error || 'Simulation failed.' });
+        showToast('err', json.error || 'Simulation failed.');
       }
     } catch (err: any) {
-      setBanner({ type: 'err', text: err?.message || 'Simulation error.' });
+      showToast('err', err?.message || 'Simulation error.');
     } finally {
       setSimulating(null);
     }
@@ -242,7 +287,6 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
   const handleFlattenAll = async () => {
     if (!window.confirm('Flatten ALL open broker positions and cancel ALL pending orders now?')) return;
     setFlattening(true);
-    setBanner(null);
     try {
       const res = await fetch(`${API_BASE}/api/super-admin/broker-feed/flatten-all`, {
         method: 'POST',
@@ -251,10 +295,10 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       });
       const json = await res.json();
       if (json.logs) setLogs(json.logs);
-      setBanner({ type: json.success ? 'ok' : 'err', text: json.message || 'Flatten All executed.' });
+      showToast(json.success ? 'ok' : 'err', json.message || 'Flatten All executed.');
       fetchStatus();
     } catch (err: any) {
-      setBanner({ type: 'err', text: err?.message || 'Flatten All failed.' });
+      showToast('err', err?.message || 'Flatten All failed.');
     } finally {
       setFlattening(false);
     }
@@ -263,7 +307,7 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
   if (loading || !config) {
     return (
       <div className="broker-feed-shell">
-        <div className="bf-card">Loading Super Admin Broker Auto-Execution Console...</div>
+        <div className="bf-card">Loading Super Admin Broker Auto-Execution Console…</div>
       </div>
     );
   }
@@ -287,90 +331,192 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
   };
 
   const statusPill = !config.enabled ? (
-    <span className="bf-pill paused">⏸ Feed Paused</span>
+    <span className="bf-pill paused">
+      <span className="bf-pill-dot" />
+      Feed Paused
+    </span>
   ) : config.dryRun ? (
-    <span className="bf-pill dry">🧪 Dry-Run Active</span>
+    <span className="bf-pill dry">
+      <span className="bf-pill-dot" />
+      Dry-Run Active
+    </span>
   ) : (
-    <span className="bf-pill live">⚡ Live Auto-Execution</span>
+    <span className="bf-pill live">
+      <span className="bf-pill-dot" />
+      Live Auto-Execution
+    </span>
   );
 
+  const heroTone = !config.enabled ? '' : config.dryRun ? 'is-dry' : 'is-live';
   const orderedAssets = ['RTY', 'CL', 'NQ', 'ES', 'YM', 'GC', 'SI', 'ZN'];
 
   return (
     <div className="broker-feed-shell">
+      {/* FLOATING NON-BLOCKING TOAST */}
+      {toast && (
+        <div className={`bf-toast ${toast.type}`} role="status">
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            className="bf-btn ghost sm"
+            aria-label="Dismiss notification"
+            onClick={() => setToast(null)}
+          >
+            <ConsoleIcon name="x" size={14} />
+          </button>
+        </div>
+      )}
+
       {/* HERO HEADER */}
-      <div className="broker-feed-hero">
+      <div className={`broker-feed-hero ${heroTone}`}>
         <div className="broker-feed-hero-title">
           <h2>
-            ⚡ Broker Auto-Execution (Super Admin Only) {statusPill}
+            <ConsoleIcon name="broker" size={18} />
+            <span>Broker Auto-Execution</span>
+            {statusPill}
           </h2>
           <p>
             Cloud-native 24/7 futures prop execution — auto-maps Mini signals to Micros (M2K, MCL, MNQ),
-            sends Limit Entry + SL + TP + Break-Even signals, and enforces daily prop drawdowns.
+            sends Limit Entry, SL, TP, and Break-Even instructions, and enforces daily prop drawdowns.
           </p>
         </div>
 
         <div className="broker-feed-hero-actions">
           <button
-            className={`bf-btn ${config.enabled ? 'danger' : 'primary'}`}
+            type="button"
+            className={`bf-btn ${config.enabled ? '' : 'live-enable'}`}
             onClick={toggleMasterSwitch}
             disabled={saving}
           >
-            {config.enabled ? '⏹ Pause Feed' : '▶ Enable Feed'}
+            {config.enabled ? 'Pause Feed' : 'Enable Feed'}
           </button>
 
           <button
-            className={`bf-btn ${config.dryRun ? 'amber' : ''}`}
+            type="button"
+            className={`bf-btn ${config.dryRun ? 'amber' : 'live-enable'}`}
             onClick={toggleDryRun}
             disabled={saving}
           >
-            {config.dryRun ? '🧪 Dry-Run: ON' : '🔴 Dry-Run: OFF (LIVE)'}
+            {config.dryRun ? 'Dry-Run: ON' : 'Dry-Run: OFF (Live)'}
           </button>
 
           <button
+            type="button"
             className="bf-btn danger"
             onClick={handleFlattenAll}
             disabled={flattening}
           >
-            🛑 {flattening ? 'Flattening...' : 'Emergency Flatten All'}
+            {flattening ? 'Flattening…' : 'Emergency Flatten All'}
           </button>
         </div>
       </div>
 
-      {banner && (
-        <div className={`bf-banner ${banner.type}`}>
-          <span>{banner.text}</span>
-          <button className="bf-btn" onClick={() => setBanner(null)} style={{ padding: '3px 8px' }}>
-            ✕
-          </button>
+      {/* UNIFIED DIRTY-STATE SAVE BAR */}
+      {isDirty && (
+        <div className="bf-dirty-bar" role="region" aria-label="Unsaved changes">
+          <div className="bf-dirty-label">
+            <span className="bf-dirty-dot" />
+            <span>Unsaved changes across broker settings or asset routing matrix</span>
+          </div>
+          <div className="bf-dirty-actions">
+            <button
+              type="button"
+              className="bf-btn ghost"
+              onClick={handleDiscard}
+              disabled={saving}
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              className="bf-btn primary"
+              onClick={() => handleSave()}
+              disabled={saving}
+            >
+              {saving ? 'Saving…' : 'Save Configuration'}
+            </button>
+          </div>
         </div>
       )}
 
-      {/* 1-CLICK PROP PRESETS */}
-      <div className="bf-card" style={{ padding: '14px 20px' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-          <div>
-            <strong style={{ color: '#f8fafc', fontSize: '0.92rem' }}>1-Click Prop Account Presets</strong>
-            <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+      {/* 1-CLICK PROP PRESETS (SELECTABLE CARDS) */}
+      <div className="bf-card">
+        <div className="bf-card-header">
+          <div className="bf-card-heading">
+            <h3>
+              <ConsoleIcon name="strategies" size={16} />
+              Prop Account Presets
+            </h3>
+            <span className="bf-card-sub">
               Switch cleanly from passing a $50K evaluation in ~7–10 days to conservative funded compounding.
+            </span>
+          </div>
+        </div>
+
+        <div className="bf-presets-grid">
+          <button
+            type="button"
+            className={`bf-preset-card ${config.presetMode === 'eval_sprint' ? 'is-active' : ''}`}
+            aria-pressed={config.presetMode === 'eval_sprint'}
+            onClick={() => handleApplyPreset('eval_sprint')}
+            disabled={saving}
+          >
+            <div className="bf-preset-head">
+              <div>
+                <div className="bf-preset-name">Eval Sprint</div>
+                <div className="bf-preset-desc">Accelerated evaluation sizing on RTY, CL &amp; NQ Intraday Micros</div>
+              </div>
+              <span className="bf-preset-tag">
+                {config.presetMode === 'eval_sprint' ? 'Active' : 'Apply'}
+              </span>
             </div>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-            <button
-              className={`bf-btn ${config.presetMode === 'eval_sprint' ? 'active-preset' : ''}`}
-              onClick={() => handleApplyPreset('eval_sprint')}
-              disabled={saving}
-            >
-              🚀 Eval Sprint ($300/R • -$750 DL • +$1,400 Cap)
-            </button>
-            <button
-              className={`bf-btn ${config.presetMode === 'funded_growth' ? 'active-preset' : ''}`}
-              onClick={() => handleApplyPreset('funded_growth')}
-              disabled={saving}
-            >
-              🛡️ Funded Growth ($150/R • -$450 DL • No Cap)
-            </button>
-          </div>
+            <div className="bf-preset-specs">
+              <div className="bf-preset-spec">
+                <span className="bf-preset-spec-label">Risk / R</span>
+                <span className="bf-preset-spec-val">$300</span>
+              </div>
+              <div className="bf-preset-spec">
+                <span className="bf-preset-spec-label">Daily Lockout</span>
+                <span className="bf-preset-spec-val">-$750</span>
+              </div>
+              <div className="bf-preset-spec">
+                <span className="bf-preset-spec-label">Profit Cap</span>
+                <span className="bf-preset-spec-val">+$1,400</span>
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className={`bf-preset-card ${config.presetMode === 'funded_growth' ? 'is-active' : ''}`}
+            aria-pressed={config.presetMode === 'funded_growth'}
+            onClick={() => handleApplyPreset('funded_growth')}
+            disabled={saving}
+          >
+            <div className="bf-preset-head">
+              <div>
+                <div className="bf-preset-name">Funded Growth</div>
+                <div className="bf-preset-desc">Conservative drawdown protection for steady funded compounding</div>
+              </div>
+              <span className="bf-preset-tag">
+                {config.presetMode === 'funded_growth' ? 'Active' : 'Apply'}
+              </span>
+            </div>
+            <div className="bf-preset-specs">
+              <div className="bf-preset-spec">
+                <span className="bf-preset-spec-label">Risk / R</span>
+                <span className="bf-preset-spec-val">$150</span>
+              </div>
+              <div className="bf-preset-spec">
+                <span className="bf-preset-spec-label">Daily Lockout</span>
+                <span className="bf-preset-spec-val">-$450</span>
+              </div>
+              <div className="bf-preset-spec">
+                <span className="bf-preset-spec-label">Profit Cap</span>
+                <span className="bf-preset-spec-val">None</span>
+              </div>
+            </div>
+          </button>
         </div>
       </div>
 
@@ -384,10 +530,10 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </span>
             <span className="bf-kpi-sub">
               {todayStats.dailyLossLocked
-                ? '🔒 Daily Loss Lockout ACTIVE'
+                ? 'Daily Loss Lockout Active'
                 : todayStats.dailyProfitCapped
-                ? '🏆 Daily Profit Cap Reached (Paused)'
-                : `Lockout: -$${config.dailyLossLockoutUsd} | Cap: ${config.dailyProfitCapUsd > 0 ? `+$${config.dailyProfitCapUsd}` : 'Off'}`}
+                ? 'Daily Profit Cap Reached (Paused)'
+                : `Lockout: -$${config.dailyLossLockoutUsd} · Cap: ${config.dailyProfitCapUsd > 0 ? `+$${config.dailyProfitCapUsd}` : 'Off'}`}
             </span>
           </div>
 
@@ -396,7 +542,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             <span className="bf-kpi-value">
               {todayStats.activeTrackedTrades} / {config.maxConcurrentOpen}
             </span>
-            <span className="bf-kpi-sub">Auto-Flatten: {config.autoFlattenEnabled ? `${config.autoFlattenTimeET} ET` : 'Disabled'}</span>
+            <span className="bf-kpi-sub">
+              Auto-Flatten: {config.autoFlattenEnabled ? `${config.autoFlattenTimeET} ET` : 'Disabled'}
+            </span>
           </div>
 
           <div className="bf-kpi-card">
@@ -404,13 +552,17 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             <span className="bf-kpi-value">
               {todayStats.ordersPlacedToday} / {todayStats.ordersSkippedToday}
             </span>
-            <span className="bf-kpi-sub">1-Micro Cap: {config.maxOverRiskMultiplier}× (${Math.round(config.riskUsd * config.maxOverRiskMultiplier)})</span>
+            <span className="bf-kpi-sub">
+              1-Micro Cap: {config.maxOverRiskMultiplier}× (${Math.round(config.riskUsd * config.maxOverRiskMultiplier)})
+            </span>
           </div>
 
           <div className="bf-kpi-card">
             <span className="bf-kpi-label">Break-Even Signals Today</span>
             <span className="bf-kpi-value">{todayStats.breakEvensSentToday}</span>
-            <span className="bf-kpi-sub">BE Forwarding: {config.sendBreakEvenSignals ? 'Enabled' : 'Disabled'}</span>
+            <span className="bf-kpi-sub">
+              BE Forwarding: {config.sendBreakEvenSignals ? 'Enabled' : 'Disabled'}
+            </span>
           </div>
         </div>
       )}
@@ -420,15 +572,21 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
         {/* BROKER CONNECTION */}
         <div className="bf-card">
           <div className="bf-card-header">
-            <h3>🔌 Broker Connection &amp; Adapter</h3>
-            <button className="bf-btn" onClick={handleTestConnection} disabled={testing}>
-              {testing ? 'Testing...' : '🔍 Test Connection'}
+            <div className="bf-card-heading">
+              <h3>
+                <ConsoleIcon name="system" size={16} />
+                Broker Connection &amp; Adapter
+              </h3>
+            </div>
+            <button type="button" className="bf-btn sm" onClick={handleTestConnection} disabled={testing}>
+              {testing ? 'Testing…' : 'Test Connection'}
             </button>
           </div>
 
           <div className="bf-field">
-            <label>Execution Adapter</label>
+            <label htmlFor="bf-adapter">Execution Adapter</label>
             <select
+              id="bf-adapter"
               value={config.adapter}
               onChange={(e) => setConfig({ ...config, adapter: e.target.value as 'projectx' | 'webhook' })}
             >
@@ -441,8 +599,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             <>
               <div className="bf-form-grid">
                 <div className="bf-field">
-                  <label>ProjectX API Base URL</label>
+                  <label htmlFor="bf-px-url">ProjectX API Base URL</label>
                   <input
+                    id="bf-px-url"
                     type="text"
                     value={config.projectX.baseUrl}
                     onChange={(e) =>
@@ -452,8 +611,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
                   />
                 </div>
                 <div className="bf-field">
-                  <label>ProjectX Username</label>
+                  <label htmlFor="bf-px-user">ProjectX Username</label>
                   <input
+                    id="bf-px-user"
                     type="text"
                     value={config.projectX.username}
                     onChange={(e) =>
@@ -466,8 +626,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
 
               <div className="bf-form-grid">
                 <div className="bf-field">
-                  <label>API Key</label>
+                  <label htmlFor="bf-px-key">API Key</label>
                   <input
+                    id="bf-px-key"
                     type="text"
                     value={config.projectX.apiKey}
                     onChange={(e) =>
@@ -477,9 +638,10 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
                   />
                 </div>
                 <div className="bf-field">
-                  <label>Prop Account ID</label>
+                  <label htmlFor="bf-px-acct">Prop Account ID</label>
                   {pxAccounts.length > 0 ? (
                     <select
+                      id="bf-px-acct"
                       value={config.projectX.accountId}
                       onChange={(e) =>
                         setConfig({ ...config, projectX: { ...config.projectX, accountId: e.target.value } })
@@ -488,12 +650,13 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
                       <option value="">-- Select Active Account --</option>
                       {pxAccounts.map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.name} (#{a.id}{a.balance != null ? ` • $${a.balance}` : ''})
+                          {a.name} (#{a.id}{a.balance != null ? ` · $${a.balance}` : ''})
                         </option>
                       ))}
                     </select>
                   ) : (
                     <input
+                      id="bf-px-acct"
                       type="text"
                       value={config.projectX.accountId}
                       onChange={(e) =>
@@ -509,8 +672,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             <>
               <div className="bf-form-grid">
                 <div className="bf-field">
-                  <label>Webhook Bridge Provider</label>
+                  <label htmlFor="bf-wh-provider">Webhook Bridge Provider</label>
                   <select
+                    id="bf-wh-provider"
                     value={config.webhook.provider}
                     onChange={(e) =>
                       setConfig({
@@ -525,8 +689,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
                   </select>
                 </div>
                 <div className="bf-field">
-                  <label>Account ID</label>
+                  <label htmlFor="bf-wh-acct">Account ID</label>
                   <input
+                    id="bf-wh-acct"
                     type="text"
                     value={config.webhook.accountId}
                     onChange={(e) =>
@@ -538,8 +703,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
               </div>
 
               <div className="bf-field">
-                <label>Webhook URL</label>
+                <label htmlFor="bf-wh-url">Webhook URL</label>
                 <input
+                  id="bf-wh-url"
                   type="text"
                   value={config.webhook.webhookUrl}
                   onChange={(e) =>
@@ -550,8 +716,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
               </div>
 
               <div className="bf-field">
-                <label>Webhook Secret / Token</label>
+                <label htmlFor="bf-wh-token">Webhook Secret / Token</label>
                 <input
+                  id="bf-wh-token"
                   type="text"
                   value={config.webhook.token}
                   onChange={(e) =>
@@ -567,16 +734,19 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
         {/* PROP RISK GUARDRAILS */}
         <div className="bf-card">
           <div className="bf-card-header">
-            <h3>🛡️ Prop Risk Guardrails &amp; Micro Sizing</h3>
-            <button className="bf-btn primary" onClick={() => handleSave()} disabled={saving}>
-              {saving ? 'Saving...' : '💾 Save Settings'}
-            </button>
+            <div className="bf-card-heading">
+              <h3>
+                <ConsoleIcon name="shield" size={16} />
+                Prop Risk Guardrails &amp; Micro Sizing
+              </h3>
+            </div>
           </div>
 
           <div className="bf-form-grid">
             <div className="bf-field">
-              <label>Account Size ($)</label>
+              <label htmlFor="bf-acct-size">Account Size ($)</label>
               <select
+                id="bf-acct-size"
                 value={config.accountSize}
                 onChange={(e) => {
                   const accountSize = Number(e.target.value);
@@ -596,8 +766,11 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
 
             <div className="bf-field">
-              <label>Risk per Trade ($ • {config.riskPct}%)</label>
+              <label htmlFor="bf-risk-usd">
+                Risk per Trade ($ · <span className="bf-tabular">{config.riskPct}%</span>)
+              </label>
               <input
+                id="bf-risk-usd"
                 type="number"
                 min={25}
                 max={2000}
@@ -616,8 +789,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
 
             <div className="bf-field">
-              <label>Daily Loss Lockout ($)</label>
+              <label htmlFor="bf-loss-lockout">Daily Loss Lockout ($)</label>
               <input
+                id="bf-loss-lockout"
                 type="number"
                 min={0}
                 step={50}
@@ -629,8 +803,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
 
             <div className="bf-field">
-              <label>Daily Profit Cap ($ • 0=Off)</label>
+              <label htmlFor="bf-profit-cap">Daily Profit Cap ($ · 0 = Off)</label>
               <input
+                id="bf-profit-cap"
                 type="number"
                 min={0}
                 step={100}
@@ -642,8 +817,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
 
             <div className="bf-field">
-              <label>Max Micros / Trade</label>
+              <label htmlFor="bf-max-micros">Max Micros / Trade</label>
               <input
+                id="bf-max-micros"
                 type="number"
                 min={1}
                 max={100}
@@ -655,8 +831,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
 
             <div className="bf-field">
-              <label>Max Concurrent Open</label>
+              <label htmlFor="bf-max-open">Max Concurrent Open</label>
               <input
+                id="bf-max-open"
                 type="number"
                 min={1}
                 max={10}
@@ -668,8 +845,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
 
             <div className="bf-field">
-              <label>1-Micro Over-Risk Cap (×)</label>
+              <label htmlFor="bf-over-risk">1-Micro Over-Risk Cap (×)</label>
               <input
+                id="bf-over-risk"
                 type="number"
                 min={1}
                 max={2}
@@ -682,8 +860,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
 
             <div className="bf-field">
-              <label>EOD Auto-Flatten (NY ET)</label>
+              <label htmlFor="bf-flatten-time">EOD Auto-Flatten (NY ET)</label>
               <input
+                id="bf-flatten-time"
                 type="time"
                 value={config.autoFlattenTimeET}
                 onChange={(e) =>
@@ -693,31 +872,33 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             </div>
           </div>
 
-          <div className="bf-toggle-row">
-            <label className="bf-checkbox-label">
-              <input
-                type="checkbox"
+          <div className="bf-switch-grid">
+            <div className="bf-switch-item">
+              <span className="bf-switch-text">Force Mini → Micro Mapping</span>
+              <BrokerSwitch
                 checked={config.forceMicroMapping}
-                onChange={(e) => setConfig({ ...config, forceMicroMapping: e.target.checked })}
+                label="Force Mini to Micro Auto-Mapping"
+                onChange={(checked) => setConfig({ ...config, forceMicroMapping: checked })}
               />
-              Force Mini → Micro Auto-Mapping
-            </label>
-            <label className="bf-checkbox-label">
-              <input
-                type="checkbox"
+            </div>
+
+            <div className="bf-switch-item">
+              <span className="bf-switch-text">Send Break-Even (SL → Entry)</span>
+              <BrokerSwitch
                 checked={config.sendBreakEvenSignals}
-                onChange={(e) => setConfig({ ...config, sendBreakEvenSignals: e.target.checked })}
+                label="Send Break-Even Signals"
+                onChange={(checked) => setConfig({ ...config, sendBreakEvenSignals: checked })}
               />
-              Send Break-Even (SL→Entry) Signals
-            </label>
-            <label className="bf-checkbox-label">
-              <input
-                type="checkbox"
+            </div>
+
+            <div className="bf-switch-item">
+              <span className="bf-switch-text">Auto-Flatten Before Close</span>
+              <BrokerSwitch
                 checked={config.autoFlattenEnabled}
-                onChange={(e) => setConfig({ ...config, autoFlattenEnabled: e.target.checked })}
+                label="Auto-Flatten Before Close"
+                onChange={(checked) => setConfig({ ...config, autoFlattenEnabled: checked })}
               />
-              Auto-Flatten Before Close
-            </label>
+            </div>
           </div>
         </div>
       </div>
@@ -725,31 +906,33 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       {/* ASSET & STYLE ROUTING MATRIX */}
       <div className="bf-card">
         <div className="bf-card-header">
-          <h3>🎯 Futures Style &amp; Micro Asset Whitelist</h3>
-          <div className="bf-toggle-row">
-            <label className="bf-checkbox-label">
-              <input
-                type="checkbox"
+          <div className="bf-card-heading">
+            <h3>
+              <ConsoleIcon name="assets" size={16} />
+              Futures Style &amp; Micro Asset Whitelist
+            </h3>
+          </div>
+          <div className="bf-inline-switches">
+            <div className="bf-inline-switch">
+              <span>Intraday Feed</span>
+              <BrokerSwitch
                 checked={config.styles.intraday}
-                onChange={(e) =>
-                  setConfig({ ...config, styles: { ...config.styles, intraday: e.target.checked } })
+                label="Intraday Feed"
+                onChange={(checked) =>
+                  setConfig({ ...config, styles: { ...config.styles, intraday: checked } })
                 }
               />
-              <strong>Intraday Feed</strong>
-            </label>
-            <label className="bf-checkbox-label">
-              <input
-                type="checkbox"
+            </div>
+            <div className="bf-inline-switch">
+              <span>Scalp Feed</span>
+              <BrokerSwitch
                 checked={config.styles.scalp}
-                onChange={(e) =>
-                  setConfig({ ...config, styles: { ...config.styles, scalp: e.target.checked } })
+                label="Scalp Feed"
+                onChange={(checked) =>
+                  setConfig({ ...config, styles: { ...config.styles, scalp: checked } })
                 }
               />
-              <strong>Scalp Feed</strong>
-            </label>
-            <button className="bf-btn primary" onClick={() => handleSave()} disabled={saving}>
-              💾 Save Matrix
-            </button>
+            </div>
           </div>
         </div>
 
@@ -759,9 +942,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
               <tr>
                 <th>Manna Feed</th>
                 <th>Micro Contract</th>
-                <th>Point Value</th>
-                <th>Intraday</th>
-                <th>Scalp</th>
+                <th className="is-num">Point Value</th>
+                <th className="is-center">Intraday</th>
+                <th className="is-center">Scalp</th>
                 <th>Sizing &amp; Prop Notes</th>
               </tr>
             </thead>
@@ -770,50 +953,53 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
                 const rule = config.assetMatrix[sym] || { intraday: false, scalp: false, microSymbol: sym };
                 const spec = microSpecs[sym];
                 const unsupported = spec && !spec.supported;
+                const toggleDisabled = Boolean(unsupported && config.forceMicroMapping);
                 return (
-                  <tr key={sym} style={{ opacity: unsupported ? 0.55 : 1 }}>
-                    <td><strong>{sym}</strong></td>
+                  <tr key={sym} className={unsupported ? 'is-unsupported' : undefined}>
+                    <td className="bf-symbol-cell">{sym}</td>
                     <td>
-                      <span className="bf-status-badge SUCCESS">
+                      <span className="bf-contract-badge">
                         {spec ? `${sym} → ${spec.microSymbol}` : rule.microSymbol}
                       </span>
                     </td>
-                    <td>{spec ? `$${spec.pointValue}/pt (tick ${spec.tickSize})` : '—'}</td>
-                    <td>
-                      <input
-                        type="checkbox"
-                        disabled={Boolean(unsupported && config.forceMicroMapping)}
+                    <td className="is-num">
+                      {spec ? `$${spec.pointValue}/pt (tick ${spec.tickSize})` : '—'}
+                    </td>
+                    <td className="is-center">
+                      <BrokerSwitch
                         checked={rule.intraday}
-                        onChange={(e) =>
+                        disabled={toggleDisabled}
+                        label={`Enable Intraday for ${sym}`}
+                        onChange={(checked) =>
                           setConfig({
                             ...config,
                             presetMode: 'custom',
                             assetMatrix: {
                               ...config.assetMatrix,
-                              [sym]: { ...rule, intraday: e.target.checked }
+                              [sym]: { ...rule, intraday: checked }
                             }
                           })
                         }
                       />
                     </td>
-                    <td>
-                      <input
-                        type="checkbox"
-                        disabled={Boolean(unsupported && config.forceMicroMapping)}
+                    <td className="is-center">
+                      <BrokerSwitch
                         checked={rule.scalp}
-                        onChange={(e) =>
+                        disabled={toggleDisabled}
+                        label={`Enable Scalp for ${sym}`}
+                        onChange={(checked) =>
                           setConfig({
                             ...config,
                             presetMode: 'custom',
                             assetMatrix: {
                               ...config.assetMatrix,
-                              [sym]: { ...rule, scalp: e.target.checked }
+                              [sym]: { ...rule, scalp: checked }
                             }
                           })
                         }
                       />
                     </td>
-                    <td style={{ color: '#94a3b8', fontSize: '0.78rem' }}>{spec?.notes || ''}</td>
+                    <td className="bf-notes-cell">{spec?.notes || ''}</td>
                   </tr>
                 );
               })}
@@ -825,22 +1011,28 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
       {/* DRY-RUN SIMULATOR & LIVE ORDER LOG */}
       <div className="bf-card">
         <div className="bf-card-header">
-          <h3>📜 Execution Audit Log &amp; Dry-Run Simulator</h3>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-            <button className="bf-btn" onClick={() => handleSimulateSignal('RTY')} disabled={!!simulating}>
-              🧪 Test RTY → M2K
+          <div className="bf-card-heading">
+            <h3>
+              <ConsoleIcon name="file-text" size={16} />
+              Execution Audit Log &amp; Dry-Run Simulator
+            </h3>
+          </div>
+          <div className="bf-sim-actions">
+            <button type="button" className="bf-btn sm" onClick={() => handleSimulateSignal('RTY')} disabled={!!simulating}>
+              Test RTY → M2K
             </button>
-            <button className="bf-btn" onClick={() => handleSimulateSignal('CL')} disabled={!!simulating}>
-              🧪 Test CL → MCL
+            <button type="button" className="bf-btn sm" onClick={() => handleSimulateSignal('CL')} disabled={!!simulating}>
+              Test CL → MCL
             </button>
-            <button className="bf-btn" onClick={() => handleSimulateSignal('NQ')} disabled={!!simulating}>
-              🧪 Test NQ → MNQ
+            <button type="button" className="bf-btn sm" onClick={() => handleSimulateSignal('NQ')} disabled={!!simulating}>
+              Test NQ → MNQ
             </button>
-            <button className="bf-btn amber" onClick={() => handleSimulateSignal('SI')} disabled={!!simulating}>
-              🧪 Test SI Cap Guard
+            <button type="button" className="bf-btn sm amber" onClick={() => handleSimulateSignal('SI')} disabled={!!simulating}>
+              Test SI Cap Guard
             </button>
-            <button className="bf-btn" onClick={fetchStatus}>
-              🔄 Refresh
+            <button type="button" className="bf-btn sm ghost" onClick={fetchStatus}>
+              <ConsoleIcon name="refresh" size={13} />
+              Refresh
             </button>
           </div>
         </div>
@@ -853,9 +1045,9 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
                 <th>Action</th>
                 <th>Contract</th>
                 <th>Style</th>
-                <th>Qty</th>
-                <th>Entry / SL / TP1</th>
-                <th>Est. Risk</th>
+                <th className="is-num">Qty</th>
+                <th className="is-num">Entry / SL / TP1</th>
+                <th className="is-num">Est. Risk</th>
                 <th>Status</th>
                 <th>Details</th>
               </tr>
@@ -863,32 +1055,34 @@ export const BrokerAutoExecutionPanel: React.FC = () => {
             <tbody>
               {logs.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', color: '#94a3b8', padding: '24px' }}>
-                    No broker feed events logged yet. Click any <strong>🧪 Test</strong> button above to verify micro-contract sizing in Dry-Run mode.
+                  <td colSpan={9} className="bf-empty-cell">
+                    No broker feed events logged yet. Click any Test button above to verify micro-contract sizing in Dry-Run mode.
                   </td>
                 </tr>
               ) : (
                 logs.map((log) => (
                   <tr key={log.id}>
-                    <td style={{ whiteSpace: 'nowrap', color: '#94a3b8' }}>
-                      {new Date(log.created_at).toLocaleString()}
-                    </td>
+                    <td className="bf-time-cell">{new Date(log.created_at).toLocaleString()}</td>
                     <td><strong>{log.action}</strong></td>
                     <td>
-                      {log.instrument} → <strong>{log.micro_symbol}</strong> ({log.bias.toUpperCase()})
+                      <span className="bf-contract-badge">
+                        {log.instrument} → {log.micro_symbol} · {log.bias.toUpperCase()}
+                      </span>
                     </td>
                     <td>{log.trading_style}</td>
-                    <td><strong>{log.contracts}</strong></td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
+                    <td className="is-num"><strong>{log.contracts}</strong></td>
+                    <td className="is-num">
                       {log.entry_price != null ? `${log.entry_price}` : '—'} /{' '}
                       {log.stop_price != null ? `${log.stop_price}` : '—'} /{' '}
                       {log.tp1_price != null ? `${log.tp1_price}` : '—'}
                     </td>
-                    <td>{log.estimated_risk_usd != null ? `$${Number(log.estimated_risk_usd).toFixed(2)}` : '—'}</td>
+                    <td className="is-num">
+                      {log.estimated_risk_usd != null ? `$${Number(log.estimated_risk_usd).toFixed(2)}` : '—'}
+                    </td>
                     <td>
                       <span className={`bf-status-badge ${log.status}`}>{log.status}</span>
                     </td>
-                    <td style={{ maxWidth: '340px', color: '#cbd5e1' }}>{log.message}</td>
+                    <td className="bf-details-cell">{log.message}</td>
                   </tr>
                 ))
               )}

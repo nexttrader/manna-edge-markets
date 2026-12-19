@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useMaintenance } from '../context/MaintenanceContext';
+import { ConsoleIcon } from './admin/ui/ConsoleIcons';
 
 export const AdminMaintenanceBanner: React.FC = () => {
   const { effectiveRole } = useAuth();
@@ -13,43 +14,67 @@ export const AdminMaintenanceBanner: React.FC = () => {
   }
 
   return (
-    <div style={{
-      background: 'linear-gradient(90deg, #ff1744 0%, #b71c1c 100%)',
-      color: '#fff',
-      padding: '10px 16px',
-      textAlign: 'center',
-      fontWeight: 900,
-      fontSize: '0.85rem',
-      fontFamily: 'monospace',
-      letterSpacing: '0.5px',
-      boxShadow: '0 0 20px rgba(255, 23, 68, 0.6)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexWrap: 'wrap',
-      gap: '14px',
-      position: 'sticky',
-      top: 0,
-      zIndex: 999999
-    }}>
-      <span>
-        🛠️ <strong>SYSTEM MAINTENANCE MODE IS ACTIVE</strong> — Clients see maintenance screen. Estimated return: <span style={{ textDecoration: 'underline', color: '#ffd700' }}>{maintenance.estimatedReturnTime}</span>
-      </span>
-      <button
-        onClick={() => toggleMaintenance(false)}
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        background: '#5c161e',
+        borderBottom: '1px solid rgba(252,165,165,0.28)',
+        color: '#fef2f2',
+        padding: '8px 16px',
+        fontFamily: "var(--font-body, 'Barlow', system-ui, sans-serif)",
+        fontSize: '0.82rem',
+        lineHeight: 1.4,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexWrap: 'wrap',
+        gap: '12px',
+        position: 'sticky',
+        top: 0,
+        zIndex: 110,
+      }}
+    >
+      <span
         style={{
-          background: '#fff',
-          color: '#b71c1c',
-          border: 'none',
-          padding: '4px 12px',
-          borderRadius: '4px',
-          cursor: 'pointer',
-          fontWeight: 900,
-          fontSize: '0.75rem',
-          boxShadow: '0 2px 6px rgba(0,0,0,0.3)'
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '8px',
+          color: '#fee2e2',
         }}
       >
-        ⚡ TURN OFF MAINTENANCE MODE
+        <ConsoleIcon name="wrench" size={14} />
+        <span>
+          <strong style={{ color: '#ffffff', fontWeight: 700 }}>Maintenance Mode Active</strong>
+          {' — Clients currently see the maintenance screen.'}
+          {maintenance.estimatedReturnTime && (
+            <>
+              {' Estimated return: '}
+              <strong style={{ color: '#ffffff', fontWeight: 600 }}>
+                {maintenance.estimatedReturnTime}
+              </strong>
+            </>
+          )}
+        </span>
+      </span>
+
+      <button
+        type="button"
+        onClick={() => toggleMaintenance(false)}
+        style={{
+          background: 'rgba(255, 255, 255, 0.12)',
+          color: '#ffffff',
+          border: '1px solid rgba(252, 165, 165, 0.38)',
+          padding: '4px 10px',
+          borderRadius: '6px',
+          cursor: 'pointer',
+          fontFamily: "var(--font-body, 'Barlow', system-ui, sans-serif)",
+          fontWeight: 600,
+          fontSize: '0.76rem',
+          transition: 'background-color 0.15s ease, border-color 0.15s ease',
+        }}
+      >
+        Disable Maintenance
       </button>
     </div>
   );

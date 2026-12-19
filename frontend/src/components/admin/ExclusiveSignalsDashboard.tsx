@@ -1,19 +1,124 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useExclusiveSignals, type StateMachineTelemetry, type InstrumentAnalytics } from '../../hooks/useExclusiveSignals';
 import { type EdgeSetup } from '../../types';
 import { formatETTime } from '../../utils/time';
 import { SetupChartModal } from '../SetupChartModal';
 import { ExpandableCalendar } from '../ExpandableCalendar';
 import { isHiddenCalendarMonthTrade, isWeekendTrade } from '../../utils/rAccounting';
+import './ExclusiveSignalsDashboard.css';
 
-// Phase color map
-const PHASE_COLORS: Record<string, { bg: string; border: string; text: string; dot: string }> = {
-  SCANNING:    { bg: 'rgba(100,116,139,0.15)', border: 'rgba(100,116,139,0.4)', text: '#94a3b8', dot: '#64748b' },
-  CANDIDATE:   { bg: 'rgba(251,191,36,0.12)',  border: 'rgba(251,191,36,0.4)',  text: '#fbbf24', dot: '#f59e0b' },
-  VALIDATED:   { bg: 'rgba(139,92,246,0.15)',  border: 'rgba(139,92,246,0.4)',  text: '#a78bfa', dot: '#8b5cf6' },
-  ENTRY_READY: { bg: 'rgba(16,185,129,0.15)',  border: 'rgba(16,185,129,0.4)',  text: '#34d399', dot: '#10b981' },
-  REJECTED:    { bg: 'rgba(239,68,68,0.12)',   border: 'rgba(239,68,68,0.3)',   text: '#f87171', dot: '#ef4444' }
-};
+/* ==========================================================================
+   Minimal Inline SVG Icons (14–16px, strokeWidth 1.75)
+   ========================================================================== */
+
+const IconShield: React.FC<{ size?: number }> = ({ size = 18 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>
+);
+
+const IconBolt: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+  </svg>
+);
+
+const IconRunner: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+    <polyline points="16 7 22 7 22 13" />
+  </svg>
+);
+
+const IconCalendar: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="18" rx="2" />
+    <line x1="16" y1="2" x2="16" y2="6" />
+    <line x1="8" y1="2" x2="8" y2="6" />
+    <line x1="3" y1="10" x2="21" y2="10" />
+  </svg>
+);
+
+const IconActivity: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+  </svg>
+);
+
+const IconBarChart: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <line x1="18" y1="20" x2="18" y2="10" />
+    <line x1="12" y1="20" x2="12" y2="4" />
+    <line x1="6" y1="20" x2="6" y2="14" />
+  </svg>
+);
+
+const IconHistory: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <polyline points="12 7 12 12 15 15" />
+  </svg>
+);
+
+const IconDownload: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </svg>
+);
+
+const IconSliders: React.FC<{ size?: number }> = ({ size = 15 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <line x1="4" y1="21" x2="4" y2="14" />
+    <line x1="4" y1="10" x2="4" y2="3" />
+    <line x1="12" y1="21" x2="12" y2="12" />
+    <line x1="12" y1="8" x2="12" y2="3" />
+    <line x1="20" y1="21" x2="20" y2="16" />
+    <line x1="20" y1="12" x2="20" y2="3" />
+    <line x1="1" y1="14" x2="7" y2="14" />
+    <line x1="9" y1="8" x2="15" y2="8" />
+    <line x1="17" y1="16" x2="23" y2="16" />
+  </svg>
+);
+
+const IconChart: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 3v18h18" />
+    <path d="m19 9-5 5-4-4-3 3" />
+  </svg>
+);
+
+const IconLock: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="11" width="18" height="11" rx="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </svg>
+);
+
+const IconClose: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <line x1="18" y1="6" x2="6" y2="18" />
+    <line x1="6" y1="6" x2="18" y2="18" />
+  </svg>
+);
+
+const IconCheck: React.FC<{ size?: number }> = ({ size = 12 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="20 6 9 17 4 12" />
+  </svg>
+);
+
+const IconChevronRight: React.FC<{ size?: number }> = ({ size = 14 }) => (
+  <svg className="ef-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="9 18 15 12 9 6" />
+  </svg>
+);
+
+/* ==========================================================================
+   Constants & Pure Formatting Helpers
+   ========================================================================== */
 
 const STATE_LABELS: Record<string, string> = {
   IDLE: 'Idle — Monitoring',
@@ -21,20 +126,20 @@ const STATE_LABELS: Record<string, string> = {
   M15_OC_FORMED: 'M15 OC Formed',
   M15_RETRACEMENT_ACTIVE: 'M15 Retracement',
   M15_POI_TAPPED: 'M15 POI Tapped',
-  M15_REVERSAL_CONFIRMED: 'M15 Reversal ✓',
+  M15_REVERSAL_CONFIRMED: 'M15 Reversal Confirmed',
   M5_SCANNING: 'M5 Scanning',
-  M5_SWING_CONFIRMED: 'M5 Swing ✓',
+  M5_SWING_CONFIRMED: 'M5 Swing Confirmed',
   M1_SCANNING: 'M1 Scanning',
   M1_OC_CONFIRMED: 'M1 OC Confirmed',
-  ENTRY_READY: 'ENTRY READY ⚡',
-  INVALIDATED: 'Invalidated ✗'
+  ENTRY_READY: 'Entry Ready',
+  INVALIDATED: 'Invalidated'
 };
 
 const PHASE_PIPELINE = [
-  { phase: 'SCANNING',    label: 'H1 Context Scanning', icon: '🔭', step: 1 },
-  { phase: 'CANDIDATE',   label: 'M15 Setup Building',  icon: '🏗️', step: 2 },
-  { phase: 'VALIDATED',   label: 'M5 Confirmation',     icon: '✅', step: 3 },
-  { phase: 'ENTRY_READY', label: 'M1 Entry Trigger',    icon: '⚡', step: 4 },
+  { phase: 'SCANNING',    label: 'H1 Context Scanning', step: 'Stage 1' },
+  { phase: 'CANDIDATE',   label: 'M15 Setup Building',  step: 'Stage 2' },
+  { phase: 'VALIDATED',   label: 'M5 Confirmation',     step: 'Stage 3' },
+  { phase: 'ENTRY_READY', label: 'M1 Entry Trigger',    step: 'Stage 4' }
 ];
 
 function fmtPrice(v: number | undefined, market?: string): string {
@@ -53,144 +158,6 @@ function formatTradeId(id: string | undefined): string {
   return `#${id.slice(0, 14).toUpperCase()}`;
 }
 
-const PhaseCard: React.FC<{ phase: string; label: string; icon: string; count: number; active: boolean }> = ({ phase, label, icon, count, active }) => {
-  const colors = PHASE_COLORS[phase] || PHASE_COLORS.SCANNING;
-  return (
-    <div style={{
-      background: active ? colors.bg : 'rgba(15,20,40,0.6)',
-      border: `1px solid ${active ? colors.border : 'rgba(255,255,255,0.06)'}`,
-      borderRadius: '10px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '6px', transition: 'all 0.3s ease', minWidth: '140px'
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <span style={{ fontSize: '1.1rem' }}>{icon}</span>
-        <span style={{ fontSize: '1.6rem', fontWeight: 900, color: active ? colors.text : '#4a5568', fontFamily: 'monospace' }}>{count}</span>
-      </div>
-      <div style={{ fontSize: '0.72rem', color: active ? colors.text : '#4a5568', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
-    </div>
-  );
-};
-
-const InstrumentTelemetryCard: React.FC<{
-  t: StateMachineTelemetry;
-  onViewChart: (t: StateMachineTelemetry) => void;
-}> = ({ t, onViewChart }) => {
-  const colors = PHASE_COLORS[t.phase] || PHASE_COLORS.SCANNING;
-  const isHot = t.phase === 'ENTRY_READY' || t.phase === 'VALIDATED';
-  const [hovered, setHovered] = useState(false);
-
-  return (
-    <div
-      onClick={() => onViewChart(t)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        background: isHot
-          ? (hovered ? 'rgba(25,18,55,0.95)' : colors.bg)
-          : (hovered ? 'rgba(30,25,50,0.85)' : 'rgba(15,20,35,0.7)'),
-        border: `1px solid ${hovered ? '#a78bfa' : (isHot ? colors.border : 'rgba(255,255,255,0.07)')}`,
-        borderRadius: '10px',
-        padding: '12px 14px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '6px',
-        position: 'relative',
-        overflow: 'hidden',
-        cursor: 'pointer',
-        transition: 'all 0.2s ease',
-        transform: hovered ? 'translateY(-2px)' : 'none',
-        boxShadow: hovered ? '0 4px 14px rgba(139,92,246,0.25)' : 'none'
-      }}
-    >
-      {isHot && (
-        <div style={{ position: 'absolute', top: 0, right: 0, width: '4px', height: '100%', background: colors.dot, borderRadius: '0 10px 10px 0' }} />
-      )}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontWeight: 800, fontSize: '0.92rem', color: '#e2e8f0', fontFamily: 'monospace' }}>{t.instrument}</span>
-        <span style={{ fontSize: '0.62rem', background: colors.bg, border: `1px solid ${colors.border}`, color: colors.text, borderRadius: '20px', padding: '2px 8px', fontWeight: 700 }}>
-          {t.phase}
-        </span>
-      </div>
-      <div style={{ fontSize: '0.74rem', color: colors.text, fontWeight: 700 }}>
-        {STATE_LABELS[t.state] || t.state}
-      </div>
-      {t.h1PoiType && (
-        <div style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
-          H1: <strong style={{ color: '#cbd5e1' }}>{t.h1PoiType}</strong> {t.h1PoiLevel ? `@ ${t.h1PoiLevel.toFixed(4)}` : ''}
-        </div>
-      )}
-      {(t.m1OcCount != null && t.m1OcCount > 0) && (
-        <div style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
-          M1 OCs: <strong style={{ color: '#34d399' }}>{t.m1OcCount}/2 Formed</strong>
-        </div>
-      )}
-      {t.convictionScore && (
-        <div style={{ fontSize: '0.66rem', color: colors.text, fontWeight: 800 }}>
-          {t.convictionScore.toFixed(1)}% conviction
-        </div>
-      )}
-      {(t.entryZoneLow != null || t.stop != null || t.tp1 != null) && (
-        <div style={{
-          background: 'rgba(0,0,0,0.35)',
-          border: '1px solid rgba(255,255,255,0.06)',
-          borderRadius: '6px',
-          padding: '4px 6px',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: '4px',
-          textAlign: 'center',
-          marginTop: '2px'
-        }}>
-          <div>
-            <div style={{ fontSize: '0.55rem', color: '#94a3b8', textTransform: 'uppercase' }}>Entry</div>
-            <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#e2e8f0', fontFamily: 'monospace' }}>
-              {fmtPrice(t.entryZoneLow || t.h1PoiLevel, t.instrument.includes('/') ? 'forex' : 'futures')}
-            </div>
-          </div>
-          <div>
-            <div style={{ fontSize: '0.55rem', color: '#f87171', textTransform: 'uppercase' }}>Stop</div>
-            <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#f87171', fontFamily: 'monospace' }}>
-              {fmtPrice(t.stop || t.m15SwingHigh, t.instrument.includes('/') ? 'forex' : 'futures')}
-            </div>
-          </div>
-          <div>
-            <div style={{ fontSize: '0.55rem', color: '#34d399', textTransform: 'uppercase' }}>Target (2R)</div>
-            <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#34d399', fontFamily: 'monospace' }}>
-              {fmtPrice(t.tp1, t.instrument.includes('/') ? 'forex' : 'futures')}
-            </div>
-          </div>
-        </div>
-      )}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-        <span style={{ fontSize: '0.6rem', color: '#64748b' }}>
-          {t.lastScannedAt ? `Scan: ${new Date(t.lastScannedAt).toLocaleTimeString()}` : '—'}
-        </span>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onViewChart(t);
-          }}
-          style={{
-            background: isHot ? 'rgba(139,92,246,0.3)' : 'rgba(255,255,255,0.06)',
-            border: `1px solid ${isHot ? 'rgba(167,139,250,0.5)' : 'rgba(255,255,255,0.12)'}`,
-            color: isHot ? '#c084fc' : '#cbd5e1',
-            borderRadius: '6px',
-            padding: '3px 8px',
-            fontSize: '0.65rem',
-            cursor: 'pointer',
-            fontWeight: 800,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px'
-          }}
-        >
-          📊 Live Chart
-        </button>
-      </div>
-    </div>
-  );
-};
-
-// Session display helper (mirrors backend killzone-mapper logic)
 function getSessionFromTime(isoStr?: string | null): string {
   if (!isoStr) return '—';
   try {
@@ -207,71 +174,159 @@ function getSessionFromTime(isoStr?: string | null): string {
   } catch { return '—'; }
 }
 
-const SESSION_COLORS: Record<string, { bg: string; border: string; text: string }> = {
-  'Asia':    { bg: 'rgba(251,191,36,0.15)',  border: 'rgba(251,191,36,0.5)',  text: '#fbbf24' },
-  'London':  { bg: 'rgba(56,189,248,0.15)',  border: 'rgba(56,189,248,0.5)',  text: '#38bdf8' },
-  'NY AM':   { bg: 'rgba(34,197,94,0.15)',   border: 'rgba(34,197,94,0.5)',   text: '#4ade80' },
-  'NY PM':   { bg: 'rgba(168,85,247,0.15)',  border: 'rgba(168,85,247,0.5)',  text: '#c084fc' },
-};
+function getSessionClass(session: string): string {
+  if (session === 'Asia') return 'is-asia';
+  if (session === 'London') return 'is-london';
+  if (session === 'NY AM') return 'is-ny-am';
+  if (session === 'NY PM') return 'is-ny-pm';
+  return '';
+}
 
-const SessionBadge: React.FC<{ label: string; session: string; dim?: boolean }> = ({ label, session, dim }) => {
-  const colors = SESSION_COLORS[session] || { bg: 'rgba(100,116,139,0.15)', border: 'rgba(100,116,139,0.4)', text: '#94a3b8' };
+function getPhaseModifier(phase: string): string {
+  switch (phase) {
+    case 'ENTRY_READY': return 'is-entry-ready';
+    case 'VALIDATED': return 'is-validated';
+    case 'CANDIDATE': return 'is-candidate';
+    case 'REJECTED': return 'is-rejected';
+    default: return 'is-scanning';
+  }
+}
+
+function getPhaseBadgeTone(phase: string): string {
+  switch (phase) {
+    case 'ENTRY_READY': return 'is-success';
+    case 'VALIDATED': return 'is-vault';
+    case 'CANDIDATE': return 'is-warning';
+    case 'REJECTED': return 'is-danger';
+    default: return '';
+  }
+}
+
+/* ==========================================================================
+   Sub-Components
+   ========================================================================== */
+
+const PhaseCard: React.FC<{ phase: string; step: string; label: string; count: number; active: boolean }> = ({
+  phase,
+  step,
+  label,
+  count,
+  active
+}) => {
+  const mod = getPhaseModifier(phase);
   return (
-    <span style={{
-      background: dim ? 'rgba(255,255,255,0.05)' : colors.bg,
-      border: `1px solid ${dim ? 'rgba(255,255,255,0.1)' : colors.border}`,
-      color: dim ? '#718096' : colors.text,
-      borderRadius: '6px',
-      padding: '2px 8px',
-      fontSize: '0.62rem',
-      fontWeight: 700,
-      whiteSpace: 'nowrap'
-    }}>
-      {label}: {session}
-    </span>
+    <div className={`ef-phase-card ${mod}${active ? ' is-active' : ''}`}>
+      <div className="ef-phase-top">
+        <span className="ef-phase-step">{step}</span>
+        <span className="ef-phase-count ef-mono">{count}</span>
+      </div>
+      <div className="ef-phase-label">{label}</div>
+    </div>
   );
 };
 
-const ExclusiveSignalCard: React.FC<{ signal: EdgeSetup; onDismiss: (id: string) => void; isRunner?: boolean }> = ({ signal, onDismiss, isRunner }) => {
+const InstrumentTelemetryCard: React.FC<{
+  t: StateMachineTelemetry;
+  onViewChart: (t: StateMachineTelemetry) => void;
+}> = ({ t, onViewChart }) => {
+  const isHot = t.phase === 'ENTRY_READY' || t.phase === 'VALIDATED';
+  const mod = getPhaseModifier(t.phase);
+  const market = t.instrument.includes('/') ? 'forex' : 'futures';
+
+  return (
+    <div
+      className={`ef-telemetry-card${isHot ? ' is-hot' : ''} ${mod}`}
+      onClick={() => onViewChart(t)}
+    >
+      <div className="ef-telemetry-top">
+        <span className="ef-telemetry-symbol ef-mono">{t.instrument}</span>
+        <span className={`console-badge ${getPhaseBadgeTone(t.phase)}`}>
+          {t.phase.replace('_', ' ')}
+        </span>
+      </div>
+
+      <div className={`ef-telemetry-state ${mod}`}>
+        {STATE_LABELS[t.state] || t.state}
+      </div>
+
+      {t.h1PoiType && (
+        <div className="ef-telemetry-meta">
+          H1: <strong>{t.h1PoiType}</strong>{' '}
+          {t.h1PoiLevel ? <span className="ef-mono">@ {t.h1PoiLevel.toFixed(4)}</span> : null}
+        </div>
+      )}
+
+      {t.m1OcCount != null && t.m1OcCount > 0 && (
+        <div className="ef-telemetry-meta">
+          M1 OCs: <strong className="ef-mono">{t.m1OcCount}/2 Formed</strong>
+        </div>
+      )}
+
+      {t.convictionScore != null && t.convictionScore > 0 && (
+        <div className="ef-telemetry-meta">
+          Conviction: <strong className="ef-mono">{t.convictionScore.toFixed(1)}%</strong>
+        </div>
+      )}
+
+      {(t.entryZoneLow != null || t.stop != null || t.tp1 != null) && (
+        <div className="ef-telemetry-levels">
+          <div>
+            <div className="ef-telemetry-lvl-k">Entry</div>
+            <div className="ef-telemetry-lvl-v ef-mono">
+              {fmtPrice(t.entryZoneLow || t.h1PoiLevel, market)}
+            </div>
+          </div>
+          <div>
+            <div className="ef-telemetry-lvl-k">Stop</div>
+            <div className="ef-telemetry-lvl-v is-stop ef-mono">
+              {fmtPrice(t.stop || t.m15SwingHigh, market)}
+            </div>
+          </div>
+          <div>
+            <div className="ef-telemetry-lvl-k">Target 2R</div>
+            <div className="ef-telemetry-lvl-v is-tp ef-mono">
+              {fmtPrice(t.tp1, market)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="ef-telemetry-footer">
+        <span className="ef-telemetry-scan ef-mono">
+          {t.lastScannedAt ? `Scan ${new Date(t.lastScannedAt).toLocaleTimeString()}` : '—'}
+        </span>
+        <button
+          type="button"
+          className="console-btn console-btn-sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            onViewChart(t);
+          }}
+        >
+          <IconChart size={13} />
+          Live Chart
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const SessionBadge: React.FC<{ label: string; session: string }> = ({ label, session }) => (
+  <span className={`ef-session-badge ${getSessionClass(session)}`}>
+    {label}: {session}
+  </span>
+);
+
+const ExclusiveSignalCard: React.FC<{ signal: EdgeSetup; onDismiss: (id: string) => void; isRunner?: boolean }> = ({
+  signal,
+  onDismiss,
+  isRunner
+}) => {
   const [dismissing, setDismissing] = useState(false);
   const [showChart, setShowChart] = useState(false);
   const isForex = signal.market === 'forex';
+  const isLong = signal.bias === 'long';
   const meta = (() => { try { return JSON.parse(signal.metadata || '{}'); } catch { return {}; } })();
-
-  // Market-based theming — FOREX = violet/purple, FUTURES = cyan/blue
-  const marketTheme = isForex
-    ? {
-        bg:      'linear-gradient(135deg, rgba(20,12,50,0.97) 0%, rgba(32,16,72,0.97) 100%)',
-        border:  'rgba(139,92,246,0.5)',
-        accent:  '#8b5cf6',
-        accentLight: '#a78bfa',
-        accentBg: 'rgba(139,92,246,0.15)',
-        accentText: '#a78bfa',
-        marketLabel: '💱 FOREX',
-        labelBg: 'rgba(139,92,246,0.15)',
-        labelBorder: 'rgba(139,92,246,0.5)',
-        labelColor: '#a78bfa'
-      }
-    : {
-        bg:      'linear-gradient(135deg, rgba(10,20,50,0.97) 0%, rgba(10,30,65,0.97) 100%)',
-        border:  'rgba(56,189,248,0.5)',
-        accent:  '#0ea5e9',
-        accentLight: '#38bdf8',
-        accentBg: 'rgba(56,189,248,0.15)',
-        accentText: '#38bdf8',
-        marketLabel: '📊 FUTURES',
-        labelBg: 'rgba(56,189,248,0.15)',
-        labelBorder: 'rgba(56,189,248,0.5)',
-        labelColor: '#38bdf8'
-      };
-
-  const runnerTheme = {
-    bg:     'linear-gradient(135deg, rgba(80,30,15,0.98) 0%, rgba(55,20,8,0.98) 100%)',
-    border: 'rgba(251,146,60,0.6)',
-    accent: '#f97316',
-  };
-
-  const theme = isRunner ? runnerTheme : marketTheme;
 
   const handleDismiss = async () => {
     if (!confirm('Dismiss this exclusive signal?')) return;
@@ -280,7 +335,6 @@ const ExclusiveSignalCard: React.FC<{ signal: EdgeSetup; onDismiss: (id: string)
     setDismissing(false);
   };
 
-  // Derive session labels
   const sessionFound = meta.session_found
     ? (meta.session_found === 'ny_am' ? 'NY AM' : meta.session_found === 'ny_pm' ? 'NY PM' : meta.session_found.charAt(0).toUpperCase() + meta.session_found.slice(1))
     : getSessionFromTime(signal.created_at);
@@ -291,289 +345,217 @@ const ExclusiveSignalCard: React.FC<{ signal: EdgeSetup; onDismiss: (id: string)
 
   const entryTime = signal.entry_triggered_at || signal.created_at;
   const exitTime  = signal.resolved_at;
+  const showLiveRR = (signal.signal_state === 'active' || isRunner) && (signal.unrealizedR !== undefined || signal.current_price);
+  const unrealizedR = signal.unrealizedR ?? 0;
+  const totalLockedPlusFloat = (0.80 * (signal.r_multiple_1 || 2.0)) + (0.20 * Math.max(0, unrealizedR));
 
   return (
     <>
-      <div style={{
-        background: theme.bg,
-        border: `1px solid ${theme.border}`,
-        borderLeft: isRunner ? `5px solid ${runnerTheme.accent}` : `5px solid ${isForex ? '#8b5cf6' : '#0ea5e9'}`,
-        borderRadius: '12px',
-        padding: '14px 16px',
-        position: 'relative',
-        overflow: 'hidden'
-      }}>
+      <article className={`ef-signal-card${isRunner ? ' is-runner' : ''}`}>
+        {/* ROW 1: Instrument, Direction, Market, State, Trade ID, Conviction, Chart, Dismiss */}
+        <div className="ef-card-row-1">
+          <div className="ef-card-identity">
+            <span className="ef-instrument-name ef-mono">{signal.instrument}</span>
 
-        {/* ── ROW 1: Header ── */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
-          {/* Left: instrument + badges */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 900, fontSize: '1.1rem', color: '#e2e8f0', fontFamily: 'monospace', letterSpacing: '0.04em' }}>
-                {signal.instrument}
-              </span>
-              <span style={{
-                background: signal.bias === 'long' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                border: `1px solid ${signal.bias === 'long' ? 'rgba(16,185,129,0.5)' : 'rgba(239,68,68,0.5)'}`,
-                color: signal.bias === 'long' ? '#34d399' : '#f87171',
-                borderRadius: '20px',
-                padding: '2px 10px',
-                fontSize: '0.7rem',
-                fontWeight: 800
-              }}>
-                {signal.bias === 'long' ? '▲ BUY' : '▼ SELL'}
-              </span>
-              {/* Market badge */}
-              <span style={{ background: marketTheme.labelBg, border: `1px solid ${marketTheme.labelBorder}`, color: marketTheme.labelColor, borderRadius: '20px', padding: '2px 10px', fontSize: '0.66rem', fontWeight: 800 }}>
-                {marketTheme.marketLabel}
-              </span>
-              {/* Strategy badge */}
-              <span style={{ background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.3)', color: '#fbbf24', borderRadius: '20px', padding: '2px 10px', fontSize: '0.62rem', fontWeight: 700 }}>ELITE FRACTAL</span>
+            <span className={`ef-bias-pill ${isLong ? 'is-long' : 'is-short'}`}>
+              {isLong ? 'LONG' : 'SHORT'}
+            </span>
 
-              {/* Unique Trade ID */}
-              <span style={{ background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.35)', color: '#38bdf8', borderRadius: '20px', padding: '2px 9px', fontSize: '0.64rem', fontFamily: 'monospace', fontWeight: 800 }}>
-                {formatTradeId(signal.id)}
-              </span>
+            <span className={`ef-market-pill ${isForex ? 'is-forex' : 'is-futures'}`}>
+              {isForex ? 'FOREX' : 'FUTURES'}
+            </span>
 
-              {/* State badge */}
-              {isRunner ? (
-                <span style={{ background: 'rgba(249,115,22,0.18)', border: '1px solid rgba(249,115,22,0.6)', color: '#fb923c', borderRadius: '20px', padding: '2px 10px', fontSize: '0.68rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#f97316', boxShadow: '0 0 6px #f97316', display: 'inline-block' }} />
-                  🏃 RUNNER · TP1 (+2R) BOOKED · STOP @ BE
+            {isRunner ? (
+              <span className="console-badge is-warning">
+                <span className="console-badge-dot" />
+                RUNNER · TP1 BOOKED
+              </span>
+            ) : signal.signal_state === 'active' ? (
+              <span className="console-badge is-success">
+                <span className="console-badge-dot" />
+                ACTIVE
+              </span>
+            ) : (
+              <span className="console-badge is-warning">
+                PENDING FILL
+              </span>
+            )}
+
+            <span className="ef-trade-id ef-mono">{formatTradeId(signal.id)}</span>
+          </div>
+
+          <div className="ef-card-actions">
+            {signal.conviction_score != null && (
+              <div className="ef-conviction-pill" title="Signal Conviction Score">
+                <span className={`ef-conviction-val ef-mono ${isForex ? 'is-forex' : 'is-futures'}`}>
+                  {signal.conviction_score.toFixed(0)}%
                 </span>
-              ) : signal.signal_state === 'active' ? (
-                <span style={{ background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.5)', color: '#34d399', borderRadius: '20px', padding: '2px 10px', fontSize: '0.68rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#34d399', display: 'inline-block' }} />
-                  ACTIVE
-                </span>
-              ) : (
-                <span style={{ background: 'rgba(251,191,36,0.15)', border: '1px solid rgba(251,191,36,0.5)', color: '#fbbf24', borderRadius: '20px', padding: '2px 10px', fontSize: '0.68rem', fontWeight: 800 }}>
-                  ⏳ PENDING FILL
-                </span>
-              )}
+                <span className="ef-conviction-lbl">Conv</span>
+              </div>
+            )}
+            <button
+              type="button"
+              className="console-btn console-btn-sm"
+              onClick={() => setShowChart(true)}
+            >
+              <IconChart size={13} />
+              Chart
+            </button>
+            <button
+              type="button"
+              className="ef-dismiss-btn"
+              onClick={handleDismiss}
+              disabled={dismissing}
+              aria-label={`Dismiss ${signal.instrument} signal`}
+              title="Dismiss signal"
+            >
+              <IconClose size={14} />
+            </button>
+          </div>
+        </div>
 
-              {/* Live Price chip */}
-              {signal.current_price && (
-                <span style={{ background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.4)', color: '#38bdf8', borderRadius: '20px', padding: '2px 10px', fontSize: '0.68rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#38bdf8', display: 'inline-block', boxShadow: '0 0 6px #38bdf8' }} />
-                  ● {fmtPrice(signal.current_price, signal.market)}
+        {/* ROW 2: 5-Column Tabular Price Bar + Clean Inline RR Pill */}
+        <div className="ef-card-row-2">
+          <div className="ef-price-bar">
+            <div className="ef-price-cell">
+              <span className="ef-price-label">Entry</span>
+              <span className="ef-price-val ef-mono">
+                {fmtPrice(signal.entry_price_recorded || signal.entry_zone_mid, signal.market)}
+              </span>
+              <span className="ef-price-sub">Market Exec</span>
+            </div>
+            <div className="ef-price-cell">
+              <span className="ef-price-label">Stop</span>
+              <span className="ef-price-val is-stop ef-mono">
+                {fmtPrice(signal.stop, signal.market)}
+              </span>
+              <span className="ef-price-sub">{isRunner || signal.is_breakeven ? 'Locked @ BE' : 'Invalidation'}</span>
+            </div>
+            <div className="ef-price-cell">
+              <span className="ef-price-label">TP1 (+2.0R)</span>
+              <span className="ef-price-val is-tp ef-mono">
+                {fmtPrice(signal.tp1, signal.market)}
+              </span>
+              <span className="ef-price-sub">{isRunner ? 'Booked' : 'Target 1'}</span>
+            </div>
+            <div className="ef-price-cell">
+              <span className="ef-price-label">TP2 (+{(signal.r_multiple_2 || 3.0).toFixed(1)}R)</span>
+              <span className="ef-price-val is-tp ef-mono">
+                {fmtPrice(signal.tp2, signal.market)}
+              </span>
+              <span className="ef-price-sub">{isRunner ? 'Active (20%)' : 'Target 2 (20%)'}</span>
+            </div>
+            <div className="ef-price-cell">
+              <span className="ef-price-label">Live Price</span>
+              <span className="ef-price-val is-live ef-mono">
+                {signal.current_price ? fmtPrice(signal.current_price, signal.market) : '—'}
+              </span>
+              <span className="ef-price-sub">Real-time</span>
+            </div>
+          </div>
+
+          {showLiveRR && (
+            <div
+              className={`ef-rr-inline ${
+                isRunner ? 'is-runner' : unrealizedR >= 0 ? 'is-positive' : 'is-negative'
+              }`}
+            >
+              <div className="ef-rr-left">
+                {isRunner ? (
+                  <>
+                    <span className="console-badge is-success">TP1 (+2.00R) Secured</span>
+                    <span className="ef-rr-detail">
+                      Stop @ BE ({fmtPrice(signal.stop, signal.market)}) · Aiming TP2 (+{(signal.r_multiple_2 || 3.0).toFixed(2)}R)
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className={`console-badge ${unrealizedR >= 0 ? 'is-success' : 'is-danger'}`}>
+                      Live RR
+                    </span>
+                    {signal.is_breakeven && (
+                      <span className="console-badge is-info">Risk-Free</span>
+                    )}
+                    <span className="ef-rr-detail">
+                      Target 1: <span className="ef-mono">{fmtPrice(signal.tp1, signal.market)}</span> (+2.0R)
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="ef-rr-right">
+                {isRunner ? (
+                  <>
+                    <span className="ef-rr-meta-chip ef-mono">
+                      Float: <strong>{unrealizedR > 0 ? '+' : ''}{unrealizedR.toFixed(2)}R</strong>
+                    </span>
+                    <span className="ef-rr-figure is-runner ef-mono" title="80% TP1 + 20% Runner Float">
+                      Total +{totalLockedPlusFloat.toFixed(2)}R
+                    </span>
+                  </>
+                ) : (
+                  <span className={`ef-rr-figure ef-mono ${unrealizedR >= 0 ? 'is-positive' : 'is-negative'}`}>
+                    {unrealizedR > 0 ? '+' : ''}{unrealizedR.toFixed(2)}R
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ROW 3: Compact 4TF Verification Stepper + Session Metadata */}
+        <div className="ef-card-row-3">
+          <div className="ef-stepper-row">
+            <div className="ef-stepper">
+              <span className="ef-stepper-title">4TF Verified</span>
+              {[
+                { label: 'H1', detail: meta.phases?.h1POIType || 'POI' },
+                { label: 'M15', detail: 'Reversal' },
+                { label: 'M5', detail: 'Swing' },
+                { label: `M1 (${meta.phases?.m1OCCount || 2}/2)`, detail: meta.phases?.finalOCPOIType || 'OC' }
+              ].map((phase, i, arr) => (
+                <React.Fragment key={phase.label}>
+                  <span className="ef-step-chip">
+                    <IconCheck size={11} />
+                    {phase.label} · {phase.detail}
+                  </span>
+                  {i < arr.length - 1 && <span className="ef-step-sep" aria-hidden="true">/</span>}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+
+          <div className="ef-session-row">
+            <div className="ef-session-times ef-mono">
+              <span>
+                <strong>Entry:</strong> {entryTime ? formatETTime(entryTime) : '—'}
+              </span>
+              {exitTime && (
+                <span>
+                  <strong>Exit:</strong> {formatETTime(exitTime)}
                 </span>
               )}
             </div>
-
-            {/* ── Timing & Session Row ── */}
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.68rem', color: '#4a5568' }}>
-                ⚡ <strong style={{ color: '#94a3b8' }}>Entry:</strong> {entryTime ? formatETTime(entryTime) : '—'}
-              </span>
-              {exitTime && (
-                <span style={{ fontSize: '0.68rem', color: '#4a5568' }}>
-                  🏁 <strong style={{ color: '#f87171' }}>Exit:</strong> {formatETTime(exitTime)}
-                </span>
-              )}
+            <div className="ef-session-badges">
               <SessionBadge label="Found" session={sessionFound} />
               {sessionExited && <SessionBadge label="Exited" session={sessionExited} />}
             </div>
           </div>
 
-          {/* Right: conviction + buttons */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            {signal.conviction_score && (
-              <div style={{ textAlign: 'center', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '8px', padding: '6px 10px' }}>
-                <div style={{ fontSize: '1.1rem', fontWeight: 900, color: isForex ? '#a78bfa' : '#38bdf8', fontFamily: 'monospace' }}>
-                  {signal.conviction_score.toFixed(0)}%
-                </div>
-                <div style={{ fontSize: '0.55rem', color: '#718096', textTransform: 'uppercase' }}>Conviction</div>
-              </div>
-            )}
-            <button
-              onClick={() => setShowChart(true)}
-              style={{
-                background: isForex ? 'linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%)' : 'linear-gradient(135deg, #0369a1 0%, #075985 100%)',
-                border: `1px solid ${isForex ? 'rgba(167,139,250,0.6)' : 'rgba(56,189,248,0.5)'}`,
-                color: '#f0f9ff',
-                borderRadius: '8px',
-                padding: '6px 12px',
-                cursor: 'pointer',
-                fontSize: '0.72rem',
-                fontWeight: 800,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}
-            >
-              📊 Chart
-            </button>
-            <button
-              onClick={handleDismiss}
-              disabled={dismissing}
-              style={{
-                background: 'rgba(239,68,68,0.1)',
-                border: '1px solid rgba(239,68,68,0.3)',
-                color: '#f87171',
-                borderRadius: '8px',
-                padding: '6px 10px',
-                cursor: 'pointer',
-                fontSize: '0.72rem',
-                fontWeight: 700
-              }}
-            >
-              ✕
-            </button>
-          </div>
+          {meta.selection_rationale && (
+            <div className="ef-rationale">{meta.selection_rationale}</div>
+          )}
         </div>
-
-        {/* ── LIVE RR BANNER (active/runner trades only) ── */}
-        {(signal.signal_state === 'active' || isRunner) && (signal.unrealizedR !== undefined || signal.current_price) && (
-          <div style={{
-            background: isRunner
-              ? 'linear-gradient(90deg, rgba(249,115,22,0.18) 0%, rgba(20,15,40,0.6) 100%)'
-              : (signal.unrealizedR ?? 0) >= 0
-                ? 'linear-gradient(90deg, rgba(16,185,129,0.18) 0%, transparent 100%)'
-                : 'linear-gradient(90deg, rgba(239,68,68,0.18) 0%, transparent 100%)',
-            border: `1px solid ${isRunner ? 'rgba(249,115,22,0.45)' : (signal.unrealizedR ?? 0) >= 0 ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'}`,
-            borderRadius: '10px',
-            padding: '10px 14px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '10px',
-            flexWrap: 'wrap',
-            gap: '8px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span style={{ fontSize: '1.3rem' }}>{isRunner ? '🏃' : (signal.is_breakeven ? '🛡️' : ((signal.unrealizedR ?? 0) >= 0 ? '🔥' : '🔻'))}</span>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: isRunner ? '#fb923c' : (signal.unrealizedR ?? 0) >= 0 ? '#34d399' : '#f87171', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                  {isRunner ? 'RUNNER IN PLAY' : 'LIVE RR'}
-                  {isRunner && (
-                    <span style={{ background: 'rgba(34,197,94,0.18)', border: '1px solid rgba(34,197,94,0.4)', color: '#4ade80', borderRadius: '4px', padding: '1px 6px', fontSize: '0.62rem', fontWeight: 900 }}>
-                      ✓ TP1 (+2.00R) SECURED
-                    </span>
-                  )}
-                  {signal.is_breakeven && !isRunner && (
-                    <span style={{ background: 'rgba(56,189,248,0.18)', border: '1px solid rgba(56,189,248,0.4)', color: '#38bdf8', borderRadius: '4px', padding: '1px 6px', fontSize: '0.62rem' }}>
-                      RISK-FREE
-                    </span>
-                  )}
-                </div>
-                <div style={{ fontSize: '0.65rem', color: '#94a3b8', marginTop: '2px' }}>
-                  {isRunner
-                    ? `Stop locked @ Break-Even (${fmtPrice(signal.stop, signal.market)}) · Current Runner Float: ${(signal.unrealizedR ?? 0) > 0 ? '+' : ''}${(signal.unrealizedR ?? 0).toFixed(2)}R · Aiming for TP2 (+${(signal.r_multiple_2 || 3.0).toFixed(2)}R)`
-                    : `Current Price: ${fmtPrice(signal.current_price, signal.market)} · Target 1: ${fmtPrice(signal.tp1, signal.market)} (+2.0R)`
-                  }
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontFamily: 'monospace' }}>
-              {isRunner ? (
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', justifyContent: 'flex-end' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                      <span style={{ fontSize: '0.62rem', color: '#4ade80', textTransform: 'uppercase', fontWeight: 800 }}>Banked Profit</span>
-                      <span style={{ fontSize: '1.05rem', fontWeight: 900, color: '#4ade80' }}>+2.00R</span>
-                    </div>
-                    <span style={{ color: '#64748b', fontSize: '1.2rem' }}>+</span>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                      <span style={{ fontSize: '0.62rem', color: '#fb923c', textTransform: 'uppercase', fontWeight: 800 }}>Runner Float</span>
-                      <span style={{ fontSize: '1.25rem', fontWeight: 900, color: '#fb923c' }}>
-                        {(signal.unrealizedR ?? 0) > 0 ? '+' : ''}{(signal.unrealizedR ?? 0).toFixed(2)}R
-                      </span>
-                    </div>
-                  </div>
-                  <div style={{ fontSize: '0.62rem', color: '#94a3b8', marginTop: '2px' }}>
-                    Total Locked + Float: <strong style={{ color: '#38bdf8' }}>+{((0.80 * (signal.r_multiple_1 || 2.0)) + (0.20 * Math.max(0, signal.unrealizedR ?? 0))).toFixed(2)}R</strong>
-                  </div>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ fontSize: '1.3rem', fontWeight: 900, color: (signal.unrealizedR ?? 0) >= 0 ? '#34d399' : '#f87171' }}>
-                    {(signal.unrealizedR ?? 0) > 0 ? '+' : ''}{(signal.unrealizedR ?? 0).toFixed(2)}R
-                  </span>
-                  {signal.current_price && (
-                    <span style={{ fontSize: '0.75rem', color: '#94a3b8', background: 'rgba(0,0,0,0.3)', padding: '3px 8px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                      {fmtPrice(signal.current_price, signal.market)}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ── PRICE LEVELS — Column grid (like Manna SnD) ── */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(5, 1fr)',
-          gap: '8px',
-          marginBottom: '10px'
-        }}>
-          {[
-            { label: 'Entry Fill',   value: fmtPrice(signal.entry_price_recorded || signal.entry_zone_mid, signal.market), color: '#e2e8f0',  sub: 'Market Exec' },
-            { label: 'Stop Loss',    value: fmtPrice(signal.stop, signal.market),                                           color: '#f87171',  sub: isRunner || signal.is_breakeven ? 'Locked @ BE' : 'Invalidation' },
-            { label: 'TP1 (+2.0R)', value: fmtPrice(signal.tp1, signal.market),                                            color: '#34d399',  sub: isRunner ? '✓ Booked' : 'Target 1' },
-            { label: `TP2 (+${(signal.r_multiple_2 || 3.0).toFixed(1)}R)`, value: fmtPrice(signal.tp2, signal.market),   color: '#10b981',  sub: isRunner ? '← Active (20%)' : 'Target 2 (20%)' },
-            { label: 'Live Price',   value: signal.current_price ? fmtPrice(signal.current_price, signal.market) : '—',    color: '#38bdf8',  sub: 'Real-time' },
-          ].map(item => (
-            <div key={item.label} style={{
-              background: 'rgba(255,255,255,0.04)',
-              border: '1px solid rgba(255,255,255,0.06)',
-              borderRadius: '8px',
-              padding: '8px 10px',
-              textAlign: 'center'
-            }}>
-              <div style={{ fontSize: '0.58rem', color: '#718096', textTransform: 'uppercase', marginBottom: '3px', fontWeight: 700 }}>{item.label}</div>
-              <div style={{ fontSize: '0.88rem', fontWeight: 900, color: item.color, fontFamily: 'monospace' }}>{item.value}</div>
-              <div style={{ fontSize: '0.52rem', color: '#4a5568', marginTop: '2px' }}>{item.sub}</div>
-            </div>
-          ))}
-        </div>
-
-        {/* ── 4TF State Verification (compact) ── */}
-        <div style={{
-          background: 'rgba(0,0,0,0.3)',
-          border: '1px solid rgba(255,255,255,0.05)',
-          borderRadius: '8px',
-          padding: '8px 12px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-          flexWrap: 'wrap',
-          marginBottom: '8px'
-        }}>
-          <span style={{ fontSize: '0.65rem', fontWeight: 800, color: '#a78bfa', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>⚡ 4TF Verified:</span>
-          {[
-            { label: 'H1', detail: meta.phases?.h1POIType || 'POI' },
-            { label: 'M15', detail: 'Reversal' },
-            { label: 'M5', detail: 'Swing ✓' },
-            { label: `M1 (${meta.phases?.m1OCCount || 2}/2 OCs)`, detail: meta.phases?.finalOCPOIType || 'OC' },
-          ].map(phase => (
-            <span key={phase.label} style={{
-              background: 'rgba(16,185,129,0.1)',
-              border: '1px solid rgba(16,185,129,0.3)',
-              color: '#34d399',
-              borderRadius: '6px',
-              padding: '2px 8px',
-              fontSize: '0.65rem',
-              fontWeight: 700,
-              whiteSpace: 'nowrap'
-            }}>
-              ✓ {phase.label} — {phase.detail}
-            </span>
-          ))}
-        </div>
-
-        {/* ── Rationale ── */}
-        {meta.selection_rationale && (
-          <div style={{ fontSize: '0.67rem', color: '#4a5568', lineHeight: 1.5 }}>{meta.selection_rationale}</div>
-        )}
-      </div>
+      </article>
 
       {showChart && <SetupChartModal setup={signal} onClose={() => setShowChart(false)} />}
     </>
   );
 };
+
+/* ==========================================================================
+   Main Dashboard Component
+   ========================================================================== */
 
 export const ExclusiveSignalsDashboard: React.FC = () => {
   const {
@@ -619,18 +601,27 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
   const [exportEndDate, setExportEndDate] = useState<string>('');
   const [exportSinceReset, setExportSinceReset] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (!showResetModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowResetModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showResetModal]);
+
   const handleResetBaseline = async (action: 'set_baseline' | 'clear_baseline' | 'wipe_test_data' | 'reset_all') => {
     let msg = 'Are you sure you want to reset the analytics baseline to NOW? All performance metrics will calculate from this point forward.';
     if (action === 'clear_baseline') msg = 'Revert to All-Time history analytics baseline?';
-    if (action === 'wipe_test_data' || action === 'reset_all') msg = '⚠️ PERMANENT RESET: This will permanently delete ALL trade setups, logs, and analytics for the Elite Fractal strategy. Are you sure you want to proceed?';
+    if (action === 'wipe_test_data' || action === 'reset_all') msg = 'PERMANENT RESET: This will permanently delete ALL trade setups, logs, and analytics for the Elite Fractal strategy. Are you sure you want to proceed?';
     if (!confirm(msg)) return;
     setResettingBaseline(true);
     try {
       const res = await resetAnalytics(action);
-      alert(`✅ ${res?.message || 'Analytics updated successfully'}`);
+      alert(res?.message || 'Analytics updated successfully');
       setShowResetModal(false);
     } catch (err: any) {
-      alert(`⚠️ ${err.message}`);
+      alert(err.message);
     } finally {
       setResettingBaseline(false);
     }
@@ -701,9 +692,9 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
   const handleScan = async () => {
     try {
       const result = await triggerScan(scanningMarket);
-      alert(`✅ ${result?.message || 'Scan complete'}`);
+      alert(result?.message || 'Scan complete');
     } catch (err: any) {
-      alert(`⚠️ ${err.message}`);
+      alert(err.message);
     }
   };
 
@@ -713,90 +704,96 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
     try {
       await setContinuousScan(next);
     } catch (err: any) {
-      alert(`⚠️ ${err.message}`);
+      alert(err.message);
     }
   };
 
   const hotInstruments  = telemetry.filter(t => t.phase === 'ENTRY_READY' || t.phase === 'VALIDATED');
   const coldInstruments = telemetry.filter(t => t.phase !== 'ENTRY_READY' && t.phase !== 'VALIDATED');
+  const liveCount       = signals.filter(s => s.signal_state !== 'runner').length;
+  const runnerCount     = signals.filter(s => s.signal_state === 'runner').length;
 
   return (
-    <div style={{ fontFamily: 'system-ui, sans-serif', color: '#e2e8f0' }}>
+    <div className="ef-dashboard">
       {/* CLASSIFIED HEADER */}
-      <div style={{ background: 'linear-gradient(135deg, rgba(20,10,50,0.98) 0%, rgba(30,15,70,0.98) 100%)', border: '1px solid rgba(139,92,246,0.5)', borderRadius: '14px', padding: '20px 24px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '6px' }}>
-            <span style={{ fontSize: '1.6rem' }}>🛡️</span>
+      <header className="console-surface ef-header">
+        <div className="ef-header-identity">
+          <div className="ef-header-title-row">
+            <span className="ef-header-emblem">
+              <IconShield size={20} />
+            </span>
             <div>
-              <div style={{ fontWeight: 900, fontSize: '1.15rem', color: '#a78bfa', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Elite Fractal — Classified Intel</div>
-              <div style={{ fontSize: '0.75rem', color: '#6b46c1', fontWeight: 600 }}>4-Timeframe Fractal Alignment · Long & Short Setups · SuperAdmin Exclusive</div>
+              <h2 className="ef-header-title">Elite Fractal — Classified Intel</h2>
+              <p className="ef-header-subtitle">
+                4-Timeframe Fractal Alignment · Long &amp; Short Setups · Super Admin Exclusive
+              </p>
             </div>
           </div>
-          <div style={{ fontSize: '0.7rem', color: '#718096' }}>⚠️ This section is not visible to admins or traders. Signal cards, calendar, and analytics are 100% isolated from public dashboards.</div>
+          <div className="ef-header-quarantine">
+            <IconLock size={13} />
+            <span>Quarantined from admins and client dashboards. Signals, calendar, and analytics are isolated to the Vault.</span>
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <select value={scanningMarket} onChange={e => setScanningMarket(e.target.value as any)} style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(139,92,246,0.3)', color: '#a78bfa', borderRadius: '8px', padding: '8px 12px', fontSize: '0.78rem', cursor: 'pointer' }}>
+
+        <div className="ef-header-controls">
+          <select
+            aria-label="Select scan market scope"
+            className="console-select ef-market-select"
+            value={scanningMarket}
+            onChange={e => setScanningMarket(e.target.value as 'both' | 'forex' | 'futures')}
+          >
             <option value="both">All Markets</option>
             <option value="forex">Forex Only</option>
             <option value="futures">Futures Only</option>
           </select>
-          <button onClick={handleScan} disabled={scanning} style={{ background: scanning ? 'rgba(139,92,246,0.2)' : 'linear-gradient(135deg, #7c3aed, #5b21b6)', border: '1px solid rgba(139,92,246,0.6)', color: '#e9d5ff', borderRadius: '10px', padding: '10px 20px', cursor: scanning ? 'not-allowed' : 'pointer', fontWeight: 800, fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {scanning ? '⟳ Scanning...' : '⚡ Run Elite Fractal Scan'}
-          </button>
+
           <button
-            onClick={() => setShowResetModal(true)}
-            style={{
-              background: 'rgba(239,68,68,0.12)',
-              border: '1px solid rgba(239,68,68,0.4)',
-              color: '#f87171',
-              borderRadius: '10px',
-              padding: '10px 16px',
-              cursor: 'pointer',
-              fontWeight: 800,
-              fontSize: '0.82rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            type="button"
+            className="console-btn console-btn-vault"
+            onClick={handleScan}
+            disabled={scanning}
           >
-            ⚙️ Reset Analytics
+            <IconBolt size={14} />
+            {scanning ? 'Scanning...' : 'Run Elite Fractal Scan'}
           </button>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={continuousScanEnabled}
-              onClick={handleToggleContinuousScan}
-              disabled={togglingContinuousScan}
-              title={continuousScanEnabled ? 'Click to turn OFF continuous auto-scan' : 'Click to turn ON continuous auto-scan'}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                background: continuousScanEnabled ? 'rgba(16,185,129,0.1)' : 'rgba(148,163,184,0.08)',
-                border: `1px solid ${continuousScanEnabled ? 'rgba(16,185,129,0.3)' : 'rgba(148,163,184,0.3)'}`,
-                borderRadius: '20px',
-                padding: '3px 10px 3px 4px',
-                fontSize: '0.68rem',
-                color: continuousScanEnabled ? '#34d399' : '#94a3b8',
-                fontWeight: 700,
-                cursor: togglingContinuousScan ? 'wait' : 'pointer',
-                opacity: togglingContinuousScan ? 0.6 : 1
-              }}
-            >
-              <span style={{ position: 'relative', width: '26px', height: '14px', borderRadius: '999px', background: continuousScanEnabled ? '#10b981' : '#475569', transition: 'background 0.2s', display: 'inline-block', flexShrink: 0 }}>
-                <span style={{ position: 'absolute', top: '2px', left: continuousScanEnabled ? '14px' : '2px', width: '10px', height: '10px', borderRadius: '50%', background: '#fff', transition: 'left 0.2s' }}></span>
+
+          <button
+            type="button"
+            className="console-btn"
+            onClick={() => setShowResetModal(true)}
+          >
+            <IconSliders size={14} />
+            Manage Baseline...
+          </button>
+
+          <div className="ef-autoscan-group">
+            <div className="ef-autoscan-control">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={continuousScanEnabled}
+                aria-label="Toggle continuous auto-scan"
+                className="console-switch"
+                onClick={handleToggleContinuousScan}
+                disabled={togglingContinuousScan}
+                title={continuousScanEnabled ? 'Turn OFF continuous auto-scan' : 'Turn ON continuous auto-scan'}
+              />
+              <span className={`ef-autoscan-label${continuousScanEnabled ? ' is-on' : ''}`}>
+                {togglingContinuousScan
+                  ? 'Updating...'
+                  : continuousScanEnabled ? 'Auto-Scan (5m): ON' : 'Auto-Scan: OFF'}
               </span>
-              {togglingContinuousScan
-                ? 'Updating...'
-                : continuousScanEnabled ? 'Continuous Auto-Scan (5m): ON' : 'Continuous Auto-Scan: OFF'}
-            </button>
-            {lastUpdated && <div style={{ fontSize: '0.65rem', color: '#718096' }}>UI Synced: {new Date(lastUpdated).toLocaleTimeString()}</div>}
+            </div>
+            {lastUpdated && (
+              <div className="ef-sync-time ef-mono">
+                Synced {new Date(lastUpdated).toLocaleTimeString()}
+              </div>
+            )}
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* EXECUTIVE ANALYTICS BANNER */}
+      {/* SLEEK 1-ROW EXECUTIVE KPI RIBBON */}
       {analytics && (() => {
         const timestamps: number[] = [];
         const addTs = (v?: string | null) => {
@@ -821,127 +818,88 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
         const windowDateText = minMs !== null && maxMs !== null
           ? `${fmtShortDate(minMs)} – ${fmtShortDate(maxMs)}${spanDays ? ` (${spanDays}d)` : ''}`
           : 'No closed history yet';
-        const cardWindowTag = analytics.scope === 'since_reset'
-          ? `Since reset${spanDays ? ` · ${spanDays}d` : ''}`
-          : `All time${spanDays ? ` · ${spanDays}d` : ''}`;
         const marketLabel = marketFilter === 'forex' ? 'Forex Only' : marketFilter === 'futures' ? 'Futures Only' : 'All Markets';
+        const netRNum = Number(analytics.totalRMultiple || 0);
 
         return (
-          <div style={{ marginBottom: '20px' }}>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '8px',
-              marginBottom: '10px',
-              padding: '8px 14px',
-              background: 'rgba(139,92,246,0.08)',
-              border: '1px solid rgba(139,92,246,0.28)',
-              borderRadius: '10px',
-              fontSize: '0.72rem'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <span style={{
-                  background: 'rgba(139,92,246,0.22)',
-                  border: '1px solid rgba(167,139,250,0.45)',
-                  color: '#ddd6fe',
-                  borderRadius: '6px',
-                  padding: '2px 8px',
-                  fontWeight: 800,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  fontSize: '0.65rem'
-                }}>
-                  🕒 {scopeTitle}
-                </span>
-                <span style={{ color: '#e2e8f0', fontWeight: 700, fontFamily: 'monospace' }}>
-                  {windowDateText}
-                </span>
-                <span style={{ color: '#64748b' }}>•</span>
-                <span style={{ color: '#94a3b8' }}>
-                  {analytics.closedSignals} closed ({analytics.winsCount}W / {analytics.lossesCount}L) · {analytics.activeSignals} live
+          <section className="ef-kpi-ribbon" aria-label="Strategy summary metrics">
+            <div className="ef-kpi-cell">
+              <span className="ef-kpi-label">Active</span>
+              <span className="ef-kpi-value is-positive ef-mono">{analytics.activeSignals}</span>
+              <span className="ef-kpi-sub">Live now</span>
+            </div>
+
+            <div className="ef-kpi-cell">
+              <span className="ef-kpi-label">Win Rate</span>
+              <span className="ef-kpi-value is-gold ef-mono">
+                {analytics.winRate ? `${analytics.winRate}%` : '—'}
+              </span>
+              <span className="ef-kpi-sub">80/20 Gross R</span>
+            </div>
+
+            <div className="ef-kpi-cell">
+              <span className="ef-kpi-label">Net Banked R</span>
+              <span className={`ef-kpi-value ef-mono ${netRNum >= 0 ? 'is-positive' : 'is-negative'}`}>
+                {analytics.totalRMultiple ? `${analytics.totalRMultiple}R` : '0.00R'}
+              </span>
+              <span className="ef-kpi-sub">Realized total</span>
+            </div>
+
+            <div className="ef-kpi-cell">
+              <span className="ef-kpi-label">Profit Factor</span>
+              <span className="ef-kpi-value is-vault ef-mono">
+                {analytics.profitFactor ? analytics.profitFactor : '—'}
+              </span>
+              <span className="ef-kpi-sub">Gross ratio</span>
+            </div>
+
+            <div className="ef-kpi-cell">
+              <span className="ef-kpi-label">Closed W/L</span>
+              <span className="ef-kpi-value ef-mono">
+                {analytics.winsCount}W / {analytics.lossesCount}L
+              </span>
+              <span className="ef-kpi-sub">{analytics.closedSignals} closed</span>
+            </div>
+
+            <div className="ef-kpi-cell">
+              <span className="ef-kpi-label">Scope</span>
+              <div className="ef-kpi-scope-row">
+                <span className="console-badge is-vault">{scopeTitle}</span>
+                <span className={`ef-market-pill ${marketFilter === 'forex' ? 'is-forex' : marketFilter === 'futures' ? 'is-futures' : ''}`}>
+                  {marketLabel}
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#94a3b8', fontSize: '0.68rem', fontWeight: 600 }}>
-                <span>Scope: <strong style={{ color: '#c4b5fd' }}>{marketLabel}</strong></span>
-                <span style={{ color: '#475569' }}>|</span>
-                <span>Accounting: <strong style={{ color: '#cbd5e1' }}>80/20 Gross R</strong></span>
-              </div>
+              <span className="ef-kpi-sub ef-mono">{windowDateText}</span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px' }}>
-              {[
-                { label: 'Active Signals',  value: analytics.activeSignals,                                color: '#34d399', icon: '⚡', window: 'Live now' },
-                { label: 'Total Generated', value: analytics.totalSignals,                                 color: '#a78bfa', icon: '📊', window: cardWindowTag },
-                { label: 'Win Rate',        value: analytics.winRate        ? `${analytics.winRate}%`        : '—', color: '#fbbf24', icon: '🎯', window: cardWindowTag },
-                { label: 'Net Banked R',    value: analytics.totalRMultiple ? `${analytics.totalRMultiple}R` : '0.00R', color: '#34d399', icon: '💰', window: cardWindowTag },
-                { label: 'Avg MAE',         value: analytics.avgMAE         ? `${analytics.avgMAE}R`         : '—', color: '#f87171', icon: '🔻', window: cardWindowTag },
-                { label: 'Avg MFE',         value: analytics.avgMFE         ? `${analytics.avgMFE}R`         : '—', color: '#10b981', icon: '🚀', window: cardWindowTag },
-                { label: 'Profit Factor',   value: analytics.profitFactor   ? analytics.profitFactor         : '—', color: '#60a5fa', icon: '📈', window: cardWindowTag },
-                { label: 'Avg Conviction',  value: analytics.avgConviction  ? `${analytics.avgConviction}%`  : '—', color: '#f472b6', icon: '🧠', window: cardWindowTag },
-              ].map(item => (
-                <div key={item.label} style={{ background: 'rgba(15,20,40,0.8)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '14px 16px' }}>
-                  <div style={{ fontSize: '0.65rem', color: '#718096', textTransform: 'uppercase', marginBottom: '6px' }}>{item.icon} {item.label}</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 900, color: item.color, fontFamily: 'monospace' }}>{item.value}</div>
-                  <div style={{ fontSize: '0.6rem', color: '#64748b', marginTop: '4px', fontWeight: 600 }}>{item.window}</div>
-                </div>
-              ))}
-            </div>
-          </div>
+          </section>
         );
       })()}
 
-      {/* PHASE PIPELINE */}
-      <div style={{ marginBottom: '20px' }}>
-        <div style={{ fontSize: '0.72rem', color: '#718096', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '10px', fontWeight: 700 }}>📡 Live State Machine Pipeline</div>
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {PHASE_PIPELINE.map((p, idx, arr) => {
-            const count = p.phase === 'SCANNING' ? phaseCount.scanning : p.phase === 'CANDIDATE' ? phaseCount.candidate : p.phase === 'VALIDATED' ? phaseCount.validated : phaseCount.entryReady;
-            return (
-              <React.Fragment key={p.phase}>
-                <PhaseCard phase={p.phase} label={p.label} icon={p.icon} count={count} active={count > 0} />
-                {idx < arr.length - 1 && <div style={{ color: '#2d3748', fontSize: '1.2rem' }}>→</div>}
-              </React.Fragment>
-            );
-          })}
-          {phaseCount.rejected > 0 && (
-            <>
-              <div style={{ color: '#2d3748', fontSize: '1rem' }}>···</div>
-              <PhaseCard phase="REJECTED" label="Rejected" icon="✗" count={phaseCount.rejected} active={false} />
-            </>
-          )}
-        </div>
-      </div>
-
       {/* SECTION TABS */}
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', borderBottom: '1px solid rgba(255,255,255,0.07)', paddingBottom: '12px', overflowX: 'auto' }}>
+      <div className="ef-tabs-bar" role="tablist" aria-label="Classified intel sections">
         {[
-          { id: 'live',      label: `⚡ Live Signals (${signals.filter(s => s.signal_state !== 'runner').length})` },
-          { id: 'runners',   label: `🏃 Runners (${signals.filter(s => s.signal_state === 'runner').length})` },
-          { id: 'calendar',  label: `📅 Calendar (${outcomes.length})` },
-          { id: 'telemetry', label: `🔭 Telemetry (${telemetry.length})` },
-          { id: 'analytics', label: `📈 Analytics` },
-          { id: 'history',   label: `📋 History (${historySignals.length})` },
-          { id: 'export',    label: `📥 Export (CSV)` }
+          { id: 'live',      label: 'Live Signals', count: liveCount,             icon: <IconBolt size={14} /> },
+          { id: 'runners',   label: 'Runners',      count: runnerCount,           icon: <IconRunner size={14} />, isRunnerTab: true },
+          { id: 'calendar',  label: 'Calendar',     count: outcomes.length,       icon: <IconCalendar size={14} /> },
+          { id: 'telemetry', label: 'Telemetry',    count: telemetry.length,      icon: <IconActivity size={14} /> },
+          { id: 'analytics', label: 'Analytics',    count: null,                  icon: <IconBarChart size={14} /> },
+          { id: 'history',   label: 'History',      count: historySignals.length, icon: <IconHistory size={14} /> },
+          { id: 'export',    label: 'Export (CSV)', count: null,                  icon: <IconDownload size={14} /> }
         ].map(tab => (
           <button
             key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === tab.id}
+            className={`ef-tab-btn${tab.isRunnerTab ? ' is-runner-tab' : ''}`}
             onClick={() => setActiveSection(tab.id as any)}
-            style={{
-              background: activeSection === tab.id
-                ? (tab.id === 'runners' ? 'rgba(249,115,22,0.2)' : 'rgba(139,92,246,0.2)')
-                : 'transparent',
-              border: `1px solid ${activeSection === tab.id ? (tab.id === 'runners' ? 'rgba(249,115,22,0.5)' : 'rgba(139,92,246,0.5)') : 'transparent'}`,
-              color: activeSection === tab.id ? (tab.id === 'runners' ? '#fb923c' : '#a78bfa') : '#718096',
-              borderRadius: '8px',
-              padding: '8px 16px',
-              cursor: 'pointer',
-              fontSize: '0.8rem',
-              fontWeight: 700,
-              transition: 'all 0.2s',
-              whiteSpace: 'nowrap'
-            }}
-          >{tab.label}</button>
+          >
+            {tab.icon}
+            <span>{tab.label}</span>
+            {tab.count !== null && (
+              <span className="ef-tab-count ef-mono">{tab.count}</span>
+            )}
+          </button>
         ))}
       </div>
 
@@ -951,40 +909,53 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
         const fxSignals  = activeSignals.filter(s => s.market === 'forex');
         const futSignals = activeSignals.filter(s => s.market === 'futures');
         return (
-          <div>
+          <div role="tabpanel" aria-label="Live Signals">
             {loading ? (
-              <div style={{ textAlign: 'center', padding: '60px', color: '#4a5568' }}>Loading exclusive signals...</div>
+              <div className="ef-empty-state">
+                <div className="ef-empty-title">Loading exclusive signals...</div>
+              </div>
             ) : activeSignals.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '60px', background: 'rgba(15,20,40,0.6)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '14px' }}>
-                <div style={{ fontSize: '2rem', marginBottom: '12px' }}>🛡️</div>
-                <div style={{ color: '#718096', fontWeight: 700 }}>No active exclusive signals</div>
-                <div style={{ color: '#4a5568', fontSize: '0.78rem', marginTop: '8px' }}>Run an Elite Fractal scan to generate signals, or wait for the next scheduled continuous scan.</div>
+              <div className="ef-empty-state">
+                <span className="ef-empty-icon"><IconShield size={20} /></span>
+                <div className="ef-empty-title">No active exclusive signals</div>
+                <div className="ef-empty-desc">
+                  Run an Elite Fractal scan to generate signals, or wait for the next scheduled continuous scan.
+                </div>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                {/* FUTURES column group */}
+              <div className="ef-signals-stack">
                 {futSignals.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>📊 Futures Signals</span>
-                      <span style={{ background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.3)', borderRadius: '20px', padding: '1px 10px', fontSize: '0.7rem' }}>{futSignals.length}</span>
+                  <section className="ef-market-group">
+                    <div className="ef-market-group-header">
+                      <span className="ef-market-group-title is-futures">
+                        <span className="ef-market-dot is-futures" />
+                        Futures Signals
+                      </span>
+                      <span className="ef-market-pill is-futures ef-mono">{futSignals.length}</span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(480px, 1fr))', gap: '14px' }}>
-                      {futSignals.map(signal => <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} />)}
+                    <div className="ef-signals-grid">
+                      {futSignals.map(signal => (
+                        <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} />
+                      ))}
                     </div>
-                  </div>
+                  </section>
                 )}
-                {/* FOREX column group */}
+
                 {fxSignals.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>💱 Forex Signals</span>
-                      <span style={{ background: 'rgba(139,92,246,0.15)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '20px', padding: '1px 10px', fontSize: '0.7rem' }}>{fxSignals.length}</span>
+                  <section className="ef-market-group">
+                    <div className="ef-market-group-header">
+                      <span className="ef-market-group-title is-forex">
+                        <span className="ef-market-dot is-forex" />
+                        Forex Signals
+                      </span>
+                      <span className="ef-market-pill is-forex ef-mono">{fxSignals.length}</span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(480px, 1fr))', gap: '14px' }}>
-                      {fxSignals.map(signal => <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} />)}
+                    <div className="ef-signals-grid">
+                      {fxSignals.map(signal => (
+                        <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} />
+                      ))}
                     </div>
-                  </div>
+                  </section>
                 )}
               </div>
             )}
@@ -998,56 +969,64 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
         const fxRunners  = runnerSignals.filter(s => s.market === 'forex');
         const futRunners = runnerSignals.filter(s => s.market === 'futures');
         return (
-          <div>
-            {/* Runner explanation banner */}
-            <div style={{
-              background: 'linear-gradient(90deg, rgba(249,115,22,0.15) 0%, rgba(251,146,60,0.08) 100%)',
-              border: '1px solid rgba(249,115,22,0.4)',
-              borderRadius: '10px',
-              padding: '12px 18px',
-              marginBottom: '18px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '12px'
-            }}>
-              <span style={{ fontSize: '1.3rem' }}>🏃</span>
-              <div>
-                <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#fb923c', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Runner Portfolio — TP1 Banked · Riding TP2</div>
-                <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '2px' }}>These setups have hit TP1 (+2R). Stop is locked at Break-Even. Scanner is FREE to find fresh setups for these instruments.</div>
+          <div className="ef-signals-stack" role="tabpanel" aria-label="Runners">
+            <div className="ef-info-banner is-runner">
+              <div className="ef-info-banner-main">
+                <span className="ef-info-banner-icon"><IconRunner size={16} /></span>
+                <div>
+                  <div className="ef-info-banner-title">Runner Portfolio — TP1 Banked · Riding TP2</div>
+                  <div className="ef-info-banner-desc">
+                    These setups have hit TP1 (+2R) with stops locked at break-even. The scanner remains free to find fresh setups on these instruments.
+                  </div>
+                </div>
               </div>
+              <span className="console-badge is-warning ef-mono">{runnerSignals.length} active</span>
             </div>
 
             {runnerSignals.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '60px', background: 'rgba(15,20,40,0.6)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '14px' }}>
-                <div style={{ fontSize: '2rem', marginBottom: '12px' }}>🏃</div>
-                <div style={{ color: '#718096', fontWeight: 700 }}>No runner signals</div>
-                <div style={{ color: '#4a5568', fontSize: '0.78rem', marginTop: '8px' }}>Runners appear here when active signals hit TP1 (+2R). Stop is then moved to breakeven while targeting TP2 (+3.0R).</div>
+              <div className="ef-empty-state">
+                <span className="ef-empty-icon"><IconRunner size={20} /></span>
+                <div className="ef-empty-title">No runner signals</div>
+                <div className="ef-empty-desc">
+                  Runners appear here when active signals hit TP1 (+2R) and move their stop to break-even while targeting TP2 (+3.0R).
+                </div>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <>
                 {futRunners.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>📊 Futures Runners</span>
-                      <span style={{ background: 'rgba(249,115,22,0.15)', border: '1px solid rgba(249,115,22,0.3)', borderRadius: '20px', padding: '1px 10px', fontSize: '0.7rem', color: '#fb923c' }}>{futRunners.length}</span>
+                  <section className="ef-market-group">
+                    <div className="ef-market-group-header">
+                      <span className="ef-market-group-title is-futures">
+                        <span className="ef-market-dot is-futures" />
+                        Futures Runners
+                      </span>
+                      <span className="ef-market-pill is-futures ef-mono">{futRunners.length}</span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(480px, 1fr))', gap: '14px' }}>
-                      {futRunners.map(signal => <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} isRunner />)}
+                    <div className="ef-signals-grid">
+                      {futRunners.map(signal => (
+                        <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} isRunner />
+                      ))}
                     </div>
-                  </div>
+                  </section>
                 )}
+
                 {fxRunners.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>💱 Forex Runners</span>
-                      <span style={{ background: 'rgba(249,115,22,0.15)', border: '1px solid rgba(249,115,22,0.3)', borderRadius: '20px', padding: '1px 10px', fontSize: '0.7rem', color: '#fb923c' }}>{fxRunners.length}</span>
+                  <section className="ef-market-group">
+                    <div className="ef-market-group-header">
+                      <span className="ef-market-group-title is-forex">
+                        <span className="ef-market-dot is-forex" />
+                        Forex Runners
+                      </span>
+                      <span className="ef-market-pill is-forex ef-mono">{fxRunners.length}</span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(480px, 1fr))', gap: '14px' }}>
-                      {fxRunners.map(signal => <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} isRunner />)}
+                    <div className="ef-signals-grid">
+                      {fxRunners.map(signal => (
+                        <ExclusiveSignalCard key={signal.id} signal={signal} onDismiss={dismissSignal} isRunner />
+                      ))}
                     </div>
-                  </div>
+                  </section>
                 )}
-              </div>
+              </>
             )}
           </div>
         );
@@ -1055,45 +1034,33 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
 
       {/* CALENDAR SECTION */}
       {activeSection === 'calendar' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(20,15,45,0.95) 0%, rgba(30,20,60,0.95) 100%)',
-            border: '1px solid rgba(139,92,246,0.4)',
-            borderRadius: '12px',
-            padding: '16px 20px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '12px'
-          }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '1.2rem' }}>📅</span>
-                <span style={{ fontWeight: 800, fontSize: '0.95rem', color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Manna Elite (Elite Fractal) Performance Calendar
-                </span>
-              </div>
-              <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: '4px' }}>
-                Daily trading session breakdown, Forex vs. Futures trade journaling, R-multiples, and win/loss audit strictly for SuperAdmin.
+        <div className="ef-calendar-stack" role="tabpanel" aria-label="Performance Calendar">
+          <div className="ef-info-banner">
+            <div className="ef-info-banner-main">
+              <span className="ef-info-banner-icon"><IconCalendar size={16} /></span>
+              <div>
+                <div className="ef-info-banner-title">Manna Elite (Elite Fractal) Performance Calendar</div>
+                <div className="ef-info-banner-desc">
+                  Daily trading session breakdown, Forex vs. Futures journaling, R-multiples, and win/loss audit for Super Admin.
+                </div>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.75rem', color: '#38bdf8', fontWeight: 800, background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', padding: '4px 12px', borderRadius: '20px' }}>
-                💱 Forex: {outcomes.filter(o => o.market === 'forex' || o.instrument?.includes('/')).length}
+            <div className="ef-calendar-counts">
+              <span className="ef-market-pill is-forex ef-mono">
+                Forex: {outcomes.filter(o => o.market === 'forex' || o.instrument?.includes('/')).length}
               </span>
-              <span style={{ fontSize: '0.75rem', color: '#fbbf24', fontWeight: 800, background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)', padding: '4px 12px', borderRadius: '20px' }}>
-                📈 Futures: {outcomes.filter(o => !(o.market === 'forex' || o.instrument?.includes('/'))).length}
+              <span className="ef-market-pill is-futures ef-mono">
+                Futures: {outcomes.filter(o => !(o.market === 'forex' || o.instrument?.includes('/'))).length}
               </span>
-              <span style={{ fontSize: '0.75rem', color: '#34d399', fontWeight: 800, background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', padding: '4px 12px', borderRadius: '20px' }}>
+              <span className="console-badge is-success ef-mono">
                 Total: {outcomes.length}
               </span>
             </div>
           </div>
 
-          <ExpandableCalendar 
-            outcomes={outcomes} 
-            strategyFilter="elite_fractal" 
+          <ExpandableCalendar
+            outcomes={outcomes}
+            strategyFilter="elite_fractal"
             marketFilter={marketFilter}
             onMarketFilterChange={setMarketFilter}
             enableStyleToggle={false}
@@ -1106,42 +1073,66 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* TELEMETRY */}
+      {/* TELEMETRY (Phase Pipeline lives cleanly here) */}
       {activeSection === 'telemetry' && (
-        <div>
-          {/* Informational Live Chart Inspection Banner */}
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(30,15,60,0.85) 0%, rgba(15,10,35,0.85) 100%)',
-            border: '1px solid rgba(139,92,246,0.3)',
-            borderRadius: '10px',
-            padding: '12px 16px',
-            marginBottom: '16px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '10px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span style={{ fontSize: '1.3rem' }}>📈</span>
+        <div className="ef-telemetry-stack" role="tabpanel" aria-label="Telemetry">
+          <section className="console-surface ef-pipeline-surface">
+            <div className="ef-pipeline-header">
               <div>
-                <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#e2e8f0' }}>
-                  Interactive Live Multi-Timeframe Chart Inspection
-                </div>
-                <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
-                  Click on any instrument card or click <strong>📊 Live Chart</strong> to inspect real-time candles across H1, M15, M5, and M1 to verify state progression.
-                </div>
+                <h3 className="console-surface-title">Live State Machine Pipeline</h3>
+                <p className="console-surface-desc">
+                  Click any instrument card or Live Chart to inspect H1, M15, M5, and M1 candles and verify state progression.
+                </p>
               </div>
+              <span className="console-badge is-success">
+                <span className="console-badge-dot" />
+                Live Feeds Connected
+              </span>
             </div>
-            <div style={{ fontSize: '0.68rem', color: '#34d399', fontWeight: 700, background: 'rgba(16,185,129,0.1)', padding: '4px 10px', borderRadius: '12px', border: '1px solid rgba(16,185,129,0.3)' }}>
-              ● Live Feeds Connected
+
+            <div className="ef-pipeline-grid">
+              {PHASE_PIPELINE.map((p, idx, arr) => {
+                const count =
+                  p.phase === 'SCANNING' ? phaseCount.scanning :
+                  p.phase === 'CANDIDATE' ? phaseCount.candidate :
+                  p.phase === 'VALIDATED' ? phaseCount.validated :
+                  phaseCount.entryReady;
+                return (
+                  <React.Fragment key={p.phase}>
+                    <PhaseCard
+                      phase={p.phase}
+                      step={p.step}
+                      label={p.label}
+                      count={count}
+                      active={count > 0}
+                    />
+                    {idx < arr.length - 1 && (
+                      <span className="ef-pipeline-arrow" aria-hidden="true">
+                        <IconChevronRight size={16} />
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+              {phaseCount.rejected > 0 && (
+                <PhaseCard
+                  phase="REJECTED"
+                  step="Filtered"
+                  label="Rejected"
+                  count={phaseCount.rejected}
+                  active={false}
+                />
+              )}
             </div>
-          </div>
+          </section>
 
           {hotInstruments.length > 0 && (
-            <div style={{ marginBottom: '20px' }}>
-              <div style={{ fontSize: '0.72rem', color: '#34d399', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '10px', fontWeight: 700 }}>🔥 Hot — Entry Ready / Validated ({hotInstruments.length})</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' }}>
+            <section>
+              <div className="ef-section-heading is-hot">
+                <IconBolt size={14} />
+                <span>Hot — Entry Ready / Validated ({hotInstruments.length})</span>
+              </div>
+              <div className="ef-telemetry-grid">
                 {hotInstruments.map(t => (
                   <InstrumentTelemetryCard
                     key={t.instrument}
@@ -1150,14 +1141,24 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
                   />
                 ))}
               </div>
-            </div>
+            </section>
           )}
-          <div>
-            <div style={{ fontSize: '0.72rem', color: '#718096', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '10px', fontWeight: 700 }}>All Instruments ({coldInstruments.length})</div>
+
+          <section>
+            <div className="ef-section-heading">
+              <IconActivity size={14} />
+              <span>All Instruments ({coldInstruments.length})</span>
+            </div>
             {coldInstruments.length === 0 && telemetry.length === 0 ? (
-              <div style={{ color: '#4a5568', fontSize: '0.8rem', padding: '20px 0' }}>No telemetry data yet. Continuous scanner runs every 5 minutes.</div>
+              <div className="ef-empty-state">
+                <span className="ef-empty-icon"><IconActivity size={20} /></span>
+                <div className="ef-empty-title">No telemetry data yet</div>
+                <div className="ef-empty-desc">
+                  Continuous scanner runs every 5 minutes, or trigger a manual Elite Fractal scan above.
+                </div>
+              </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '8px' }}>
+              <div className="ef-telemetry-grid">
                 {coldInstruments.map(t => (
                   <InstrumentTelemetryCard
                     key={t.instrument}
@@ -1167,431 +1168,280 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
                 ))}
               </div>
             )}
-          </div>
+          </section>
         </div>
       )}
 
       {/* DEDICATED ANALYTICS SECTION */}
       {activeSection === 'analytics' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* Quarantine Notice & Baseline Control Bar */}
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(20,15,45,0.95) 0%, rgba(25,15,55,0.95) 100%)',
-            border: '1px solid rgba(139,92,246,0.4)',
-            borderRadius: '12px',
-            padding: '18px 22px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '16px'
-          }}>
+        <div className="ef-analytics-stack" role="tabpanel" aria-label="Analytics">
+          {/* Quarantine Notice, Scope Filters & Single Baseline Trigger */}
+          <section className="console-surface ef-analytics-bar">
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-                <span style={{ fontSize: '1.25rem' }}>🔒</span>
-                <span style={{ fontWeight: 900, fontSize: '1rem', color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Strictly Segregated Strategy Analytics & Baseline Controls
+              <h3 className="console-surface-title">Segregated Strategy Analytics &amp; Baseline Controls</h3>
+              <p className="console-surface-desc">
+                Computed exclusively from <code className="console-table-code">superadmin_edge_setups</code> and isolated from public dashboards and standard admin reports.
+              </p>
+              <div className="ef-analytics-meta">
+                <span>
+                  Baseline:{' '}
+                  <strong className="ef-mono">
+                    {analytics?.resetAt ? formatETTime(analytics.resetAt) : 'All-Time History'}
+                  </strong>
                 </span>
-              </div>
-              <div style={{ fontSize: '0.74rem', color: '#94a3b8', lineHeight: 1.4 }}>
-                These performance metrics are computed exclusively from the <code>superadmin_edge_setups</code> registry. They are completely quarantined from public client dashboards and standard admin reports.
-              </div>
-              <div style={{ marginTop: '8px', fontSize: '0.72rem', color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <span style={{ background: 'rgba(255,255,255,0.06)', padding: '3px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                  Current Baseline: <strong style={{ color: analytics?.resetAt ? '#38bdf8' : '#fbbf24' }}>{analytics?.resetAt ? formatETTime(analytics.resetAt) : 'All-Time History'}</strong>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Scope:{' '}
+                  <strong>{analyticsScope === 'baseline' ? 'Since Baseline Reset' : 'All-Time'}</strong>
                 </span>
-                <span style={{ color: '#64748b' }}>•</span>
-                <span style={{ color: '#94a3b8' }}>Scope: <strong style={{ color: '#a78bfa', textTransform: 'uppercase' }}>{analyticsScope === 'baseline' ? 'Since Baseline Reset' : 'All-Time'}</strong></span>
               </div>
             </div>
 
-            {/* Scope & Market Filter Toggles + Action Buttons */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                {/* Market View Switcher */}
-                <div style={{ display: 'flex', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '8px', padding: '3px' }}>
-                  <button
-                    onClick={() => setMarketFilter('all')}
-                    style={{
-                      background: marketFilter === 'all' ? 'linear-gradient(135deg, rgba(139,92,246,0.5) 0%, rgba(99,102,241,0.5) 100%)' : 'transparent',
-                      border: 'none',
-                      color: marketFilter === 'all' ? '#ffffff' : '#718096',
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    🌐 All Markets
-                  </button>
-                  <button
-                    onClick={() => setMarketFilter('forex')}
-                    style={{
-                      background: marketFilter === 'forex' ? 'linear-gradient(135deg, rgba(56,189,248,0.4) 0%, rgba(14,165,233,0.4) 100%)' : 'transparent',
-                      border: 'none',
-                      color: marketFilter === 'forex' ? '#38bdf8' : '#718096',
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    💱 Forex
-                  </button>
-                  <button
-                    onClick={() => setMarketFilter('futures')}
-                    style={{
-                      background: marketFilter === 'futures' ? 'linear-gradient(135deg, rgba(234,179,8,0.35) 0%, rgba(202,138,4,0.35) 100%)' : 'transparent',
-                      border: 'none',
-                      color: marketFilter === 'futures' ? '#fbbf24' : '#718096',
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    📈 Futures
-                  </button>
-                </div>
-
-                {/* Scope Switcher */}
-                <div style={{ display: 'flex', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '8px', padding: '3px' }}>
-                  <button
-                    onClick={() => setAnalyticsScope('baseline')}
-                    style={{
-                      background: analyticsScope === 'baseline' ? 'rgba(139,92,246,0.4)' : 'transparent',
-                      border: 'none',
-                      color: analyticsScope === 'baseline' ? '#e2e8f0' : '#718096',
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    📍 Since Reset
-                  </button>
-                  <button
-                    onClick={() => setAnalyticsScope('all_time')}
-                    style={{
-                      background: analyticsScope === 'all_time' ? 'rgba(139,92,246,0.4)' : 'transparent',
-                      border: 'none',
-                      color: analyticsScope === 'all_time' ? '#e2e8f0' : '#718096',
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    🌐 All-Time
-                  </button>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="ef-analytics-controls">
+              <div className="console-segmented" role="group" aria-label="Filter analytics by market">
                 <button
-                  onClick={() => handleResetBaseline('set_baseline')}
-                  disabled={resettingBaseline}
-                  style={{
-                    background: 'rgba(56,189,248,0.15)',
-                    border: '1px solid rgba(56,189,248,0.4)',
-                    color: '#38bdf8',
-                    borderRadius: '8px',
-                    padding: '6px 12px',
-                    fontSize: '0.72rem',
-                    fontWeight: 800,
-                    cursor: resettingBaseline ? 'not-allowed' : 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}
+                  type="button"
+                  className={`console-segmented-btn${marketFilter === 'all' ? ' is-active' : ''}`}
+                  onClick={() => setMarketFilter('all')}
                 >
-                  🔄 Reset Baseline (Now)
+                  All Markets
                 </button>
                 <button
-                  onClick={() => handleResetBaseline('clear_baseline')}
-                  disabled={resettingBaseline || !analytics?.resetAt}
-                  style={{
-                    background: 'rgba(255,255,255,0.06)',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    color: analytics?.resetAt ? '#e2e8f0' : '#64748b',
-                    borderRadius: '8px',
-                    padding: '6px 12px',
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    cursor: resettingBaseline || !analytics?.resetAt ? 'not-allowed' : 'pointer'
-                  }}
+                  type="button"
+                  className={`console-segmented-btn${marketFilter === 'forex' ? ' is-active is-vault' : ''}`}
+                  onClick={() => setMarketFilter('forex')}
                 >
-                  ↩️ Clear Baseline
+                  Forex
                 </button>
                 <button
-                  onClick={() => {
-                    if (confirm('⚠️ RESET ALL ELITE FRACTAL ANALYTICS\n\nThis will permanently delete ALL signal history, trade records, and analytics for the Elite Fractal strategy. This cannot be undone.\n\nProceed?')) {
-                      handleResetBaseline('wipe_test_data');
-                    }
-                  }}
-                  disabled={resettingBaseline}
-                  style={{
-                    background: 'linear-gradient(135deg, rgba(239,68,68,0.2) 0%, rgba(185,28,28,0.15) 100%)',
-                    border: '2px solid rgba(239,68,68,0.6)',
-                    color: '#f87171',
-                    borderRadius: '8px',
-                    padding: '8px 16px',
-                    fontSize: '0.78rem',
-                    fontWeight: 900,
-                    cursor: resettingBaseline ? 'not-allowed' : 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    letterSpacing: '0.03em'
-                  }}
+                  type="button"
+                  className={`console-segmented-btn${marketFilter === 'futures' ? ' is-active is-gold' : ''}`}
+                  onClick={() => setMarketFilter('futures')}
                 >
-                  🔴 Reset All Analytics
+                  Futures
                 </button>
               </div>
+
+              <div className="console-segmented" role="group" aria-label="Filter analytics by scope">
+                <button
+                  type="button"
+                  className={`console-segmented-btn${analyticsScope === 'baseline' ? ' is-active is-vault' : ''}`}
+                  onClick={() => setAnalyticsScope('baseline')}
+                >
+                  Since Reset
+                </button>
+                <button
+                  type="button"
+                  className={`console-segmented-btn${analyticsScope === 'all_time' ? ' is-active is-vault' : ''}`}
+                  onClick={() => setAnalyticsScope('all_time')}
+                >
+                  All-Time
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="console-btn"
+                onClick={() => setShowResetModal(true)}
+                disabled={resettingBaseline}
+              >
+                <IconSliders size={14} />
+                Manage Baseline...
+              </button>
             </div>
-          </div>
+          </section>
 
-          {/* FOREX VS FUTURES INSTITUTIONAL HEAD-TO-HEAD COMPARISON CARD */}
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(18,14,38,0.95) 0%, rgba(26,18,52,0.95) 100%)',
-            border: '1px solid rgba(139,92,246,0.35)',
-            borderRadius: '14px',
-            padding: '20px 24px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '16px'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <span style={{ fontSize: '1.4rem' }}>⚔️</span>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 900, color: '#e2e8f0', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
-                    Forex vs. Futures Institutional Analytics Comparison
-                  </h3>
-                  <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: '2px' }}>
-                    Manna Elite (Trade Sentinel Elite Framework) performance segmented by market asset class.
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.7rem', color: '#38bdf8', background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.3)', padding: '3px 10px', borderRadius: '12px', fontWeight: 800 }}>
-                  💱 Forex: 8 Pairs
-                </span>
-                <span style={{ fontSize: '0.7rem', color: '#fbbf24', background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.3)', padding: '3px 10px', borderRadius: '12px', fontWeight: 800 }}>
-                  📈 Futures: 7 Contracts
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
-              {/* FOREX PANEL */}
-              <div style={{
-                background: 'rgba(10, 25, 45, 0.75)',
-                border: '1px solid rgba(56, 189, 248, 0.35)',
-                borderRadius: '12px',
-                padding: '18px 20px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '14px'
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '1.2rem' }}>💱</span>
-                    <span style={{ fontWeight: 900, fontSize: '0.9rem', color: '#38bdf8', letterSpacing: '0.05em' }}>
-                      FOREX CURRENCIES
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '0.7rem', color: '#94a3b8', background: 'rgba(255,255,255,0.06)', padding: '2px 8px', borderRadius: '6px' }}>
-                    EUR/USD, GBP/USD, USD/JPY...
-                  </span>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.15)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Win Rate</div>
-                    <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#38bdf8', fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.forex?.winRate ? `${analytics.byMarket.forex.winRate}%` : '—'}
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Wins: {analytics?.byMarket?.forex?.winsCount || 0} · Losses: {analytics?.byMarket?.forex?.lossesCount || 0}
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.15)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Realized R</div>
-                    <div style={{ fontSize: '1.4rem', fontWeight: 900, color: (Number(analytics?.byMarket?.forex?.totalRMultiple || 0) >= 0 ? '#34d399' : '#f87171'), fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.forex?.totalRMultiple ? `${analytics.byMarket.forex.totalRMultiple}R` : '0.00R'}
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Profit Factor: {analytics?.byMarket?.forex?.profitFactor || '—'}
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Total Setups</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#e2e8f0', fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.forex?.totalSignals || 0}
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Active: {analytics?.byMarket?.forex?.activeSignals || 0} · Closed: {analytics?.byMarket?.forex?.closedSignals || 0}
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>MAE / MFE</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#e2e8f0', fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.forex?.avgMAE || '—'}R / {analytics?.byMarket?.forex?.avgMFE || '—'}R
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Avg Conviction: {analytics?.byMarket?.forex?.avgConviction || '—'}%
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* FUTURES PANEL */}
-              <div style={{
-                background: 'rgba(35, 25, 10, 0.75)',
-                border: '1px solid rgba(251, 191, 36, 0.35)',
-                borderRadius: '12px',
-                padding: '18px 20px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '14px'
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '1.2rem' }}>📈</span>
-                    <span style={{ fontWeight: 900, fontSize: '0.9rem', color: '#fbbf24', letterSpacing: '0.05em' }}>
-                      FUTURES CONTRACTS
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '0.7rem', color: '#94a3b8', background: 'rgba(255,255,255,0.06)', padding: '2px 8px', borderRadius: '6px' }}>
-                    ES, NQ, YM, RTY, GC, CL, ZN
-                  </span>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(251,191,36,0.15)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Win Rate</div>
-                    <div style={{ fontSize: '1.4rem', fontWeight: 900, color: '#fbbf24', fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.futures?.winRate ? `${analytics.byMarket.futures.winRate}%` : '—'}
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Wins: {analytics?.byMarket?.futures?.winsCount || 0} · Losses: {analytics?.byMarket?.futures?.lossesCount || 0}
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(251,191,36,0.15)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Realized R</div>
-                    <div style={{ fontSize: '1.4rem', fontWeight: 900, color: (Number(analytics?.byMarket?.futures?.totalRMultiple || 0) >= 0 ? '#34d399' : '#f87171'), fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.futures?.totalRMultiple ? `${analytics.byMarket.futures.totalRMultiple}R` : '0.00R'}
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Profit Factor: {analytics?.byMarket?.futures?.profitFactor || '—'}
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>Total Setups</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#e2e8f0', fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.futures?.totalSignals || 0}
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Active: {analytics?.byMarket?.futures?.activeSignals || 0} · Closed: {analytics?.byMarket?.futures?.closedSignals || 0}
-                    </div>
-                  </div>
-
-                  <div style={{ background: 'rgba(0,0,0,0.3)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.65rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>MAE / MFE</div>
-                    <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#e2e8f0', fontFamily: 'monospace' }}>
-                      {analytics?.byMarket?.futures?.avgMAE || '—'}R / {analytics?.byMarket?.futures?.avgMFE || '—'}R
-                    </div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b' }}>
-                      Avg Conviction: {analytics?.byMarket?.futures?.avgConviction || '—'}%
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Excursion & Strategy KPIs */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
-            <div style={{ background: 'rgba(15,20,40,0.8)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '12px', padding: '16px 18px' }}>
-              <div style={{ fontSize: '0.68rem', color: '#f87171', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>
-                🔻 Avg MAE (Adverse Excursion)
-              </div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#f87171', fontFamily: 'monospace' }}>
+          {/* Deep-Dive Excursion & Signal Quality KPIs (non-duplicate complement to top ribbon) */}
+          <section className="ef-deep-kpi-grid" aria-label="Excursion and quality metrics">
+            <div className="ef-deep-kpi-card">
+              <span className="ef-deep-kpi-label">Avg MAE (Adverse Excursion)</span>
+              <span className="ef-deep-kpi-value is-danger ef-mono">
                 {analytics?.avgMAE ? `${analytics.avgMAE}R` : '—'}
-              </div>
-              <div style={{ fontSize: '0.62rem', color: '#94a3b8', marginTop: '4px' }}>
-                Average worst adverse price deviation against entry before trade resolution.
-              </div>
+              </span>
+              <span className="ef-deep-kpi-desc">
+                Average worst adverse price deviation against entry before resolution.
+              </span>
             </div>
 
-            <div style={{ background: 'rgba(15,20,40,0.8)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: '12px', padding: '16px 18px' }}>
-              <div style={{ fontSize: '0.68rem', color: '#34d399', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>
-                🚀 Avg MFE (Favorable Excursion)
-              </div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#34d399', fontFamily: 'monospace' }}>
+            <div className="ef-deep-kpi-card">
+              <span className="ef-deep-kpi-label">Avg MFE (Favorable Excursion)</span>
+              <span className="ef-deep-kpi-value is-success ef-mono">
                 {analytics?.avgMFE ? `${analytics.avgMFE}R` : '—'}
-              </div>
-              <div style={{ fontSize: '0.62rem', color: '#94a3b8', marginTop: '4px' }}>
+              </span>
+              <span className="ef-deep-kpi-desc">
                 Average peak favorable profit expansion reached during setup lifespan.
+              </span>
+            </div>
+
+            <div className="ef-deep-kpi-card">
+              <span className="ef-deep-kpi-label">Avg Conviction</span>
+              <span className="ef-deep-kpi-value is-vault ef-mono">
+                {analytics?.avgConviction ? `${analytics.avgConviction}%` : '—'}
+              </span>
+              <span className="ef-deep-kpi-desc">
+                Mean 4-timeframe alignment score across generated signals in scope.
+              </span>
+            </div>
+
+            <div className="ef-deep-kpi-card">
+              <span className="ef-deep-kpi-label">Total Setups Generated</span>
+              <span className="ef-deep-kpi-value ef-mono">
+                {analytics?.totalSignals ?? 0}
+              </span>
+              <span className="ef-deep-kpi-desc">
+                {analytics?.activeSignals ?? 0} active · {analytics?.closedSignals ?? 0} closed ({analytics?.breakevenCount ?? 0} BE).
+              </span>
+            </div>
+          </section>
+
+          {/* FOREX VS FUTURES HEAD-TO-HEAD COMPARISON */}
+          <section className="console-surface">
+            <div className="console-surface-header">
+              <div>
+                <h3 className="console-surface-title">Forex vs. Futures Head-to-Head Comparison</h3>
+                <p className="console-surface-desc">
+                  Manna Elite (Trade Sentinel Elite Framework) performance segmented by asset class.
+                </p>
+              </div>
+              <div className="ef-calendar-counts">
+                <span className="ef-market-pill is-forex">Forex · 8 Pairs</span>
+                <span className="ef-market-pill is-futures">Futures · 7 Contracts</span>
               </div>
             </div>
 
-            <div style={{ background: 'rgba(15,20,40,0.8)', border: '1px solid rgba(251,191,36,0.3)', borderRadius: '12px', padding: '16px 18px' }}>
-              <div style={{ fontSize: '0.68rem', color: '#fbbf24', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>
-                🎯 Closed Win Rate
-              </div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#fbbf24', fontFamily: 'monospace' }}>
-                {analytics?.winRate ? `${analytics.winRate}%` : '—'}
-              </div>
-              <div style={{ fontSize: '0.62rem', color: '#94a3b8', marginTop: '4px' }}>
-                Wins: {analytics?.winsCount || 0} · Losses: {analytics?.lossesCount || 0}
-              </div>
-            </div>
+            <div className="ef-h2h-grid">
+              {/* FOREX PANEL (Vault Violet) */}
+              <div className="ef-h2h-panel is-forex">
+                <div className="ef-h2h-header">
+                  <span className="ef-h2h-title is-forex">
+                    <span className="ef-market-dot is-forex" />
+                    Forex Currencies
+                  </span>
+                  <span className="ef-h2h-pairs ef-mono">EUR/USD, GBP/USD, USD/JPY...</span>
+                </div>
 
-            <div style={{ background: 'rgba(15,20,40,0.8)', border: '1px solid rgba(56,189,248,0.3)', borderRadius: '12px', padding: '16px 18px' }}>
-              <div style={{ fontSize: '0.68rem', color: '#38bdf8', fontWeight: 800, textTransform: 'uppercase', marginBottom: '4px' }}>
-                💰 Realized R-Multiple
+                <div className="ef-h2h-metrics">
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">Win Rate</span>
+                    <span className="ef-h2h-stat-v is-forex ef-mono">
+                      {analytics?.byMarket?.forex?.winRate ? `${analytics.byMarket.forex.winRate}%` : '—'}
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      {analytics?.byMarket?.forex?.winsCount || 0}W · {analytics?.byMarket?.forex?.lossesCount || 0}L
+                    </span>
+                  </div>
+
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">Realized R</span>
+                    <span className={`ef-h2h-stat-v ef-mono ${Number(analytics?.byMarket?.forex?.totalRMultiple || 0) >= 0 ? 'is-positive' : 'is-negative'}`}>
+                      {analytics?.byMarket?.forex?.totalRMultiple ? `${analytics.byMarket.forex.totalRMultiple}R` : '0.00R'}
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      PF: {analytics?.byMarket?.forex?.profitFactor || '—'}
+                    </span>
+                  </div>
+
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">Total Setups</span>
+                    <span className="ef-h2h-stat-v ef-mono">
+                      {analytics?.byMarket?.forex?.totalSignals || 0}
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      Active: {analytics?.byMarket?.forex?.activeSignals || 0} · Closed: {analytics?.byMarket?.forex?.closedSignals || 0}
+                    </span>
+                  </div>
+
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">MAE / MFE</span>
+                    <span className="ef-h2h-stat-v ef-mono">
+                      {analytics?.byMarket?.forex?.avgMAE || '—'}R / {analytics?.byMarket?.forex?.avgMFE || '—'}R
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      Avg Conv: {analytics?.byMarket?.forex?.avgConviction || '—'}%
+                    </span>
+                  </div>
+                </div>
               </div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 900, color: '#38bdf8', fontFamily: 'monospace' }}>
-                {analytics?.totalRMultiple ? `${analytics.totalRMultiple}R` : '0.00R'}
-              </div>
-              <div style={{ fontSize: '0.62rem', color: '#94a3b8', marginTop: '4px' }}>
-                Profit Factor: {analytics?.profitFactor || '—'}
+
+              {/* FUTURES PANEL (Champagne Gold) */}
+              <div className="ef-h2h-panel is-futures">
+                <div className="ef-h2h-header">
+                  <span className="ef-h2h-title is-futures">
+                    <span className="ef-market-dot is-futures" />
+                    Futures Contracts
+                  </span>
+                  <span className="ef-h2h-pairs ef-mono">ES, NQ, YM, RTY, GC, CL, ZN</span>
+                </div>
+
+                <div className="ef-h2h-metrics">
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">Win Rate</span>
+                    <span className="ef-h2h-stat-v is-futures ef-mono">
+                      {analytics?.byMarket?.futures?.winRate ? `${analytics.byMarket.futures.winRate}%` : '—'}
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      {analytics?.byMarket?.futures?.winsCount || 0}W · {analytics?.byMarket?.futures?.lossesCount || 0}L
+                    </span>
+                  </div>
+
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">Realized R</span>
+                    <span className={`ef-h2h-stat-v ef-mono ${Number(analytics?.byMarket?.futures?.totalRMultiple || 0) >= 0 ? 'is-positive' : 'is-negative'}`}>
+                      {analytics?.byMarket?.futures?.totalRMultiple ? `${analytics.byMarket.futures.totalRMultiple}R` : '0.00R'}
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      PF: {analytics?.byMarket?.futures?.profitFactor || '—'}
+                    </span>
+                  </div>
+
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">Total Setups</span>
+                    <span className="ef-h2h-stat-v ef-mono">
+                      {analytics?.byMarket?.futures?.totalSignals || 0}
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      Active: {analytics?.byMarket?.futures?.activeSignals || 0} · Closed: {analytics?.byMarket?.futures?.closedSignals || 0}
+                    </span>
+                  </div>
+
+                  <div className="ef-h2h-stat">
+                    <span className="ef-h2h-stat-k">MAE / MFE</span>
+                    <span className="ef-h2h-stat-v ef-mono">
+                      {analytics?.byMarket?.futures?.avgMAE || '—'}R / {analytics?.byMarket?.futures?.avgMFE || '—'}R
+                    </span>
+                    <span className="ef-h2h-stat-sub ef-mono">
+                      Avg Conv: {analytics?.byMarket?.futures?.avgConviction || '—'}%
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          </section>
 
           {/* Performance by Instrument Table */}
-          <div style={{ background: 'rgba(15,20,35,0.7)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '12px', padding: '18px 20px' }}>
-            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#e2e8f0', marginBottom: '12px', textTransform: 'uppercase' }}>
-              📊 Performance Breakdown by Instrument {marketFilter !== 'all' ? `(${marketFilter.toUpperCase()} ONLY)` : ''}
+          <section className="console-surface">
+            <div className="console-surface-header">
+              <div>
+                <h3 className="console-surface-title" id="ef-inst-table-title">
+                  Performance Breakdown by Instrument {marketFilter !== 'all' ? `(${marketFilter.toUpperCase()} Only)` : ''}
+                </h3>
+              </div>
             </div>
+
             {!analytics?.byInstrument || Object.keys(analytics.byInstrument).length === 0 ? (
-              <div style={{ color: '#64748b', fontSize: '0.78rem' }}>No instrument records available yet.</div>
+              <div className="ef-empty-desc">No instrument records available yet.</div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+              <div className="console-table-wrap" tabIndex={0} role="region" aria-labelledby="ef-inst-table-title">
+                <table className="console-table">
                   <thead>
-                    <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', textAlign: 'left' }}>
-                      <th style={{ padding: '8px 12px' }}>Instrument</th>
-                      <th style={{ padding: '8px 12px' }}>Market</th>
-                      <th style={{ padding: '8px 12px' }}>Total Setups</th>
-                      <th style={{ padding: '8px 12px' }}>Active</th>
-                      <th style={{ padding: '8px 12px' }}>Wins (TP1/TP2)</th>
-                      <th style={{ padding: '8px 12px' }}>Losses (SL)</th>
-                      <th style={{ padding: '8px 12px' }}>Win Rate</th>
+                    <tr>
+                      <th>Instrument</th>
+                      <th>Market</th>
+                      <th className="is-num">Total Setups</th>
+                      <th className="is-num">Active</th>
+                      <th className="is-num">Wins (TP1/TP2)</th>
+                      <th className="is-num">Losses (SL)</th>
+                      <th className="is-num">Win Rate</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1604,27 +1454,18 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
                       .map(([inst, data]: [string, InstrumentAnalytics]) => {
                         const isFx = data.market === 'forex' || inst.includes('/');
                         return (
-                          <tr key={inst} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                            <td style={{ padding: '8px 12px', fontWeight: 800, fontFamily: 'monospace', color: '#e2e8f0' }}>{inst}</td>
-                            <td style={{ padding: '8px 12px' }}>
-                              <span style={{
-                                fontSize: '0.66rem',
-                                fontWeight: 800,
-                                padding: '2px 8px',
-                                borderRadius: '4px',
-                                background: isFx ? 'rgba(56,189,248,0.15)' : 'rgba(251,191,36,0.15)',
-                                color: isFx ? '#38bdf8' : '#fbbf24',
-                                border: `1px solid ${isFx ? 'rgba(56,189,248,0.35)' : 'rgba(251,191,36,0.35)'}`,
-                                whiteSpace: 'nowrap'
-                              }}>
-                                {isFx ? '💱 FOREX' : '📈 FUTURES'}
+                          <tr key={inst}>
+                            <td className="ef-mono" style={{ fontWeight: 700 }}>{inst}</td>
+                            <td>
+                              <span className={`ef-market-pill ${isFx ? 'is-forex' : 'is-futures'}`}>
+                                {isFx ? 'FOREX' : 'FUTURES'}
                               </span>
                             </td>
-                            <td style={{ padding: '8px 12px', color: '#94a3b8' }}>{data.total}</td>
-                            <td style={{ padding: '8px 12px', color: '#34d399' }}>{data.active}</td>
-                            <td style={{ padding: '8px 12px', color: '#10b981', fontWeight: 700 }}>{data.wins}</td>
-                            <td style={{ padding: '8px 12px', color: '#f87171' }}>{data.losses}</td>
-                            <td style={{ padding: '8px 12px', color: data.winRate ? '#fbbf24' : '#64748b', fontWeight: 800 }}>
+                            <td className="is-num">{data.total}</td>
+                            <td className="is-num" style={{ color: 'var(--op-green-bright)' }}>{data.active}</td>
+                            <td className="is-num" style={{ color: 'var(--op-green-bright)', fontWeight: 700 }}>{data.wins}</td>
+                            <td className="is-num" style={{ color: 'var(--op-red-soft)' }}>{data.losses}</td>
+                            <td className="is-num" style={{ color: data.winRate ? 'var(--ef-futures-text)' : 'var(--console-text-muted)', fontWeight: 700 }}>
                               {data.winRate ? `${data.winRate}%` : '—'}
                             </td>
                           </tr>
@@ -1634,37 +1475,44 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
                 </table>
               </div>
             )}
-          </div>
+          </section>
 
           {/* Performance by Killzone Session Table */}
-          <div style={{ background: 'rgba(15,20,35,0.7)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '12px', padding: '18px 20px' }}>
-            <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#e2e8f0', marginBottom: '12px', textTransform: 'uppercase' }}>
-              ⏱️ Performance Breakdown by Session / Killzone
+          <section className="console-surface">
+            <div className="console-surface-header">
+              <div>
+                <h3 className="console-surface-title" id="ef-kz-table-title">
+                  Performance Breakdown by Session / Killzone
+                </h3>
+              </div>
             </div>
+
             {!analytics?.byKillzone || Object.keys(analytics.byKillzone).length === 0 ? (
-              <div style={{ color: '#64748b', fontSize: '0.78rem' }}>No session records available yet.</div>
+              <div className="ef-empty-desc">No session records available yet.</div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+              <div className="console-table-wrap" tabIndex={0} role="region" aria-labelledby="ef-kz-table-title">
+                <table className="console-table">
                   <thead>
-                    <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', color: '#94a3b8', textAlign: 'left' }}>
-                      <th style={{ padding: '8px 12px' }}>Killzone</th>
-                      <th style={{ padding: '8px 12px' }}>Total Setups</th>
-                      <th style={{ padding: '8px 12px' }}>Active</th>
-                      <th style={{ padding: '8px 12px' }}>Wins</th>
-                      <th style={{ padding: '8px 12px' }}>Losses</th>
-                      <th style={{ padding: '8px 12px' }}>Win Rate</th>
+                    <tr>
+                      <th>Killzone</th>
+                      <th className="is-num">Total Setups</th>
+                      <th className="is-num">Active</th>
+                      <th className="is-num">Wins</th>
+                      <th className="is-num">Losses</th>
+                      <th className="is-num">Win Rate</th>
                     </tr>
                   </thead>
                   <tbody>
                     {Object.entries(analytics.byKillzone).map(([kz, data]: [string, InstrumentAnalytics]) => (
-                      <tr key={kz} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                        <td style={{ padding: '8px 12px', fontWeight: 800, textTransform: 'uppercase', color: '#a78bfa' }}>{kz.replace('_', ' ')}</td>
-                        <td style={{ padding: '8px 12px', color: '#94a3b8' }}>{data.total}</td>
-                        <td style={{ padding: '8px 12px', color: '#34d399' }}>{data.active}</td>
-                        <td style={{ padding: '8px 12px', color: '#10b981', fontWeight: 700 }}>{data.wins}</td>
-                        <td style={{ padding: '8px 12px', color: '#f87171' }}>{data.losses}</td>
-                        <td style={{ padding: '8px 12px', color: data.winRate ? '#fbbf24' : '#64748b', fontWeight: 800 }}>
+                      <tr key={kz}>
+                        <td style={{ fontWeight: 700, textTransform: 'uppercase', color: 'var(--ef-forex-text)' }}>
+                          {kz.replace('_', ' ')}
+                        </td>
+                        <td className="is-num">{data.total}</td>
+                        <td className="is-num" style={{ color: 'var(--op-green-bright)' }}>{data.active}</td>
+                        <td className="is-num" style={{ color: 'var(--op-green-bright)', fontWeight: 700 }}>{data.wins}</td>
+                        <td className="is-num" style={{ color: 'var(--op-red-soft)' }}>{data.losses}</td>
+                        <td className="is-num" style={{ color: data.winRate ? 'var(--ef-futures-text)' : 'var(--console-text-muted)', fontWeight: 700 }}>
                           {data.winRate ? `${data.winRate}%` : '—'}
                         </td>
                       </tr>
@@ -1673,280 +1521,247 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
                 </table>
               </div>
             )}
-          </div>
+          </section>
         </div>
       )}
 
-      {/* HISTORY */}
+      {/* HISTORY TABLE */}
       {activeSection === 'history' && (
-        <div>
+        <section className="console-surface" role="tabpanel" aria-label="Signal History">
+          <div className="console-surface-header">
+            <div>
+              <h3 className="console-surface-title" id="ef-history-table-title">Resolved Signal History</h3>
+              <p className="console-surface-desc">
+                Complete audit trail of closed Elite Fractal setups with execution levels and outcome classification.
+              </p>
+            </div>
+            <span className="console-badge ef-mono">{historySignals.length} records</span>
+          </div>
+
           {historySignals.length === 0 ? (
-            <div style={{ color: '#4a5568', fontSize: '0.8rem', padding: '20px 0' }}>No historical signals yet.</div>
+            <div className="ef-empty-state">
+              <span className="ef-empty-icon"><IconHistory size={20} /></span>
+              <div className="ef-empty-title">No historical signals yet</div>
+              <div className="ef-empty-desc">Completed and resolved setups will appear here automatically.</div>
+            </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {historySignals.map(signal => {
-                const meta = (() => { try { return JSON.parse(signal.metadata || '{}'); } catch { return {}; } })();
-                const outcome = meta.outcome_type || signal.invalidation_reason || signal.signal_state;
-                const isTp2 = outcome === 'tp2_hit';
-                const isTp1 = outcome === 'tp1_hit';
-                const isBe = outcome === 'be_hit';
-                const isSl = outcome === 'sl_hit' || String(outcome).includes('sl') || String(outcome).includes('stop');
-                
-                return (
-                  <div key={signal.id} style={{ background: 'rgba(15,20,35,0.7)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '10px', padding: '14px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '0.68rem', color: '#38bdf8', background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.3)', borderRadius: '4px', padding: '1px 6px', fontFamily: 'monospace', fontWeight: 800 }}>
-                          {formatTradeId(signal.id)}
-                        </span>
-                        <span style={{ fontWeight: 800, fontSize: '0.9rem', fontFamily: 'monospace' }}>{signal.instrument}</span>
-                        <span style={{ fontSize: '0.72rem', color: '#718096' }}>{signal.market?.toUpperCase()}</span>
-                        {isTp2 ? (
-                          <span style={{ fontSize: '0.66rem', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', color: '#34d399', borderRadius: '12px', padding: '2px 8px', fontWeight: 800 }}>
-                            🎯 TP2 HIT (+{signal.realized_r !== null && signal.realized_r !== undefined ? signal.realized_r.toFixed(2) : '2.20'}R)
+            <div className="console-table-wrap" tabIndex={0} role="region" aria-labelledby="ef-history-table-title">
+              <table className="console-table">
+                <thead>
+                  <tr>
+                    <th>Trade ID</th>
+                    <th>Instrument</th>
+                    <th>Market</th>
+                    <th>Outcome</th>
+                    <th>State</th>
+                    <th className="is-num">Entry</th>
+                    <th className="is-num">Stop</th>
+                    <th className="is-num">TP1</th>
+                    <th className="is-num">TP2</th>
+                    <th>Resolved</th>
+                    <th className="is-num">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historySignals.map(signal => {
+                    const meta = (() => { try { return JSON.parse(signal.metadata || '{}'); } catch { return {}; } })();
+                    const outcome = meta.outcome_type || signal.invalidation_reason || signal.signal_state;
+                    const isTp2 = outcome === 'tp2_hit';
+                    const isTp1 = outcome === 'tp1_hit';
+                    const isBe = outcome === 'be_hit';
+                    const isSl = outcome === 'sl_hit' || String(outcome).includes('sl') || String(outcome).includes('stop');
+                    const isFx = signal.market === 'forex' || signal.instrument?.includes('/');
+
+                    return (
+                      <tr key={signal.id}>
+                        <td>
+                          <span className="ef-trade-id ef-mono">{formatTradeId(signal.id)}</span>
+                        </td>
+                        <td className="ef-mono" style={{ fontWeight: 700 }}>{signal.instrument}</td>
+                        <td>
+                          <span className={`ef-market-pill ${isFx ? 'is-forex' : 'is-futures'}`}>
+                            {isFx ? 'FOREX' : 'FUTURES'}
                           </span>
-                        ) : isTp1 ? (
-                          <span style={{ fontSize: '0.66rem', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', color: '#34d399', borderRadius: '12px', padding: '2px 8px', fontWeight: 800 }}>
-                            🎯 TP1 HIT (+{signal.realized_r !== null && signal.realized_r !== undefined ? signal.realized_r.toFixed(2) : '1.60'}R)
+                        </td>
+                        <td>
+                          {isTp2 ? (
+                            <span className="console-badge is-success ef-mono">
+                              TP2 HIT (+{signal.realized_r !== null && signal.realized_r !== undefined ? signal.realized_r.toFixed(2) : '2.20'}R)
+                            </span>
+                          ) : isTp1 ? (
+                            <span className="console-badge is-success ef-mono">
+                              TP1 HIT (+{signal.realized_r !== null && signal.realized_r !== undefined ? signal.realized_r.toFixed(2) : '1.60'}R)
+                            </span>
+                          ) : isBe ? (
+                            <span className="console-badge is-info ef-mono">
+                              BREAK EVEN (0.0R)
+                            </span>
+                          ) : isSl ? (
+                            <span className="console-badge is-danger ef-mono">
+                              STOP LOSS (-1.0R)
+                            </span>
+                          ) : (
+                            <span className="console-badge">—</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`console-badge ${signal.signal_state === 'resolved' ? 'is-success' : 'is-danger'}`}>
+                            {(signal.signal_state || '').toUpperCase()}
                           </span>
-                        ) : isBe ? (
-                          <span style={{ fontSize: '0.66rem', background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.4)', color: '#60a5fa', borderRadius: '12px', padding: '2px 8px', fontWeight: 800 }}>
-                            ⚖️ BREAK EVEN (0.0R)
-                          </span>
-                        ) : isSl ? (
-                          <span style={{ fontSize: '0.66rem', background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.4)', color: '#f87171', borderRadius: '12px', padding: '2px 8px', fontWeight: 800 }}>
-                            🛑 STOP LOSS (-1.0R)
-                          </span>
-                        ) : null}
-                      </div>
-                      <div style={{ fontSize: '0.65rem', color: '#64748b', marginTop: '2px' }}>
-                        Resolved: {signal.resolved_at ? formatETTime(signal.resolved_at) : '—'}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: '16px', fontSize: '0.75rem', flexWrap: 'wrap' }}>
-                      <span style={{ color: '#718096' }}>Entry: {fmtPrice(signal.entry_price_recorded || signal.entry_zone_mid, signal.market)}</span>
-                      <span style={{ color: '#f87171' }}>SL: {fmtPrice(signal.stop, signal.market)}</span>
-                      <span style={{ color: '#34d399' }}>TP1: {fmtPrice(signal.tp1, signal.market)}</span>
-                      <span style={{ color: '#10b981' }}>TP2: {fmtPrice(signal.tp2, signal.market)}</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <button
-                        onClick={() => setActiveChartSetup(signal)}
-                        style={{
-                          background: 'rgba(139,92,246,0.15)',
-                          border: '1px solid rgba(139,92,246,0.4)',
-                          color: '#c084fc',
-                          borderRadius: '6px',
-                          padding: '4px 10px',
-                          fontSize: '0.7rem',
-                          cursor: 'pointer',
-                          fontWeight: 700
-                        }}
-                      >
-                        📊 View Chart
-                      </button>
-                      <div style={{ fontSize: '0.68rem', background: signal.signal_state === 'resolved' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${signal.signal_state === 'resolved' ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, color: signal.signal_state === 'resolved' ? '#34d399' : '#f87171', borderRadius: '20px', padding: '3px 10px', fontWeight: 700 }}>{(signal.signal_state || '').toUpperCase()}</div>
-                    </div>
-                  </div>
-                );
-              })}
+                        </td>
+                        <td className="is-num">{fmtPrice(signal.entry_price_recorded || signal.entry_zone_mid, signal.market)}</td>
+                        <td className="is-num" style={{ color: 'var(--op-red-soft)' }}>{fmtPrice(signal.stop, signal.market)}</td>
+                        <td className="is-num" style={{ color: 'var(--op-green-bright)' }}>{fmtPrice(signal.tp1, signal.market)}</td>
+                        <td className="is-num" style={{ color: 'var(--op-green-bright)' }}>{fmtPrice(signal.tp2, signal.market)}</td>
+                        <td className="ef-mono" style={{ fontSize: '0.75rem', color: 'var(--console-text-muted)', whiteSpace: 'nowrap' }}>
+                          {signal.resolved_at ? formatETTime(signal.resolved_at) : '—'}
+                        </td>
+                        <td className="is-num">
+                          <button
+                            type="button"
+                            className="console-btn console-btn-sm"
+                            onClick={() => setActiveChartSetup(signal)}
+                          >
+                            <IconChart size={13} />
+                            View Chart
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* EXPORT LOGS (CSV) SECTION */}
       {activeSection === 'export' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* Header */}
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(20,15,45,0.95) 0%, rgba(30,20,60,0.95) 100%)',
-            border: '1px solid rgba(139,92,246,0.4)',
-            borderRadius: '12px',
-            padding: '20px 24px'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-              <span style={{ fontSize: '1.4rem' }}>📥</span>
-              <span style={{ fontWeight: 900, fontSize: '1.1rem', color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Elite Fractal Institutional Trade Log Export (CSV)
-              </span>
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#cbd5e1', lineHeight: 1.5, maxWidth: '850px' }}>
-              Export complete institutional audit logs for Elite Fractal setups. Includes exact execution timestamps, fill prices, initial and trailing stops, TP1, TP2, realized R, <strong>MAE (Maximum Adverse Excursion in R)</strong>, <strong>MFE (Maximum Favorable Excursion in R)</strong>, holding duration, and 4TF state progression data.
-            </div>
-          </div>
-
-          {/* Export Filter Form */}
-          <div style={{
-            background: 'rgba(15,20,35,0.7)',
-            border: '1px solid rgba(255,255,255,0.07)',
-            borderRadius: '12px',
-            padding: '20px 24px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '18px'
-          }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#e2e8f0', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              ⚙️ Export Filter & Date Range Selection
-            </div>
-
-            {/* Quick Presets */}
-            <div>
-              <div style={{ fontSize: '0.7rem', color: '#94a3b8', textTransform: 'uppercase', marginBottom: '8px', fontWeight: 700 }}>
-                Quick Range Presets:
-              </div>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {[
-                  { id: 'today', label: 'Today' },
-                  { id: '7d',    label: 'Last 7 Days' },
-                  { id: '30d',   label: 'Last 30 Days' },
-                  { id: 'all',   label: 'All Time' }
-                ].map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => handleSetPreset(p.id as any)}
-                    style={{
-                      background: 'rgba(139,92,246,0.15)',
-                      border: '1px solid rgba(139,92,246,0.3)',
-                      color: '#c084fc',
-                      borderRadius: '6px',
-                      padding: '6px 14px',
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Date Pickers */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+        <div className="ef-export-stack" role="tabpanel" aria-label="Export CSV Logs">
+          <section className="console-surface">
+            <div className="console-surface-header">
               <div>
-                <label style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase', marginBottom: '6px', fontWeight: 700 }}>
-                  Start Date (UTC)
-                </label>
-                <input
-                  type="date"
-                  value={exportStartDate}
-                  onChange={e => setExportStartDate(e.target.value)}
-                  style={{
-                    background: 'rgba(0,0,0,0.4)',
-                    border: '1px solid rgba(139,92,246,0.4)',
-                    color: '#e2e8f0',
-                    borderRadius: '8px',
-                    padding: '10px 14px',
-                    fontSize: '0.85rem',
-                    width: '100%',
-                    boxSizing: 'border-box'
-                  }}
-                />
+                <h3 className="console-surface-title">Elite Fractal Institutional Trade Log Export (CSV)</h3>
+                <p className="console-surface-desc">
+                  Export complete institutional audit logs for Elite Fractal setups, including execution timestamps, fill prices, initial and trailing stops, TP1, TP2, realized R, MAE, MFE, holding duration, and 4TF state progression data.
+                </p>
               </div>
+            </div>
+
+            <div className="ef-export-form">
+              <div className="console-field">
+                <span className="console-label">Quick Range Presets</span>
+                <div className="ef-presets-row">
+                  {[
+                    { id: 'today', label: 'Today' },
+                    { id: '7d',    label: 'Last 7 Days' },
+                    { id: '30d',   label: 'Last 30 Days' },
+                    { id: 'all',   label: 'All Time' }
+                  ].map(p => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="console-btn console-btn-sm"
+                      onClick={() => handleSetPreset(p.id as 'today' | '7d' | '30d' | 'all')}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="ef-date-grid">
+                <label className="console-field">
+                  <span className="console-label">Start Date (UTC)</span>
+                  <input
+                    type="date"
+                    className="console-input ef-mono"
+                    value={exportStartDate}
+                    onChange={e => setExportStartDate(e.target.value)}
+                  />
+                </label>
+
+                <label className="console-field">
+                  <span className="console-label">End Date (UTC)</span>
+                  <input
+                    type="date"
+                    className="console-input ef-mono"
+                    value={exportEndDate}
+                    onChange={e => setExportEndDate(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {analytics?.resetAt && (
+                <label className="ef-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={exportSinceReset}
+                    onChange={e => setExportSinceReset(e.target.checked)}
+                  />
+                  <span>
+                    Only export setups logged since baseline reset (
+                    <span className="ef-mono">{formatETTime(analytics.resetAt)}</span>)
+                  </span>
+                </label>
+              )}
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase', marginBottom: '6px', fontWeight: 700 }}>
-                  End Date (UTC)
-                </label>
-                <input
-                  type="date"
-                  value={exportEndDate}
-                  onChange={e => setExportEndDate(e.target.value)}
-                  style={{
-                    background: 'rgba(0,0,0,0.4)',
-                    border: '1px solid rgba(139,92,246,0.4)',
-                    color: '#e2e8f0',
-                    borderRadius: '8px',
-                    padding: '10px 14px',
-                    fontSize: '0.85rem',
-                    width: '100%',
-                    boxSizing: 'border-box'
-                  }}
-                />
+                <a
+                  href={getExportUrl(exportStartDate, exportEndDate, exportSinceReset)}
+                  download
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="console-btn console-btn-vault"
+                >
+                  <IconDownload size={14} />
+                  Download Trade Logs (CSV)
+                </a>
               </div>
             </div>
+          </section>
 
-            {/* Baseline Checkbox */}
-            {analytics?.resetAt && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '0.78rem', color: '#cbd5e1' }}>
-                <input
-                  type="checkbox"
-                  checked={exportSinceReset}
-                  onChange={e => setExportSinceReset(e.target.checked)}
-                  style={{ width: '16px', height: '16px', accentColor: '#8b5cf6' }}
-                />
-                <span>Only export setups logged since baseline reset ({formatETTime(analytics.resetAt)})</span>
-              </label>
-            )}
-
-            {/* Download CTA */}
-            <div style={{ paddingTop: '8px' }}>
-              <a
-                href={getExportUrl(exportStartDate, exportEndDate, exportSinceReset)}
-                download
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                  background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                  border: '1px solid rgba(52,211,153,0.5)',
-                  color: '#ffffff',
-                  borderRadius: '10px',
-                  padding: '12px 24px',
-                  fontSize: '0.85rem',
-                  fontWeight: 800,
-                  textDecoration: 'none',
-                  boxShadow: '0 4px 14px rgba(16,185,129,0.3)',
-                  cursor: 'pointer'
-                }}
-              >
-                <span>📥 Download Trade Logs (CSV)</span>
-              </a>
+          <section className="console-surface">
+            <div className="console-surface-header">
+              <div>
+                <h4 className="console-surface-title">24 Exported Schema Fields Included in CSV</h4>
+              </div>
             </div>
-          </div>
-
-          {/* Export Schema Information */}
-          <div style={{
-            background: 'rgba(15,20,35,0.5)',
-            border: '1px solid rgba(255,255,255,0.05)',
-            borderRadius: '10px',
-            padding: '16px 20px',
-            fontSize: '0.72rem',
-            color: '#94a3b8'
-          }}>
-            <div style={{ fontWeight: 800, color: '#cbd5e1', marginBottom: '6px', textTransform: 'uppercase' }}>
-              📋 24 Exported Schema Fields Included in CSV:
+            <div className="ef-schema-grid ef-mono">
+              {[
+                'Trade ID',
+                'Instrument',
+                'Market (Forex/Futures)',
+                'Direction (LONG/SHORT)',
+                'Killzone Origin',
+                'Signal Time (UTC)',
+                'Entry Time (UTC)',
+                'Exit Time (UTC)',
+                'Entry Fill Price',
+                'Initial Stop',
+                'Final Trailing Stop',
+                'TP1 (+2.0R)',
+                'TP2 (+3.0R)',
+                'Exit Fill Price',
+                'Outcome Type',
+                'Realized R-Multiple',
+                'MAE (Maximum Adverse Excursion in R)',
+                'MFE (Maximum Favorable Excursion in R)',
+                'Duration (Minutes)',
+                'Conviction Score (%)',
+                'H1 POI Context',
+                'M15 Swing Level',
+                'M1 OC Count',
+                'Execution Status'
+              ].map(field => (
+                <div key={field} className="ef-schema-item">
+                  <span className="ef-schema-bullet" aria-hidden="true" />
+                  <span>{field}</span>
+                </div>
+              ))}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '6px', fontFamily: 'monospace' }}>
-              <div>• Trade ID</div>
-              <div>• Instrument</div>
-              <div>• Market (Forex/Futures)</div>
-              <div>• Direction (SHORT)</div>
-              <div>• Killzone Origin</div>
-              <div>• Signal Time (UTC)</div>
-              <div>• Entry Time (UTC)</div>
-              <div>• Exit Time (UTC)</div>
-              <div>• Entry Fill Price</div>
-              <div>• Initial Stop</div>
-              <div>• Final Trailing Stop</div>
-              <div>• TP1 (+2.0R)</div>
-              <div>• TP2 (+3.0R)</div>
-              <div>• Exit Fill Price</div>
-              <div>• Outcome Type</div>
-              <div>• Realized R-Multiple</div>
-              <div>• MAE (Maximum Adverse Excursion in R)</div>
-              <div>• MFE (Maximum Favorable Excursion in R)</div>
-              <div>• Duration (Minutes)</div>
-              <div>• Conviction Score (%)</div>
-              <div>• H1 POI Context</div>
-              <div>• M15 Swing Level</div>
-              <div>• M1 OC Count</div>
-              <div>• Execution Status</div>
-            </div>
-          </div>
+          </section>
         </div>
       )}
 
@@ -1957,185 +1772,127 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
 
       {/* Reset Analytics Settings Modal */}
       {showResetModal && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(5, 5, 15, 0.85)',
-          backdropFilter: 'blur(8px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '20px'
-        }}>
-          <div style={{
-            background: 'linear-gradient(135deg, rgba(20, 15, 45, 0.98) 0%, rgba(30, 20, 60, 0.98) 100%)',
-            border: '1px solid rgba(139, 92, 246, 0.5)',
-            borderRadius: '16px',
-            padding: '24px 28px',
-            maxWidth: '560px',
-            width: '100%',
-            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.6), 0 0 30px rgba(139, 92, 246, 0.2)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '18px'
-          }}>
-            {/* Modal Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div
+          className="console-modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowResetModal(false);
+          }}
+        >
+          <div
+            className="console-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ef-reset-modal-title"
+          >
+            <div className="console-modal-header">
               <div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 900, color: '#f3e8ff', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>⚙️</span> Elite Fractal Analytics Settings
-                </div>
-                <div style={{ fontSize: '0.74rem', color: '#a78bfa', marginTop: '4px' }}>
-                  SuperAdmin exclusive strategy data management & baseline controls
-                </div>
+                <h3 className="console-modal-title" id="ef-reset-modal-title">
+                  Elite Fractal Analytics Settings
+                </h3>
+                <p className="console-surface-desc" style={{ marginTop: '2px' }}>
+                  Super Admin strategy data management and baseline watermark controls.
+                </p>
               </div>
               <button
+                type="button"
+                className="console-btn console-btn-ghost console-btn-sm"
                 onClick={() => setShowResetModal(false)}
-                style={{
-                  background: 'rgba(255,255,255,0.06)',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  color: '#94a3b8',
-                  borderRadius: '8px',
-                  width: '32px',
-                  height: '32px',
-                  cursor: 'pointer',
-                  fontSize: '0.9rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
+                aria-label="Close analytics settings modal"
               >
-                ✕
+                <IconClose size={15} />
               </button>
             </div>
 
-            {/* Current Status Box */}
-            <div style={{
-              background: 'rgba(0, 0, 0, 0.35)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: '10px',
-              padding: '12px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px'
-            }}>
-              <div style={{ fontSize: '0.68rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>
-                Current Strategy Analytics Status
-              </div>
-              <div style={{ fontSize: '0.8rem', color: '#e2e8f0', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                <span>Active Watermark: <strong style={{ color: analytics?.resetAt ? '#38bdf8' : '#fbbf24' }}>{analytics?.resetAt ? formatETTime(analytics.resetAt) : 'All-Time (No Reset Watermark)'}</strong></span>
-                <span>Total Trades: <strong style={{ color: '#a78bfa' }}>{analytics?.totalSignals ?? 0}</strong></span>
-              </div>
-            </div>
-
-            {/* Option 1: Set Baseline to Now */}
-            <div style={{
-              background: 'rgba(56, 189, 248, 0.06)',
-              border: '1px solid rgba(56, 189, 248, 0.25)',
-              borderRadius: '10px',
-              padding: '14px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '8px'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 800, fontSize: '0.88rem', color: '#38bdf8' }}>
-                  📍 Option 1: Set Reset Baseline to NOW
-                </span>
-                <button
-                  onClick={() => handleResetBaseline('set_baseline')}
-                  disabled={resettingBaseline}
-                  style={{
-                    background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                    border: '1px solid rgba(56, 189, 248, 0.5)',
-                    color: '#ffffff',
-                    borderRadius: '8px',
-                    padding: '6px 14px',
-                    fontSize: '0.74rem',
-                    fontWeight: 800,
-                    cursor: resettingBaseline ? 'not-allowed' : 'pointer'
-                  }}
-                >
-                  {resettingBaseline ? 'Updating...' : 'Set Baseline to Now'}
-                </button>
-              </div>
-              <div style={{ fontSize: '0.7rem', color: '#94a3b8', lineHeight: 1.4 }}>
-                Calculates win rate, net R-multiples, Profit Factor, and calendar outcomes starting strictly from this exact timestamp forward. Previous trade rows remain in database for export.
-              </div>
-            </div>
-
-            {/* Option 2: Clear Baseline */}
-            {analytics?.resetAt && (
-              <div style={{
-                background: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                borderRadius: '10px',
-                padding: '12px 16px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}>
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '0.82rem', color: '#e2e8f0' }}>Clear Baseline Watermark</div>
-                  <div style={{ fontSize: '0.68rem', color: '#94a3b8', marginTop: '2px' }}>Revert back to calculating all-time history from inception.</div>
+            <div className="console-modal-body">
+              <div className="ef-modal-status">
+                <span className="ef-kpi-label">Current Strategy Analytics Status</span>
+                <div className="ef-modal-status-row">
+                  <span>
+                    Active Watermark:{' '}
+                    <strong className="ef-mono">
+                      {analytics?.resetAt ? formatETTime(analytics.resetAt) : 'All-Time (No Reset Watermark)'}
+                    </strong>
+                  </span>
+                  <span>
+                    Total Trades: <strong className="ef-mono">{analytics?.totalSignals ?? 0}</strong>
+                  </span>
                 </div>
-                <button
-                  onClick={() => handleResetBaseline('clear_baseline')}
-                  disabled={resettingBaseline}
-                  style={{
-                    background: 'rgba(255, 255, 255, 0.08)',
-                    border: '1px solid rgba(255, 255, 255, 0.2)',
-                    color: '#e2e8f0',
-                    borderRadius: '8px',
-                    padding: '6px 12px',
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    cursor: resettingBaseline ? 'not-allowed' : 'pointer'
-                  }}
-                >
-                  Clear Baseline
-                </button>
               </div>
-            )}
 
-            {/* Option 3: Hard Reset / Wipe All Data */}
-            <div style={{
-              background: 'rgba(239, 68, 68, 0.08)',
-              border: '1px solid rgba(239, 68, 68, 0.35)',
-              borderRadius: '10px',
-              padding: '14px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '8px'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 800, fontSize: '0.88rem', color: '#f87171' }}>
-                  🔴 Option 2: Reset All Analytics (Purge History)
-                </span>
-                <button
-                  onClick={() => handleResetBaseline('reset_all')}
-                  disabled={resettingBaseline}
-                  style={{
-                    background: 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)',
-                    border: '1px solid rgba(239, 68, 68, 0.6)',
-                    color: '#ffffff',
-                    borderRadius: '8px',
-                    padding: '6px 14px',
-                    fontSize: '0.74rem',
-                    fontWeight: 900,
-                    cursor: resettingBaseline ? 'not-allowed' : 'pointer'
-                  }}
-                >
-                  {resettingBaseline ? 'Purging...' : 'Wipe & Reset Everything'}
-                </button>
+              <div className="ef-modal-options">
+                {/* Option 1: Set Baseline to Now */}
+                <div className="ef-modal-option is-primary">
+                  <div className="ef-modal-option-head">
+                    <span className="ef-modal-option-title">
+                      1. Set Reset Baseline to Now
+                    </span>
+                    <button
+                      type="button"
+                      className="console-btn console-btn-vault console-btn-sm"
+                      onClick={() => handleResetBaseline('set_baseline')}
+                      disabled={resettingBaseline}
+                    >
+                      {resettingBaseline ? 'Updating...' : 'Set Baseline to Now'}
+                    </button>
+                  </div>
+                  <div className="ef-modal-option-desc">
+                    Calculates win rate, net R-multiples, Profit Factor, and calendar outcomes starting strictly from this exact timestamp forward. Previous trade rows remain preserved in the database for CSV export.
+                  </div>
+                </div>
+
+                {/* Option 2: Clear Baseline (when active) */}
+                {analytics?.resetAt && (
+                  <div className="ef-modal-option">
+                    <div className="ef-modal-option-head">
+                      <span className="ef-modal-option-title">
+                        2. Clear Baseline Watermark
+                      </span>
+                      <button
+                        type="button"
+                        className="console-btn console-btn-sm"
+                        onClick={() => handleResetBaseline('clear_baseline')}
+                        disabled={resettingBaseline}
+                      >
+                        Clear Baseline
+                      </button>
+                    </div>
+                    <div className="ef-modal-option-desc">
+                      Revert back to calculating all-time history from strategy inception.
+                    </div>
+                  </div>
+                )}
+
+                {/* Final Option: Hard Reset / Purge All History */}
+                <div className="ef-modal-option is-danger">
+                  <div className="ef-modal-option-head">
+                    <span className="ef-modal-option-title">
+                      {analytics?.resetAt ? '3.' : '2.'} Reset All Analytics (Purge History)
+                    </span>
+                    <button
+                      type="button"
+                      className="console-btn console-btn-danger console-btn-sm"
+                      onClick={() => handleResetBaseline('reset_all')}
+                      disabled={resettingBaseline}
+                    >
+                      {resettingBaseline ? 'Purging...' : 'Wipe & Reset Everything'}
+                    </button>
+                  </div>
+                  <div className="ef-modal-option-desc">
+                    Permanently wipes all Elite Fractal setups, active trades, runners, and history from the{' '}
+                    <code className="console-table-code">superadmin_edge_setups</code> table. All analytics reset to zero.
+                  </div>
+                </div>
               </div>
-              <div style={{ fontSize: '0.7rem', color: '#fca5a5', lineHeight: 1.4 }}>
-                ⚠️ Permanently wipes all Elite Fractal setups, active trades, runners, and history from the <code>superadmin_edge_setups</code> table. All analytics reset to clean 0 state.
-              </div>
+            </div>
+
+            <div className="console-modal-footer">
+              <button
+                type="button"
+                className="console-btn console-btn-sm"
+                onClick={() => setShowResetModal(false)}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

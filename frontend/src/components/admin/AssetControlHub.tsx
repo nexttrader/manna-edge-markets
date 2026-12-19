@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { API_BASE } from '../../config';
+import { ConsoleIcon } from './ui/ConsoleIcons';
 import './AssetControlHub.css';
 
 export interface AssetStat {
@@ -50,6 +51,7 @@ export const AssetControlHub: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedMarketTab, setSelectedMarketTab] = useState<'all' | 'futures' | 'forex'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'displayed' | 'hidden'>('all');
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Custom Asset Modal State
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
@@ -57,6 +59,13 @@ export const AssetControlHub: React.FC = () => {
   const [newMarket, setNewMarket] = useState<'futures' | 'forex'>('futures');
   const [newName, setNewName] = useState<string>('');
   const [addLoading, setAddLoading] = useState<boolean>(false);
+
+  const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    window.setTimeout(() => {
+      setToast(prev => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
 
   const fetchAssets = async () => {
     setLoading(true);
@@ -109,12 +118,12 @@ export const AssetControlHub: React.FC = () => {
         // Revert on failure
         setAssets(prev => prev.map(a => a.symbol === symbol ? { ...a, display_enabled: currentDisplay } : a));
         const err = await res.json().catch(() => ({}));
-        alert(err.error || 'Failed to update asset visibility');
+        showToast('err', err.error || 'Failed to update asset visibility');
       }
     } catch (err: any) {
       // Revert on network failure
       setAssets(prev => prev.map(a => a.symbol === symbol ? { ...a, display_enabled: currentDisplay } : a));
-      alert(`Error updating asset: ${err.message}`);
+      showToast('err', `Error updating asset: ${err.message}`);
     } finally {
       setSavingSymbol(null);
     }
@@ -144,14 +153,18 @@ export const AssetControlHub: React.FC = () => {
         } else {
           await fetchAssets();
         }
+        showToast(
+          'ok',
+          `${display_enabled ? 'Displayed' : 'Hidden'} all ${market ? market.toUpperCase() : 'tracked'} assets.`
+        );
       } else {
         await fetchAssets();
         const err = await res.json().catch(() => ({}));
-        alert(err.error || 'Failed to execute bulk update');
+        showToast('err', err.error || 'Failed to execute bulk update');
       }
     } catch (err: any) {
       await fetchAssets();
-      alert(`Error in bulk update: ${err.message}`);
+      showToast('err', `Error in bulk update: ${err.message}`);
     } finally {
       setSavingSymbol(null);
     }
@@ -222,12 +235,12 @@ export const AssetControlHub: React.FC = () => {
       if (res.ok) {
         const json = await res.json();
         if (json.assets) setAssets(json.assets);
-        alert(json.message || 'Agreed session matrix applied successfully!');
+        showToast('ok', json.message || 'Agreed session matrix applied successfully.');
       } else {
-        alert('Failed to apply session matrix');
+        showToast('err', 'Failed to apply session matrix');
       }
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      showToast('err', `Error: ${err.message}`);
     } finally {
       setSavingSymbol(null);
       await fetchAssets();
@@ -249,16 +262,18 @@ export const AssetControlHub: React.FC = () => {
         })
       });
       if (res.ok) {
+        const addedSym = newSymbol.trim().toUpperCase();
         setNewSymbol('');
         setNewName('');
         setShowAddModal(false);
         await fetchAssets();
+        showToast('ok', `Registered ${addedSym} for 24/7 discovery tracking.`);
       } else {
         const err = await res.json().catch(() => ({}));
-        alert(err.error || 'Failed to register asset');
+        showToast('err', err.error || 'Failed to register asset');
       }
     } catch (err: any) {
-      alert(`Error adding asset: ${err.message}`);
+      showToast('err', `Error adding asset: ${err.message}`);
     } finally {
       setAddLoading(false);
     }
@@ -279,151 +294,187 @@ export const AssetControlHub: React.FC = () => {
 
   const futuresAssets = filteredAssets.filter(a => a.market.toLowerCase() === 'futures');
   const forexAssets = filteredAssets.filter(a => a.market.toLowerCase() === 'forex');
+  const totalFuturesCount = assets.filter(a => a.market.toLowerCase() === 'futures').length;
+  const totalForexCount = assets.filter(a => a.market.toLowerCase() === 'forex').length;
 
   return (
-    <div className="asset-hub-container font-mono">
+    <div className="asset-hub-container">
+      {/* Non-blocking Floating Toast */}
+      {toast && (
+        <div className={`ach-toast ${toast.type === 'ok' ? 'is-ok' : 'is-err'}`} role="status">
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            className="ach-toast-close"
+            aria-label="Dismiss notification"
+            onClick={() => setToast(null)}
+          >
+            <ConsoleIcon name="x" size={14} />
+          </button>
+        </div>
+      )}
+
       {/* ── Top Metric Highlights ── */}
       <div className="asset-hub-metrics-grid">
-        <div className="asset-hub-metric-card primary">
+        <div className="asset-hub-metric-card">
           <div className="metric-header">
-            <span className="metric-icon">🌐</span>
-            <span className="metric-title">TOTAL TRACKED ASSETS</span>
+            <span className="metric-title">Total Tracked Assets</span>
+            <span className="metric-dot is-vault" />
           </div>
           <div className="metric-value">{summary?.totalAssets || assets.length}</div>
-          <div className="metric-sub">
-            <span className="badge-pulse green"></span> 100% Background Signal & Outcome Tracking
-          </div>
+          <div className="metric-sub">100% background signal &amp; outcome tracking</div>
         </div>
 
-        <div className="asset-hub-metric-card success">
+        <div className="asset-hub-metric-card">
           <div className="metric-header">
-            <span className="metric-icon">👁️</span>
-            <span className="metric-title">PUBLICLY DISPLAYED</span>
+            <span className="metric-title">Publicly Displayed</span>
+            <span className="metric-dot is-emerald" />
           </div>
           <div className="metric-value text-emerald">
             {summary?.displayedCount !== undefined ? summary.displayedCount : assets.filter(a => a.display_enabled).length}
           </div>
-          <div className="metric-sub">Visible to Clients, Admins & Telegram Feed</div>
+          <div className="metric-sub">Visible to clients, admins &amp; Telegram feed</div>
         </div>
 
-        <div className="asset-hub-metric-card warning">
+        <div className="asset-hub-metric-card">
           <div className="metric-header">
-            <span className="metric-icon">🕶️</span>
-            <span className="metric-title">STEALTH / TURNED-OFF</span>
+            <span className="metric-title">Stealth / Turned Off</span>
+            <span className="metric-dot is-amber" />
           </div>
           <div className="metric-value text-amber">
             {summary?.hiddenCount !== undefined ? summary.hiddenCount : assets.filter(a => !a.display_enabled).length}
           </div>
-          <div className="metric-sub">Hidden from Clients & Admins • Tracked for Super Admin</div>
+          <div className="metric-sub">Hidden from clients · Tracked for Super Admin</div>
         </div>
 
-        <div className="asset-hub-metric-card info">
+        <div className="asset-hub-metric-card">
           <div className="metric-header">
-            <span className="metric-icon">🕒</span>
-            <span className="metric-title">CURRENT KILLZONE SESSION</span>
+            <span className="metric-title">Current Killzone</span>
+            <span className="metric-dot is-gold" />
           </div>
-          <div className="metric-value text-cyan">
+          <div className="metric-value text-gold">
             {summary?.currentSessionName || (summary?.currentSession ? summary.currentSession.toUpperCase().replace('_', ' ') : 'ACTIVE')}
           </div>
           <div className="metric-sub">
             {summary?.activeCurrentSessionCount !== undefined
-              ? `${summary.activeCurrentSessionCount} of ${assets.length} Assets Active This Session`
-              : 'Session-Aware Governance Active'}
+              ? `${summary.activeCurrentSessionCount} of ${assets.length} assets active this session`
+              : 'Session-aware governance active'}
           </div>
         </div>
       </div>
 
-      {/* ── Filter & Action Control Toolbar ── */}
+      {/* ── Streamlined Filter & Action Toolbar ── */}
       <div className="asset-hub-toolbar">
         <div className="toolbar-left">
           <div className="search-box">
-            <span className="search-icon">🔍</span>
+            <span className="search-icon">
+              <ConsoleIcon name="search" size={14} />
+            </span>
             <input
               type="text"
-              placeholder="Search by symbol or asset name..."
+              aria-label="Search assets by symbol or name"
+              placeholder="Search symbol or asset name…"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
               className="search-input"
             />
             {searchTerm && (
-              <button className="clear-btn" onClick={() => setSearchTerm('')}>✕</button>
+              <button
+                type="button"
+                className="clear-btn"
+                aria-label="Clear search"
+                onClick={() => setSearchTerm('')}
+              >
+                <ConsoleIcon name="x" size={13} />
+              </button>
             )}
           </div>
 
-          <div className="pill-group">
+          <div className="console-segmented" role="group" aria-label="Filter by market">
             <button
-              className={`pill-btn ${selectedMarketTab === 'all' ? 'active' : ''}`}
+              type="button"
+              className={`console-segmented-btn ${selectedMarketTab === 'all' ? 'is-active is-vault' : ''}`}
               onClick={() => setSelectedMarketTab('all')}
             >
-              All Markets ({assets.length})
+              All <span className="ach-seg-count">{assets.length}</span>
             </button>
             <button
-              className={`pill-btn ${selectedMarketTab === 'futures' ? 'active' : ''}`}
+              type="button"
+              className={`console-segmented-btn ${selectedMarketTab === 'futures' ? 'is-active is-gold' : ''}`}
               onClick={() => setSelectedMarketTab('futures')}
             >
-              Futures ({assets.filter(a => a.market.toLowerCase() === 'futures').length})
+              Futures <span className="ach-seg-count">{totalFuturesCount}</span>
             </button>
             <button
-              className={`pill-btn ${selectedMarketTab === 'forex' ? 'active' : ''}`}
+              type="button"
+              className={`console-segmented-btn ${selectedMarketTab === 'forex' ? 'is-active is-vault' : ''}`}
               onClick={() => setSelectedMarketTab('forex')}
             >
-              Forex ({assets.filter(a => a.market.toLowerCase() === 'forex').length})
+              Forex <span className="ach-seg-count">{totalForexCount}</span>
             </button>
           </div>
 
-          <div className="pill-group">
+          <div className="console-segmented" role="group" aria-label="Filter by visibility status">
             <button
-              className={`pill-btn ${statusFilter === 'all' ? 'active' : ''}`}
+              type="button"
+              className={`console-segmented-btn ${statusFilter === 'all' ? 'is-active' : ''}`}
               onClick={() => setStatusFilter('all')}
             >
               All Statuses
             </button>
             <button
-              className={`pill-btn ${statusFilter === 'displayed' ? 'active' : ''}`}
+              type="button"
+              className={`console-segmented-btn ${statusFilter === 'displayed' ? 'is-active' : ''}`}
               onClick={() => setStatusFilter('displayed')}
             >
-              🟢 Displayed
+              Displayed
             </button>
             <button
-              className={`pill-btn ${statusFilter === 'hidden' ? 'active' : ''}`}
+              type="button"
+              className={`console-segmented-btn ${statusFilter === 'hidden' ? 'is-active' : ''}`}
               onClick={() => setStatusFilter('hidden')}
             >
-              🕶️ Turned Off
+              Stealth
             </button>
           </div>
         </div>
 
         <div className="toolbar-right">
+          <div className="toolbar-bulk-group">
+            <button
+              type="button"
+              className="action-btn vault-subtle"
+              onClick={handleApplyAgreedMatrix}
+              disabled={savingSymbol === 'matrix'}
+              title="Reset all assets to agreed session schedules"
+            >
+              Reset Sessions
+            </button>
+            <button
+              type="button"
+              className="action-btn secondary"
+              onClick={() => handleBulkToggle(undefined, true)}
+              disabled={savingSymbol === 'bulk'}
+              title="Display all assets across all markets"
+            >
+              Display All
+            </button>
+            <button
+              type="button"
+              className="action-btn secondary"
+              onClick={() => handleBulkToggle(undefined, false)}
+              disabled={savingSymbol === 'bulk'}
+              title="Turn off display for all assets"
+            >
+              Hide All
+            </button>
+          </div>
           <button
-            className="action-btn secondary"
-            onClick={handleApplyAgreedMatrix}
-            disabled={savingSymbol === 'matrix'}
-            title="Reset all assets to agreed session schedules"
-            style={{ background: 'rgba(99, 102, 241, 0.15)', borderColor: '#6366f1', color: '#a5b4fc' }}
-          >
-            🕒 Reset to Agreed Sessions
-          </button>
-          <button
-            className="action-btn secondary"
-            onClick={() => handleBulkToggle(undefined, true)}
-            disabled={savingSymbol === 'bulk'}
-            title="Display all assets across all markets"
-          >
-            ⚡ Display All
-          </button>
-          <button
-            className="action-btn secondary"
-            onClick={() => handleBulkToggle(undefined, false)}
-            disabled={savingSymbol === 'bulk'}
-            title="Turn off display for all assets"
-          >
-            🕶️ Hide All
-          </button>
-          <button
+            type="button"
             className="action-btn primary"
             onClick={() => setShowAddModal(true)}
           >
-            ➕ Add Asset
+            + Add Asset
           </button>
         </div>
       </div>
@@ -431,8 +482,7 @@ export const AssetControlHub: React.FC = () => {
       {/* ── Asset Content Sections ── */}
       {loading ? (
         <div className="asset-hub-loading">
-          <div className="spinner"></div>
-          <p>Loading Asset Governance & Tracking Telemetry...</p>
+          <p>Loading asset governance &amp; tracking telemetry…</p>
         </div>
       ) : (
         <div className="asset-tables-wrapper">
@@ -441,19 +491,21 @@ export const AssetControlHub: React.FC = () => {
             <div className="market-asset-section">
               <div className="section-header">
                 <div className="section-title">
-                  <span className="market-tag futures">FUTURES ASSETS</span>
+                  <span className="market-tag futures">Futures Assets</span>
                   <span className="section-count">{futuresAssets.length} Instruments</span>
                 </div>
                 <div className="section-actions">
                   <button
-                    className="bulk-micro-btn on"
+                    type="button"
+                    className="bulk-micro-btn"
                     onClick={() => handleBulkToggle('futures', true)}
                     disabled={savingSymbol === 'bulk'}
                   >
                     Display All Futures
                   </button>
                   <button
-                    className="bulk-micro-btn off"
+                    type="button"
+                    className="bulk-micro-btn"
                     onClick={() => handleBulkToggle('futures', false)}
                     disabled={savingSymbol === 'bulk'}
                   >
@@ -485,19 +537,21 @@ export const AssetControlHub: React.FC = () => {
             <div className="market-asset-section">
               <div className="section-header">
                 <div className="section-title">
-                  <span className="market-tag forex">FOREX ASSETS</span>
+                  <span className="market-tag forex">Forex Assets</span>
                   <span className="section-count">{forexAssets.length} Pairs</span>
                 </div>
                 <div className="section-actions">
                   <button
-                    className="bulk-micro-btn on"
+                    type="button"
+                    className="bulk-micro-btn"
                     onClick={() => handleBulkToggle('forex', true)}
                     disabled={savingSymbol === 'bulk'}
                   >
                     Display All Forex
                   </button>
                   <button
-                    className="bulk-micro-btn off"
+                    type="button"
+                    className="bulk-micro-btn"
                     onClick={() => handleBulkToggle('forex', false)}
                     disabled={savingSymbol === 'bulk'}
                   >
@@ -529,18 +583,26 @@ export const AssetControlHub: React.FC = () => {
       {/* ── Add Custom Asset Modal ── */}
       {showAddModal && (
         <div className="asset-modal-backdrop" onClick={() => setShowAddModal(false)}>
-          <div className="asset-modal-content" onClick={e => e.stopPropagation()}>
+          <div className="asset-modal-content" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title" onClick={e => e.stopPropagation()}>
             <div className="asset-modal-header">
               <div className="modal-title-group">
-                <span className="modal-icon">➕</span>
-                <h3>Register Custom Asset</h3>
+                <ConsoleIcon name="assets" size={16} />
+                <h3 id="ach-modal-title">Register Custom Asset</h3>
               </div>
-              <button className="modal-close" onClick={() => setShowAddModal(false)}>✕</button>
+              <button
+                type="button"
+                className="modal-close"
+                aria-label="Close modal"
+                onClick={() => setShowAddModal(false)}
+              >
+                <ConsoleIcon name="x" size={16} />
+              </button>
             </div>
             <form onSubmit={handleAddCustomAsset} className="asset-modal-form">
               <div className="form-group">
-                <label>Symbol / Ticker</label>
+                <label htmlFor="ach-new-symbol">Symbol / Ticker</label>
                 <input
+                  id="ach-new-symbol"
                   type="text"
                   placeholder="e.g. BTC, ETH, USD/CHF, DAX"
                   value={newSymbol}
@@ -551,8 +613,9 @@ export const AssetControlHub: React.FC = () => {
               </div>
 
               <div className="form-group">
-                <label>Market Category</label>
+                <label htmlFor="ach-new-market">Market Category</label>
                 <select
+                  id="ach-new-market"
                   value={newMarket}
                   onChange={e => setNewMarket(e.target.value as 'futures' | 'forex')}
                   className="form-select"
@@ -563,8 +626,9 @@ export const AssetControlHub: React.FC = () => {
               </div>
 
               <div className="form-group">
-                <label>Display Name / Description</label>
+                <label htmlFor="ach-new-name">Display Name / Description</label>
                 <input
+                  id="ach-new-name"
                   type="text"
                   placeholder="e.g. Bitcoin Futures, Swiss Franc"
                   value={newName}
@@ -574,9 +638,8 @@ export const AssetControlHub: React.FC = () => {
               </div>
 
               <div className="modal-info-callout">
-                <span className="callout-icon">💡</span>
                 <p>
-                  Newly registered assets will automatically be tracked 24/7 by the discovery engine. You can toggle public visibility on or off anytime.
+                  Newly registered assets are automatically tracked 24/7 by the discovery engine. Public visibility can be toggled on or off anytime.
                 </p>
               </div>
 
@@ -593,7 +656,7 @@ export const AssetControlHub: React.FC = () => {
                   className="modal-btn submit"
                   disabled={addLoading || !newSymbol.trim()}
                 >
-                  {addLoading ? 'Registering...' : 'Register Asset'}
+                  {addLoading ? 'Registering…' : 'Register Asset'}
                 </button>
               </div>
             </form>
@@ -617,6 +680,7 @@ const AssetControlCard: React.FC<AssetControlCardProps> = ({ asset, isSaving, cu
   const allowedSessions = asset.allowed_sessions || ['all'];
   const isAll = allowedSessions.includes('all');
   const activeKz = currentSession || asset.current_session || 'ny_am';
+  const activeKzLabel = activeKz.toUpperCase().replace('_', ' ');
 
   const stats = asset.stats || {
     totalSetups: 0,
@@ -637,45 +701,59 @@ const AssetControlCard: React.FC<AssetControlCardProps> = ({ asset, isSaving, cu
     { key: 'ny_pm', label: 'NY PM (14:00–20:00 ET)' },
   ];
 
+  const statusPillClass = !isDisplayed
+    ? 'stealth'
+    : asset.is_active_current_session
+      ? 'live'
+      : 'scheduled';
+
+  const statusPillLabel = !isDisplayed
+    ? 'Stealth'
+    : asset.is_active_current_session
+      ? `Live · ${activeKzLabel}`
+      : 'Scheduled';
+
   return (
     <div className={`asset-card ${isDisplayed ? 'displayed' : 'hidden-mode'}`}>
       <div className="asset-card-top">
         <div className="asset-symbol-info">
           <div className="symbol-row">
             <span className="symbol-ticker">{asset.symbol}</span>
-            <span className={`visibility-pill ${isDisplayed ? (asset.is_active_current_session ? 'live' : 'stealth') : 'stealth'}`}>
-              {!isDisplayed ? '🕶️ Stealth Mode' : asset.is_active_current_session ? '🟢 Live in Session' : '⏱️ Scheduled'}
+            <span className={`visibility-pill ${statusPillClass}`}>
+              <span className="visibility-dot" />
+              {statusPillLabel}
             </span>
+            {stats.activeSetups > 0 && (
+              <span className="active-setup-pill">
+                {stats.activeSetups} Active
+              </span>
+            )}
           </div>
           <div className="symbol-name">{asset.name}</div>
         </div>
 
-        {/* Toggle Switch */}
-        <div className="toggle-switch-wrapper">
-          <label className="switch" title={isDisplayed ? 'Click to turn off display for clients/admins' : 'Click to display to clients/admins'}>
-            <input
-              type="checkbox"
-              checked={isDisplayed}
-              onChange={onToggle}
-              disabled={isSaving}
-            />
-            <span className="slider round"></span>
-          </label>
-        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isDisplayed}
+          aria-label={`Toggle public display for ${asset.symbol}`}
+          className="ach-switch"
+          disabled={isSaving}
+          title={isDisplayed ? 'Hide from clients and admins' : 'Display to clients and admins'}
+          onClick={onToggle}
+        />
       </div>
 
       {/* Session Scheduling Controls */}
       <div className="asset-sessions-wrapper">
         <div className="asset-sessions-header">
-          <span>🕒 SESSION SCHEDULE</span>
-          <span className={`session-live-tag ${!isDisplayed ? 'stealth' : asset.is_active_current_session ? 'active' : 'inactive'}`}>
-            {!isDisplayed ? 'Stealth' : asset.is_active_current_session ? `● Live in ${activeKz.toUpperCase().replace('_', ' ')}` : `○ Inactive in ${activeKz.toUpperCase().replace('_', ' ')}`}
-          </span>
+          <span>Session Schedule</span>
         </div>
         <div className="session-pills-row">
           <button
             type="button"
             className={`session-pill-btn ${isAll ? 'active' : ''}`}
+            aria-pressed={isAll}
             onClick={() => onToggleSession('all')}
             disabled={isSaving}
             title="Active across all killzone trading sessions"
@@ -689,6 +767,7 @@ const AssetControlCard: React.FC<AssetControlCardProps> = ({ asset, isSaving, cu
               <button
                 key={s.key}
                 type="button"
+                aria-pressed={isMatch}
                 className={`session-pill-btn ${isMatch ? 'active' : ''} ${isMatch && isCurrentMatch ? 'current-match' : ''}`}
                 onClick={() => onToggleSession(s.key)}
                 disabled={isSaving}
@@ -701,60 +780,35 @@ const AssetControlCard: React.FC<AssetControlCardProps> = ({ asset, isSaving, cu
         </div>
       </div>
 
-      {/* Tracking telemetry pill */}
-      <div className="tracking-status-bar">
-        <span className="tracking-indicator">📡 Background Tracking: Active</span>
-        <span className="active-signals-count">
-          {stats.activeSetups > 0 ? (
-            <span className="active-tag">{stats.activeSetups} Active Setup{stats.activeSetups > 1 ? 's' : ''}</span>
-          ) : (
-            <span className="idle-tag">0 Active</span>
-          )}
-        </span>
-      </div>
-
-      {/* Stats Summary Grid */}
+      {/* Crisp 4-Stat Strip */}
       <div className="asset-stats-grid">
         <div className="stat-item">
-          <span className="stat-label">WIN RATE</span>
+          <span className="stat-label">Win Rate</span>
           <span className={`stat-val ${stats.winRate >= 50 ? 'text-emerald' : stats.winRate > 0 ? 'text-amber' : 'text-muted'}`}>
             {stats.winRate}%
           </span>
         </div>
 
         <div className="stat-item">
-          <span className="stat-label">TOTAL R</span>
+          <span className="stat-label">Total R</span>
           <span className={`stat-val ${isProfitable ? 'text-emerald' : 'text-rose'}`}>
             {stats.totalRealizedR > 0 ? `+${stats.totalRealizedR}R` : `${stats.totalRealizedR}R`}
           </span>
         </div>
 
         <div className="stat-item">
-          <span className="stat-label">RESOLVED</span>
-          <span className="stat-val text-cyan">
+          <span className="stat-label">Resolved</span>
+          <span className="stat-val text-vault">
             {stats.wins}W / {stats.losses}L
           </span>
         </div>
 
         <div className="stat-item">
-          <span className="stat-label">ALL SETUPS</span>
-          <span className="stat-val text-gray">
+          <span className="stat-label">Setups</span>
+          <span className="stat-val text-secondary">
             {stats.totalSetups}
           </span>
         </div>
-      </div>
-
-      {/* Bottom Footer Notice */}
-      <div className="asset-card-footer">
-        {isDisplayed ? (
-          <span className="footer-notice displayed-note">
-            ✓ Displayed on client dashboard and alerts when active in scheduled sessions ({allowedSessions.join(', ').toUpperCase().replace(/_/g, ' ')}).
-          </span>
-        ) : (
-          <span className="footer-notice stealth-note">
-            🕶️ Hidden from clients & admins. Outcomes & signals tracked for Super Admin only.
-          </span>
-        )}
       </div>
     </div>
   );

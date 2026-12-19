@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { API_BASE } from '../../config';
 import { estimateTradeFeeR, getEffectiveRealizedR, useFeesToggle } from '../../utils/rAccounting';
+import { ConsoleIcon } from './ui/ConsoleIcons';
+import './TradingStyleComparisonCard.css';
 
 export interface StyleComparisonRow {
   style: 'SCALP' | 'INTRADAY' | 'SWING';
@@ -40,12 +42,24 @@ export interface StyleComparisonReport {
   }>;
 }
 
+function formatSignedR(val: number): string {
+  const clean = Object.is(val, -0) || val === 0 ? 0 : val;
+  return clean > 0 ? `+${clean}R` : `${clean}R`;
+}
+
+function getRValueClass(val: number): string {
+  if (val > 0) return 'tscc-val-positive';
+  if (val < 0) return 'tscc-val-negative';
+  return 'tscc-val-muted';
+}
+
 export const TradingStyleComparisonCard: React.FC = () => {
   const [styleReport, setStyleReport] = useState<StyleComparisonReport | null>(null);
   const [syncingStyles, setSyncingStyles] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<boolean>(false);
+  const [showRecentSetups, setShowRecentSetups] = useState<boolean>(false);
   const [includeFees, toggleFees] = useFeesToggle();
 
   const displayedStyles = useMemo(() => {
@@ -98,84 +112,54 @@ export const TradingStyleComparisonCard: React.FC = () => {
   }, []);
 
   return (
-    <section
-      className="super-card font-mono"
-      style={{
-        marginBottom: '20px',
-        borderColor: 'rgba(212, 175, 55, 0.4)',
-        background: 'rgba(17, 10, 30, 0.92)'
-      }}
-      aria-label="Trading Style Comparison"
-    >
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '10px',
-          marginBottom: collapsed ? 0 : '14px'
-        }}
-      >
-        <div>
-          <h3 style={{ margin: 0, color: '#ffab00', fontSize: '1rem' }}>
-            ⚡ Trading Style Comparison: Scalping vs Intraday vs Swing
-          </h3>
-          <p style={{ margin: '3px 0 0 0', fontSize: '0.76rem', color: '#94a3b8' }}>
-            Backend-tracked setup &amp; outcome comparison across isolated Scalping (15M/5M), Core Intraday (1H/15M), and Swing (D1/4H · 4H/1H) desks.
-          </p>
+    <section className="tscc-card" aria-label="Trading Style Comparison">
+      <div className={`tscc-header ${collapsed ? '' : 'is-expanded'}`}>
+        <div className="tscc-title-group">
+          <span className="tscc-icon-badge" aria-hidden="true">
+            <ConsoleIcon name="activity" size={18} />
+          </span>
+          <div>
+            <h3 className="tscc-title">Trading Style Comparison: Scalping vs Intraday vs Swing</h3>
+            <p className="tscc-subtitle">
+              Backend-tracked setup &amp; outcome comparison across isolated Scalping (15M/5M), Core Intraday (1H/15M), and Swing (D1/4H · 4H/1H) desks.
+            </p>
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+
+        <div className="tscc-actions">
           <button
             type="button"
             onClick={toggleFees}
-            style={{
-              background: includeFees ? 'rgba(245, 158, 11, 0.22)' : 'rgba(0, 0, 0, 0.3)',
-              border: `1px solid ${includeFees ? 'rgba(245, 158, 11, 0.7)' : 'rgba(255, 255, 255, 0.16)'}`,
-              color: includeFees ? '#fbbf24' : '#cbd5e1',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              fontWeight: 700,
-              fontSize: '0.75rem'
-            }}
+            className={`tscc-fees-btn ${includeFees ? 'is-active' : ''}`}
+            aria-pressed={includeFees}
             title="Toggle estimated broker round-turn fees & commissions on/off"
           >
-            💸 Fees: {includeFees ? 'ON' : 'OFF'}
+            <span className="tscc-fees-dot" aria-hidden="true" />
+            <span>Fees: {includeFees ? 'ON' : 'OFF'}</span>
           </button>
+
           <button
             type="button"
-            className="scd-filter-btn active"
-            style={{
-              background: 'rgba(212, 175, 55, 0.16)',
-              border: '1px solid rgba(212, 175, 55, 0.5)',
-              color: '#fde68a',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              fontWeight: 700,
-              fontSize: '0.76rem'
-            }}
+            className="tscc-sync-btn"
             onClick={() => fetchStyleComparison(true)}
             disabled={syncingStyles}
           >
-            {syncingStyles ? '⟳ Syncing Scalp & Swing...' : '⟳ Sync Scalp & Swing Now'}
+            <ConsoleIcon name="refresh" size={14} />
+            <span>{syncingStyles ? 'Syncing Scalp & Swing...' : 'Sync Scalp & Swing Now'}</span>
           </button>
+
           <button
             type="button"
-            style={{
-              background: 'rgba(255, 255, 255, 0.06)',
-              border: '1px solid rgba(255, 255, 255, 0.14)',
-              color: '#cbd5e1',
-              padding: '6px 10px',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              fontWeight: 700,
-              fontSize: '0.74rem'
-            }}
+            className="tscc-collapse-btn"
+            aria-expanded={!collapsed}
             onClick={() => setCollapsed((v) => !v)}
           >
-            {collapsed ? 'Expand ▾' : 'Collapse ▲'}
+            <span>{collapsed ? 'Expand' : 'Collapse'}</span>
+            <ConsoleIcon
+              name="chevron-down"
+              size={14}
+              className={`tscc-chevron ${collapsed ? '' : 'is-open'}`}
+            />
           </button>
         </div>
       </div>
@@ -183,18 +167,18 @@ export const TradingStyleComparisonCard: React.FC = () => {
       {!collapsed && (
         <>
           {loading && !styleReport && (
-            <div style={{ padding: '14px', color: '#94a3b8', fontSize: '0.82rem' }}>
-              ⏳ Loading Scalping, Intraday &amp; Swing comparison metrics...
+            <div className="tscc-loading">
+              Loading Scalping, Intraday &amp; Swing comparison metrics...
             </div>
           )}
 
           {errorMsg && !styleReport && (
-            <div style={{ padding: '12px 14px', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#fca5a5', fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-              <span>⚠️ {errorMsg}</span>
+            <div className="tscc-error-bar" role="alert">
+              <span>{errorMsg}</span>
               <button
                 type="button"
+                className="tscc-retry-btn"
                 onClick={() => fetchStyleComparison(true)}
-                style={{ background: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', color: '#ffffff', padding: '4px 10px', borderRadius: '6px', cursor: 'pointer', fontWeight: 700, fontSize: '0.74rem' }}
               >
                 Retry Sync
               </button>
@@ -203,162 +187,166 @@ export const TradingStyleComparisonCard: React.FC = () => {
 
           {styleReport && (
             <>
-              <div className="table-responsive">
-                <table className="runs-table" style={{ width: '100%', fontSize: '0.8rem' }}>
+              <div className="tscc-table-wrap">
+                <table className="tscc-table">
                   <thead>
                     <tr>
                       <th>Trading Style</th>
                       <th>Timeframes</th>
-                      <th>Total Tracked</th>
-                      <th>Awaiting</th>
-                      <th>Active</th>
-                      <th>Resolved</th>
-                      <th>W / L / BE</th>
-                      <th>Win Rate</th>
-                      <th>Total R</th>
-                      <th>Expectancy</th>
-                      <th>Avg Conv.</th>
-                      <th>Futures / FX</th>
+                      <th className="is-num">Total Tracked</th>
+                      <th className="is-num">Awaiting</th>
+                      <th className="is-num">Active</th>
+                      <th className="is-num">Resolved</th>
+                      <th className="is-num">W / L / BE</th>
+                      <th className="is-num">Win Rate</th>
+                      <th className="is-num">Total R</th>
+                      <th className="is-num">Expectancy</th>
+                      <th className="is-num">Avg Conv.</th>
+                      <th className="is-num">Futures / FX</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {displayedStyles.map((row) => (
-                      <tr key={row.style}>
-                        <td
-                          style={{
-                            fontWeight: 800,
-                            color:
-                              row.style === 'SCALP'
-                                ? '#34d399'
-                                : row.style === 'SWING'
-                                ? '#60a5fa'
-                                : '#fbbf24'
-                          }}
-                        >
-                          {row.label}
-                        </td>
-                        <td>{row.timeframes}</td>
-                        <td style={{ fontWeight: 700 }}>{row.totalSetups}</td>
-                        <td>{row.awaitingEntry}</td>
-                        <td style={{ color: '#38bdf8', fontWeight: 700 }}>{row.activeSetups}</td>
-                        <td>{row.resolvedSetups}</td>
-                        <td>
-                          {row.wins}W / {row.losses}L / {row.breakevens}BE
-                        </td>
-                        <td
-                          style={{
-                            fontWeight: 800,
-                            color: row.winRate >= 50 ? '#34d399' : '#f87171'
-                          }}
-                        >
-                          {row.winRate}%
-                        </td>
-                        <td
-                          style={{
-                            fontWeight: 800,
-                            color: row.totalRealizedR >= 0 ? '#34d399' : '#f87171'
-                          }}
-                        >
-                          {row.totalRealizedR >= 0 ? '+' : ''}
-                          {row.totalRealizedR}R
-                        </td>
-                        <td>
-                          {row.expectancyR >= 0 ? '+' : ''}
-                          {row.expectancyR}R
-                        </td>
-                        <td>{row.avgConviction}%</td>
-                        <td>
-                          {row.futuresCount} / {row.forexCount}
-                        </td>
-                      </tr>
-                    ))}
+                    {displayedStyles.map((row) => {
+                      const styleTone =
+                        row.style === 'SCALP'
+                          ? 'tscc-style-scalp'
+                          : row.style === 'SWING'
+                          ? 'tscc-style-swing'
+                          : 'tscc-style-intraday';
+
+                      const winRateClass =
+                        row.resolvedSetups === 0
+                          ? 'tscc-val-muted'
+                          : row.winRate >= 50
+                          ? 'tscc-val-positive'
+                          : 'tscc-val-negative';
+
+                      return (
+                        <tr key={row.style}>
+                          <td>
+                            <span className={`tscc-style-name ${styleTone}`}>
+                              <span className="tscc-style-dot" aria-hidden="true" />
+                              <span>{row.label}</span>
+                            </span>
+                          </td>
+                          <td>
+                            <span className="tscc-tf-badge">{row.timeframes}</span>
+                          </td>
+                          <td className="is-num tscc-val-strong">{row.totalSetups}</td>
+                          <td className="is-num">{row.awaitingEntry}</td>
+                          <td className="is-num tscc-val-info">{row.activeSetups}</td>
+                          <td className="is-num">{row.resolvedSetups}</td>
+                          <td className="is-num">
+                            {row.wins}W / {row.losses}L / {row.breakevens}BE
+                          </td>
+                          <td className={`is-num ${winRateClass}`}>{row.winRate}%</td>
+                          <td className={`is-num ${getRValueClass(row.totalRealizedR)}`}>
+                            {formatSignedR(row.totalRealizedR)}
+                          </td>
+                          <td className={`is-num ${getRValueClass(row.expectancyR)}`}>
+                            {formatSignedR(row.expectancyR)}
+                          </td>
+                          <td className="is-num">{row.avgConviction}%</td>
+                          <td className="is-num">
+                            {row.futuresCount} / {row.forexCount}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {styleReport.recentMtfSetups.length > 0 && (
-                <details style={{ marginTop: '12px' }}>
-                  <summary
-                    style={{
-                      cursor: 'pointer',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      color: '#cbd5e1'
-                    }}
+                <div className="tscc-disclosure">
+                  <button
+                    type="button"
+                    className="tscc-disclosure-trigger"
+                    aria-expanded={showRecentSetups}
+                    onClick={() => setShowRecentSetups((v) => !v)}
                   >
-                    View Recent Tracked Scalping &amp; Swing Setups ({styleReport.recentMtfSetups.length})
-                  </summary>
-                  <div
-                    className="table-responsive"
-                    style={{ marginTop: '10px', maxHeight: '260px', overflowY: 'auto' }}
-                  >
-                    <table className="runs-table" style={{ width: '100%', fontSize: '0.75rem' }}>
-                      <thead>
-                        <tr>
-                          <th>Style</th>
-                          <th>Asset</th>
-                          <th>TFs</th>
-                          <th>Bias</th>
-                          <th>State</th>
-                          <th>Last Price</th>
-                          <th>Realized R</th>
-                          <th>Conv.</th>
-                          <th>Tracked At</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {styleReport.recentMtfSetups.map((s) => {
-                          const displayR = (s.signal_state === 'resolved' || s.signal_state === 'runner')
-                            ? getEffectiveRealizedR(s, includeFees)
-                            : s.realized_r;
-                          return (
-                          <tr key={s.id}>
-                            <td
-                              style={{
-                                fontWeight: 800,
-                                color: s.trading_style === 'SCALP' ? '#34d399' : '#60a5fa'
-                              }}
-                            >
-                              {s.trading_style}
-                            </td>
-                            <td style={{ fontWeight: 700 }}>{s.instrument}</td>
-                            <td>
-                              {s.context_tf} · {s.entry_tf}
-                            </td>
-                            <td
-                              style={{
-                                color: s.bias === 'long' ? '#34d399' : '#f87171',
-                                textTransform: 'uppercase'
-                              }}
-                            >
-                              {s.bias}
-                            </td>
-                            <td>{s.signal_state}</td>
-                            <td>{s.last_price}</td>
-                            <td
-                              style={{
-                                fontWeight: 700,
-                                color:
-                                  displayR > 0
-                                    ? '#34d399'
-                                    : displayR < 0
-                                    ? '#f87171'
-                                    : '#94a3b8'
-                              }}
-                            >
-                              {displayR > 0 ? `+${displayR}R` : `${displayR}R`}
-                            </td>
-                            <td>{Math.round(s.conviction_score)}%</td>
-                            <td style={{ color: '#94a3b8' }}>
-                              {new Date(s.created_at).toLocaleString()}
-                            </td>
-                          </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </details>
+                    <span className="tscc-disclosure-title">
+                      <span>Recent Tracked Scalping &amp; Swing Setups</span>
+                      <span className="tscc-count-chip">{styleReport.recentMtfSetups.length}</span>
+                    </span>
+                    <ConsoleIcon
+                      name="chevron-down"
+                      size={15}
+                      className={`tscc-chevron ${showRecentSetups ? 'is-open' : ''}`}
+                    />
+                  </button>
+
+                  {showRecentSetups && (
+                    <div className="tscc-disclosure-body">
+                      <div className="tscc-table-wrap is-scrollable">
+                        <table className="tscc-table is-compact">
+                          <thead>
+                            <tr>
+                              <th>Style</th>
+                              <th>Asset</th>
+                              <th>TFs</th>
+                              <th>Bias</th>
+                              <th>State</th>
+                              <th className="is-num">Last Price</th>
+                              <th className="is-num">Realized R</th>
+                              <th className="is-num">Conv.</th>
+                              <th>Tracked At</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {styleReport.recentMtfSetups.map((s) => {
+                              const displayR =
+                                s.signal_state === 'resolved' || s.signal_state === 'runner'
+                                  ? getEffectiveRealizedR(s, includeFees)
+                                  : s.realized_r;
+                              const isLong = s.bias.toLowerCase() === 'long';
+                              return (
+                                <tr key={s.id}>
+                                  <td>
+                                    <span
+                                      className={`tscc-style-name ${
+                                        s.trading_style === 'SCALP'
+                                          ? 'tscc-style-scalp'
+                                          : 'tscc-style-swing'
+                                      }`}
+                                    >
+                                      <span className="tscc-style-dot" aria-hidden="true" />
+                                      <span>{s.trading_style}</span>
+                                    </span>
+                                  </td>
+                                  <td className="tscc-val-strong">{s.instrument}</td>
+                                  <td>
+                                    <span className="tscc-tf-badge">
+                                      {s.context_tf} · {s.entry_tf}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <span className={`tscc-bias-pill ${isLong ? 'is-long' : 'is-short'}`}>
+                                      {s.bias}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <span className="tscc-state-pill">
+                                      {s.signal_state.replace(/_/g, ' ')}
+                                    </span>
+                                  </td>
+                                  <td className="is-num">{s.last_price}</td>
+                                  <td className={`is-num ${getRValueClass(displayR)}`}>
+                                    {formatSignedR(displayR)}
+                                  </td>
+                                  <td className="is-num">{Math.round(s.conviction_score)}%</td>
+                                  <td className="tscc-val-muted console-tabular">
+                                    {new Date(s.created_at).toLocaleString()}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </>
           )}

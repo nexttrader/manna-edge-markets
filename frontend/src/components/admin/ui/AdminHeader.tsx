@@ -1,16 +1,16 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useEdgeFinderAccess } from '../../../hooks/useEdgeFinder';
 import { useAuth } from '../../../context/AuthContext';
 import { RoleViewSwitcher } from '../../RoleViewSwitcher';
+import { ConsoleIcon, type ConsoleIconName } from './ConsoleIcons';
 
 export interface AdminTabConfig {
   id: string;
   label: string;
-  icon: string;
+  icon: ConsoleIconName;
   count?: number | string;
   alertCount?: number;
-  color?: string;
 }
 
 export interface AdminHeaderProps {
@@ -48,7 +48,6 @@ export interface AdminHeaderProps {
 
 export const AdminHeader: React.FC<AdminHeaderProps> = ({
   currentConsole,
-  userName = 'Administrator',
   isSuperAdminUser,
   tabs,
   activeTab,
@@ -58,167 +57,143 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   twelveDataUsage,
   onRefreshTwelveData,
   ctraderStatus,
-  onOpenCtraderModal
+  onOpenCtraderModal,
 }) => {
   const navigate = useNavigate();
   const { canAccessEdgeFinder } = useEdgeFinderAccess();
   const { effectiveRole } = useAuth();
   const showSuperAdminControls = isSuperAdminUser && effectiveRole === 'super_admin';
+  const isVault = currentConsole === 'super_admin';
+
+  // Wire Cmd+K / Ctrl+K globally to open the Command Center
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        onOpenCommandCenter();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onOpenCommandCenter]);
+
+  const ctraderTone = !ctraderStatus
+    ? ''
+    : !ctraderStatus.connected
+    ? 'is-error'
+    : ctraderStatus.expiringSoon
+    ? 'is-warn'
+    : 'is-ok';
 
   return (
     <header className="console-header">
-      {/* Top Utility & Brand Bar */}
       <div className="console-header-inner">
-        {/* Left: Brand, Back link & Titles */}
+        {/* Left: Back Navigation, Title & Console Switcher */}
         <div className="console-brand-section">
-          <Link to="/dashboard" className="console-return-btn font-mono" title="Back to Trader Dashboard">
-            ← Trader Dashboard
-          </Link>
+          <div className="console-back-links">
+            <Link to="/dashboard" className="console-return-btn" title="Return to Trader Dashboard">
+              <ConsoleIcon name="arrow-left" size={14} />
+              <span>Trader Desk</span>
+            </Link>
+            {canAccessEdgeFinder && (
+              <Link
+                to="/edge-finder"
+                className="console-return-btn is-gold"
+                title="Open Manna EdgeFinder Pro"
+              >
+                <ConsoleIcon name="compass" size={14} />
+                <span>EdgeFinder</span>
+              </Link>
+            )}
+          </div>
 
-          <div className="console-title-group">
-            <div className="console-app-name font-mono">Manna Edge Markets</div>
-            <div className="console-title-row">
-              <h1 className="console-main-title">
-                {currentConsole === 'super_admin' ? '👑 Master Telemetry & Vault' : '🛡️ Strategy & Performance Desk'}
-              </h1>
+          <span className="console-divider-v" aria-hidden="true" />
 
-              {/* Console Switcher (for privileged users) */}
-              {showSuperAdminControls && (
-                <div className="console-switcher font-mono">
-                  <button
-                    type="button"
-                    className={`console-switcher-btn ${currentConsole === 'admin' ? 'active-admin' : ''}`}
-                    onClick={() => navigate('/admin')}
-                    title="Switch to Admin Desk"
-                  >
-                    🛡️ Admin
-                  </button>
-                  <button
-                    type="button"
-                    className={`console-switcher-btn ${currentConsole === 'super_admin' ? 'active-vault' : ''}`}
-                    onClick={() => navigate('/vault-5287')}
-                    title="Switch to Super Admin Vault"
-                  >
-                    👑 Vault
-                  </button>
-                </div>
-              )}
+          <div className="console-title-row">
+            <h1 className="console-main-title">
+              <span className={`console-main-title-icon ${isVault ? 'is-vault' : ''}`}>
+                <ConsoleIcon name={isVault ? 'vault' : 'shield'} size={18} />
+              </span>
+              <span>{isVault ? 'Super Admin Vault' : 'Admin Console'}</span>
+            </h1>
 
-              {canAccessEdgeFinder && (
+            {showSuperAdminControls && (
+              <div className="console-switcher" role="group" aria-label="Switch backend console">
                 <button
                   type="button"
-                  className="console-switcher-btn"
-                  style={{
-                    borderColor: 'rgba(201, 168, 76, 0.65)',
-                    background: 'rgba(201, 168, 76, 0.16)',
-                    color: '#DFC46B'
-                  }}
-                  onClick={() => navigate('/edge-finder')}
-                  title="Launch Manna EdgeFinder Pro Matrix"
+                  className={`console-switcher-btn ${!isVault ? 'active-admin' : ''}`}
+                  aria-pressed={!isVault}
+                  onClick={() => navigate('/admin')}
                 >
-                  🧭 EdgeFinder
+                  <ConsoleIcon name="shield" size={13} />
+                  <span>Admin</span>
                 </button>
-              )}
-            </div>
+                <button
+                  type="button"
+                  className={`console-switcher-btn ${isVault ? 'active-vault' : ''}`}
+                  aria-pressed={isVault}
+                  onClick={() => navigate('/vault-5287')}
+                >
+                  <ConsoleIcon name="vault" size={13} />
+                  <span>Vault</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Center: Searchable Command Center Bar */}
+        {/* Center: Command Center Trigger */}
         <button
           type="button"
-          className="console-command-trigger font-mono"
+          className="console-command-trigger"
           onClick={onOpenCommandCenter}
-          title="Open Command Center (⌘K)"
+          title="Open Command Center (Cmd+K)"
         >
           <span className="console-command-trigger-text">
-            <span>🔍</span>
-            <span>Search or jump to...</span>
+            <ConsoleIcon name="search" size={14} />
+            <span>Jump to tab or action...</span>
           </span>
           <span className="console-kbd-shortcut">⌘K</span>
         </button>
 
-        {/* Right: Live Telemetry / User Pill / Logout */}
-        <div className="console-header-right font-mono">
-          {/* cTrader IC Markets Live Feed Status Pill (Super Admin only) */}
-          {currentConsole === 'super_admin' && ctraderStatus && (
+        {/* Right: Feed Status (Vault), View Preview & Sign Out */}
+        <div className="console-header-right">
+          {isVault && ctraderStatus && (
             <button
               type="button"
               onClick={onOpenCtraderModal}
+              className={`console-status-chip is-interactive ${ctraderTone}`}
               title={
                 !ctraderStatus.connected
-                  ? `cTrader Offline (${ctraderStatus.lastRefreshError || 'Disconnected'}) — Click to refresh or update tokens`
+                  ? `cTrader Offline (${ctraderStatus.lastRefreshError || 'Disconnected'}) — Click to manage tokens`
                   : ctraderStatus.expiringSoon
                   ? `cTrader token expires in ${ctraderStatus.daysRemaining}d — Click to refresh`
-                  : `IC Markets cTrader connected (${ctraderStatus.daysRemaining ?? '?'}d left) — Click to manage tokens`
+                  : `IC Markets cTrader connected (${ctraderStatus.daysRemaining ?? '?'}d remaining) — Click to manage`
               }
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                background: !ctraderStatus.connected
-                  ? 'rgba(239, 68, 68, 0.16)'
-                  : ctraderStatus.expiringSoon
-                  ? 'rgba(245, 158, 11, 0.16)'
-                  : 'rgba(16, 185, 129, 0.12)',
-                border: !ctraderStatus.connected
-                  ? '1px solid rgba(239, 68, 68, 0.55)'
-                  : ctraderStatus.expiringSoon
-                  ? '1px solid rgba(245, 158, 11, 0.55)'
-                  : '1px solid rgba(16, 185, 129, 0.4)',
-                color: !ctraderStatus.connected
-                  ? '#fca5a5'
-                  : ctraderStatus.expiringSoon
-                  ? '#fcd34d'
-                  : '#6ee7b7',
-                padding: '4px 10px',
-                borderRadius: '6px',
-                fontSize: '0.74rem',
-                fontWeight: 800,
-                cursor: 'pointer'
-              }}
             >
+              <span className="console-status-dot" aria-hidden="true" />
               <span>
                 {!ctraderStatus.connected
-                  ? '🔴 cTrader OFFLINE'
-                  : ctraderStatus.expiringSoon
-                  ? `⚠️ cTrader: ${ctraderStatus.daysRemaining}d left`
-                  : `🟢 cTrader: ${ctraderStatus.daysRemaining ?? '?'}d`}
+                  ? 'cTrader Offline'
+                  : `cTrader ${ctraderStatus.daysRemaining ?? '?'}d`}
               </span>
             </button>
           )}
 
-          {/* Twelve Data Quota Pill (Super Admin only) */}
-          {currentConsole === 'super_admin' && twelveDataUsage && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                background: 'rgba(0, 229, 255, 0.08)',
-                border: '1px solid rgba(0, 229, 255, 0.3)',
-                padding: '4px 10px',
-                borderRadius: '6px',
-                fontSize: '0.74rem'
-              }}
-            >
-              <span style={{ color: '#00e5ff', fontWeight: 800 }}>
-                📶 TD Credits: {twelveDataUsage.credits_left_today} / {twelveDataUsage.plan_daily_limit}
+          {isVault && twelveDataUsage && (
+            <div className="console-status-chip" title="Twelve Data daily reserve credits remaining">
+              <span>
+                TD {twelveDataUsage.credits_left_today}/{twelveDataUsage.plan_daily_limit}
               </span>
               {onRefreshTwelveData && (
                 <button
                   type="button"
+                  className="console-chip-refresh"
                   onClick={onRefreshTwelveData}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#00e5ff',
-                    cursor: 'pointer',
-                    fontSize: '0.8rem',
-                    padding: 0
-                  }}
-                  title="Refresh Twelve Data Quota"
+                  aria-label="Refresh Twelve Data quota"
+                  title="Refresh Twelve Data quota"
                 >
-                  🔄
+                  <ConsoleIcon name="refresh" size={13} />
                 </button>
               )}
             </div>
@@ -226,37 +201,32 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
 
           <RoleViewSwitcher compact />
 
-          {/* Role Badge */}
-          <div className={`console-role-pill ${currentConsole === 'super_admin' ? 'vault' : 'admin'}`}>
-            {currentConsole === 'super_admin' ? '👑 SUPER ADMIN' : `⚙️ ${userName}`}
-          </div>
-
-          {/* Sign Out Button */}
           <button
             type="button"
             className="console-btn-logout"
             onClick={onLogout}
-            title="Sign out of console"
+            title="Sign out"
           >
-            Sign Out
+            <ConsoleIcon name="logout" size={14} />
+            <span>Sign Out</span>
           </button>
         </div>
       </div>
 
-      {/* Navigation Tabs Strip */}
-      <nav className="console-nav-strip">
-        <div className="console-nav-inner font-mono">
-          {tabs.map(tab => {
+      {/* Primary Workspace Navigation */}
+      <nav className="console-nav-strip" aria-label={isVault ? 'Super Admin sections' : 'Admin sections'}>
+        <div className="console-nav-inner">
+          {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                className={`console-tab-item ${isActive ? 'active' : ''} ${currentConsole === 'super_admin' ? 'vault-style' : ''}`}
+                className={`console-tab-item ${isActive ? 'active' : ''} ${isVault ? 'vault-style' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectTab(tab.id)}
-                style={isActive && tab.color ? { borderColor: tab.color } : {}}
               >
-                <span>{tab.icon}</span>
+                <ConsoleIcon name={tab.icon} size={15} />
                 <span>{tab.label}</span>
                 {tab.count !== undefined && (
                   <span className="console-tab-counter">{tab.count}</span>

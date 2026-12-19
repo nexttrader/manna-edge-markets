@@ -2,6 +2,40 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useConfluenceAnalyticsAccess, useEdgeFinderAccess } from '../../hooks/useEdgeFinder';
 
+interface StatusNotice {
+  text: string;
+  tone: 'success' | 'error';
+}
+
+const IconCompass: React.FC = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+    <circle cx="12" cy="12" r="10" />
+    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+  </svg>
+);
+
+const IconArrowRight: React.FC = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+    <line x1="5" y1="12" x2="19" y2="12" />
+    <polyline points="12 5 19 12 12 19" />
+  </svg>
+);
+
+const IconCheckCircle: React.FC = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>
+);
+
+const IconAlertCircle: React.FC = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+    <circle cx="12" cy="12" r="10" />
+    <line x1="12" y1="8" x2="12" y2="12" />
+    <line x1="12" y1="16" x2="12.01" y2="16" />
+  </svg>
+);
+
 export const EdgeFinderRolloutCard: React.FC = () => {
   const { isSuperAdmin, rollout, updatingRollout, updateRollout } = useEdgeFinderAccess();
   const {
@@ -9,7 +43,7 @@ export const EdgeFinderRolloutCard: React.FC = () => {
     updatingRollout: updatingConfluenceRollout,
     updateRollout: updateConfluenceRollout
   } = useConfluenceAnalyticsAccess();
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<StatusNotice | null>(null);
 
   if (!isSuperAdmin) return null;
 
@@ -17,10 +51,16 @@ export const EdgeFinderRolloutCard: React.FC = () => {
     try {
       const next = await updateRollout({ [target]: !rollout[target] });
       const who = target === 'visibleToAdmins' ? 'Admins' : 'All Clients';
-      setStatusMessage(`EdgeFinder Pro ${who} access switched ${next[target] ? 'ON' : 'OFF'}.`);
+      setStatusMessage({
+        text: `EdgeFinder Pro ${who} access switched ${next[target] ? 'ON' : 'OFF'}.`,
+        tone: 'success'
+      });
       window.setTimeout(() => setStatusMessage(null), 3500);
     } catch (err: any) {
-      setStatusMessage(err?.message || 'Failed to update EdgeFinder rollout');
+      setStatusMessage({
+        text: err?.message || 'Failed to update EdgeFinder rollout',
+        tone: 'error'
+      });
     }
   };
 
@@ -28,180 +68,194 @@ export const EdgeFinderRolloutCard: React.FC = () => {
     try {
       const next = await updateConfluenceRollout({ [target]: !confluenceRollout[target] });
       const who = target === 'visibleToAdmins' ? 'Admins' : 'All Clients';
-      setStatusMessage(`Signal Confluence Lab ${who} access switched ${next[target] ? 'ON' : 'OFF'}.`);
+      setStatusMessage({
+        text: `Signal Confluence Lab ${who} access switched ${next[target] ? 'ON' : 'OFF'}.`,
+        tone: 'success'
+      });
       window.setTimeout(() => setStatusMessage(null), 3500);
     } catch (err: any) {
-      setStatusMessage(err?.message || 'Failed to update Confluence Tracker visibility');
+      setStatusMessage({
+        text: err?.message || 'Failed to update Confluence Tracker visibility',
+        tone: 'error'
+      });
     }
   };
 
   return (
-    <div
-      className="super-card font-mono"
-      style={{
-        marginBottom: '18px',
-        background: 'linear-gradient(135deg, rgba(30, 13, 56, 0.96), rgba(49, 21, 92, 0.9))',
-        border: '1px solid rgba(201, 168, 76, 0.55)',
-        borderRadius: '12px',
-        padding: '18px 20px'
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+    <section className="console-surface" style={{ marginBottom: '18px' }}>
+      <div className="console-surface-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <h3 style={{ margin: 0, color: '#DFC46B', fontSize: '1.02rem' }}>
-              🧭 Manna EdgeFinder Pro — Rollout &amp; Access Control
-            </h3>
-            <span style={{
-              fontSize: '0.72rem',
-              padding: '2px 8px',
-              borderRadius: '999px',
-              background: 'rgba(201, 168, 76, 0.18)',
-              border: '1px solid rgba(201, 168, 76, 0.5)',
-              color: '#DFC46B',
-              fontWeight: 700
-            }}>
-              SUPER ADMIN: ALWAYS ON
+          <h3 className="console-surface-title" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ color: 'var(--admin-gold)', display: 'inline-flex' }}>
+              <IconCompass />
             </span>
-          </div>
-          <p style={{ margin: '6px 0 0', fontSize: '0.8rem', color: '#cfc5e8' }}>
+            <span>Manna EdgeFinder Pro — Rollout &amp; Access Control</span>
+          </h3>
+          <p className="console-surface-desc">
             Staged institutional release: enable for Admins first to verify telemetry, then open to All Clients across Manna Edge Markets.
           </p>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            disabled={updatingRollout}
-            onClick={() => handleToggle('visibleToAdmins')}
-            style={{
-              padding: '8px 14px',
-              borderRadius: '8px',
-              cursor: updatingRollout ? 'wait' : 'pointer',
-              fontWeight: 800,
-              fontSize: '0.78rem',
-              border: rollout.visibleToAdmins ? '1px solid #00e676' : '1px solid rgba(255, 82, 82, 0.55)',
-              background: rollout.visibleToAdmins ? 'rgba(0, 230, 118, 0.16)' : 'rgba(255, 82, 82, 0.12)',
-              color: rollout.visibleToAdmins ? '#69f0ae' : '#ff8a80'
-            }}
-          >
-            {rollout.visibleToAdmins ? '👁️ Admins: ON' : '🔒 Turn ON for Admins'}
-          </button>
-
-          <button
-            type="button"
-            disabled={updatingRollout}
-            onClick={() => handleToggle('visibleToTraders')}
-            style={{
-              padding: '8px 14px',
-              borderRadius: '8px',
-              cursor: updatingRollout ? 'wait' : 'pointer',
-              fontWeight: 800,
-              fontSize: '0.78rem',
-              border: rollout.visibleToTraders ? '1px solid #00e5ff' : '1px solid rgba(255, 82, 82, 0.55)',
-              background: rollout.visibleToTraders ? 'rgba(0, 229, 255, 0.16)' : 'rgba(255, 82, 82, 0.12)',
-              color: rollout.visibleToTraders ? '#80d8ff' : '#ff8a80'
-            }}
-          >
-            {rollout.visibleToTraders ? '🌐 All Clients: ON' : '🔒 Turn ON for All Clients'}
-          </button>
-
-          <Link
-            to="/edge-finder"
-            style={{
-              padding: '8px 15px',
-              borderRadius: '8px',
-              textDecoration: 'none',
-              fontWeight: 800,
-              fontSize: '0.78rem',
-              background: 'linear-gradient(135deg, #DFC46B, #C9A84C)',
-              color: '#140926'
-            }}
-          >
-            🧭 Launch EdgeFinder →
+          <span className="console-badge is-gold">
+            <span className="console-badge-dot" />
+            Super Admin: Always On
+          </span>
+          <Link to="/edge-finder" className="console-btn console-btn-primary console-btn-sm">
+            <span>Launch EdgeFinder</span>
+            <IconArrowRight />
           </Link>
         </div>
       </div>
 
       {statusMessage && (
-        <div style={{ marginTop: '10px', fontSize: '0.78rem', color: '#69f0ae', fontWeight: 700 }}>
-          ✓ {statusMessage}
+        <div
+          role="status"
+          style={{
+            marginBottom: '14px',
+            padding: '9px 12px',
+            borderRadius: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontSize: '0.8rem',
+            fontWeight: 600,
+            background: statusMessage.tone === 'success' ? 'var(--op-green-bg)' : 'var(--op-red-bg)',
+            border: `1px solid ${statusMessage.tone === 'success' ? 'var(--op-green-border)' : 'var(--op-red-border)'}`,
+            color: statusMessage.tone === 'success' ? 'var(--op-green-bright)' : '#fca5a5'
+          }}
+        >
+          {statusMessage.tone === 'success' ? <IconCheckCircle /> : <IconAlertCircle />}
+          <span>{statusMessage.text}</span>
         </div>
       )}
 
-      {/* Independent Rollout Control for Signal Card Confluence Performance & Mathematical Proof Lab */}
-      <div
-        style={{
-          marginTop: '14px',
-          paddingTop: '14px',
-          borderTop: '1px solid rgba(201, 168, 76, 0.25)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '12px'
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span style={{ color: '#f3e8ff', fontWeight: 800, fontSize: '0.86rem' }}>
-              📊 Signal Card Confluence Performance Lab (Agrees vs Counter Macro Bias)
-            </span>
-            <span style={{
-              fontSize: '0.68rem',
-              padding: '2px 7px',
-              borderRadius: '999px',
-              background: 'rgba(0, 230, 118, 0.14)',
-              border: '1px solid rgba(0, 230, 118, 0.4)',
-              color: '#69f0ae',
-              fontWeight: 700
-            }}>
-              SUPER ADMIN: ALWAYS ON
-            </span>
-          </div>
-          <p style={{ margin: '4px 0 0', fontSize: '0.75rem', color: '#b7aad6' }}>
-            Independent visibility gate for the Signal Confluence tracker &amp; November historical mathematical proof lab.
-          </p>
-        </div>
+      <div className="console-table-wrap" tabIndex={0} role="region" aria-label="EdgeFinder rollout governance controls">
+        <table className="console-table">
+          <thead>
+            <tr>
+              <th>Feature Module</th>
+              <th style={{ width: '160px' }}>Admins</th>
+              <th style={{ width: '160px' }}>All Clients</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <div style={{ fontWeight: 700, color: 'var(--console-text-primary)', fontSize: '0.88rem' }}>
+                  EdgeFinder Pro
+                </div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--console-text-muted)', marginTop: '2px' }}>
+                  Institutional macro matrix, COT positioning, retail sentiment, and seasonality terminal.
+                </div>
+              </td>
+              <td>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={rollout.visibleToAdmins}
+                    aria-label="Toggle EdgeFinder Pro visibility for Admins"
+                    className="console-switch is-gold"
+                    disabled={updatingRollout}
+                    onClick={() => handleToggle('visibleToAdmins')}
+                  />
+                  <span
+                    className="console-tabular"
+                    style={{
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      color: rollout.visibleToAdmins ? 'var(--op-green-bright)' : 'var(--console-text-muted)'
+                    }}
+                  >
+                    {rollout.visibleToAdmins ? 'ON' : 'OFF'}
+                  </span>
+                </div>
+              </td>
+              <td>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={rollout.visibleToTraders}
+                    aria-label="Toggle EdgeFinder Pro visibility for All Clients"
+                    className="console-switch is-gold"
+                    disabled={updatingRollout}
+                    onClick={() => handleToggle('visibleToTraders')}
+                  />
+                  <span
+                    className="console-tabular"
+                    style={{
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      color: rollout.visibleToTraders ? 'var(--op-green-bright)' : 'var(--console-text-muted)'
+                    }}
+                  >
+                    {rollout.visibleToTraders ? 'ON' : 'OFF'}
+                  </span>
+                </div>
+              </td>
+            </tr>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            disabled={updatingConfluenceRollout}
-            onClick={() => handleConfluenceToggle('visibleToAdmins')}
-            style={{
-              padding: '7px 13px',
-              borderRadius: '8px',
-              cursor: updatingConfluenceRollout ? 'wait' : 'pointer',
-              fontWeight: 800,
-              fontSize: '0.75rem',
-              border: confluenceRollout.visibleToAdmins ? '1px solid #00e676' : '1px solid rgba(255, 82, 82, 0.55)',
-              background: confluenceRollout.visibleToAdmins ? 'rgba(0, 230, 118, 0.16)' : 'rgba(255, 82, 82, 0.12)',
-              color: confluenceRollout.visibleToAdmins ? '#69f0ae' : '#ff8a80'
-            }}
-          >
-            {confluenceRollout.visibleToAdmins ? '👁️ Tracker Admins: ON' : '🔒 Turn ON Tracker for Admins'}
-          </button>
-
-          <button
-            type="button"
-            disabled={updatingConfluenceRollout}
-            onClick={() => handleConfluenceToggle('visibleToTraders')}
-            style={{
-              padding: '7px 13px',
-              borderRadius: '8px',
-              cursor: updatingConfluenceRollout ? 'wait' : 'pointer',
-              fontWeight: 800,
-              fontSize: '0.75rem',
-              border: confluenceRollout.visibleToTraders ? '1px solid #00e5ff' : '1px solid rgba(255, 82, 82, 0.55)',
-              background: confluenceRollout.visibleToTraders ? 'rgba(0, 229, 255, 0.16)' : 'rgba(255, 82, 82, 0.12)',
-              color: confluenceRollout.visibleToTraders ? '#80d8ff' : '#ff8a80'
-            }}
-          >
-            {confluenceRollout.visibleToTraders ? '🌐 Tracker Clients: ON' : '🔒 Turn ON Tracker for Clients'}
-          </button>
-        </div>
+            <tr>
+              <td>
+                <div style={{ fontWeight: 700, color: 'var(--console-text-primary)', fontSize: '0.88rem' }}>
+                  Signal Confluence Lab
+                </div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--console-text-muted)', marginTop: '2px' }}>
+                  Independent visibility gate for Agrees vs Counter Macro Bias tracker and November historical mathematical proof lab.
+                </div>
+              </td>
+              <td>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={confluenceRollout.visibleToAdmins}
+                    aria-label="Toggle Signal Confluence Lab visibility for Admins"
+                    className="console-switch is-vault"
+                    disabled={updatingConfluenceRollout}
+                    onClick={() => handleConfluenceToggle('visibleToAdmins')}
+                  />
+                  <span
+                    className="console-tabular"
+                    style={{
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      color: confluenceRollout.visibleToAdmins ? 'var(--op-green-bright)' : 'var(--console-text-muted)'
+                    }}
+                  >
+                    {confluenceRollout.visibleToAdmins ? 'ON' : 'OFF'}
+                  </span>
+                </div>
+              </td>
+              <td>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={confluenceRollout.visibleToTraders}
+                    aria-label="Toggle Signal Confluence Lab visibility for All Clients"
+                    className="console-switch is-vault"
+                    disabled={updatingConfluenceRollout}
+                    onClick={() => handleConfluenceToggle('visibleToTraders')}
+                  />
+                  <span
+                    className="console-tabular"
+                    style={{
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      color: confluenceRollout.visibleToTraders ? 'var(--op-green-bright)' : 'var(--console-text-muted)'
+                    }}
+                  >
+                    {confluenceRollout.visibleToTraders ? 'ON' : 'OFF'}
+                  </span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-    </div>
+    </section>
   );
 };

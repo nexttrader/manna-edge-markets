@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useMaintenance } from '../../context/MaintenanceContext';
 
+const RETURN_TIME_PRESETS = [
+  'Asia Session Today',
+  'London Session Today',
+  'NY Session Today',
+  '21:00 EST',
+];
+
 export const MaintenanceControlCard: React.FC = () => {
   const { maintenance, toggleMaintenance } = useMaintenance();
 
@@ -22,10 +29,14 @@ export const MaintenanceControlCard: React.FC = () => {
     const success = await toggleMaintenance(enabled, message, returnTime);
     setIsSaving(false);
     if (success) {
-      setStatusNotice(enabled ? '✅ Maintenance mode enabled! Clients see maintenance lock.' : '✅ Maintenance mode disabled! Clients can view live signals.');
+      setStatusNotice(
+        enabled
+          ? 'Maintenance mode enabled. Clients now see the maintenance screen.'
+          : 'Maintenance mode disabled. Clients can view live signals.'
+      );
       setTimeout(() => setStatusNotice(null), 4000);
     } else {
-      setStatusNotice('⚠️ Failed to update maintenance settings');
+      setStatusNotice('Failed to update maintenance settings.');
       setTimeout(() => setStatusNotice(null), 4000);
     }
   };
@@ -34,153 +45,137 @@ export const MaintenanceControlCard: React.FC = () => {
     setReturnTime(preset);
   };
 
+  const isErrorNotice = statusNotice ? statusNotice.toLowerCase().includes('failed') : false;
+
   return (
-    <div className="glass-card font-mono" style={{
-      padding: '20px',
-      marginBottom: '24px',
-      borderRadius: '12px',
-      background: enabled ? 'rgba(255, 23, 68, 0.08)' : 'rgba(0, 229, 255, 0.04)',
-      border: enabled ? '2px solid #ff1744' : '1px solid rgba(0, 229, 255, 0.3)',
-      boxShadow: enabled ? '0 0 25px rgba(255, 23, 68, 0.25)' : 'none'
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+    <div
+      className="console-surface"
+      style={{
+        borderColor: enabled ? 'var(--op-red-border)' : undefined,
+      }}
+    >
+      <div className="console-surface-header">
         <div>
-          <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 900, color: enabled ? '#ff1744' : '#00e5ff' }}>
-            🛠️ SYSTEM MAINTENANCE MODE CONTROL
-          </h3>
-          <span style={{ fontSize: '0.78rem', color: '#aaa' }}>
-            Toggle maintenance mode across the platform. Clients see a locked maintenance screen while admins maintain full access.
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <h3 className="console-surface-title">Platform Maintenance Mode</h3>
+            <span className={`console-badge ${enabled ? 'is-danger' : ''}`}>
+              <span className="console-badge-dot" aria-hidden="true" />
+              <span>{enabled ? 'Active' : 'Off'}</span>
+            </span>
+          </div>
+          <p className="console-surface-desc">
+            Restrict client access during scheduled maintenance windows while administrators retain full console access.
+          </p>
         </div>
 
-        {/* Master Toggle Switch */}
-        <button
-          type="button"
-          onClick={() => setEnabled(!enabled)}
-          style={{
-            background: enabled ? '#ff1744' : 'rgba(255, 255, 255, 0.1)',
-            border: `2px solid ${enabled ? '#ff1744' : 'rgba(255, 255, 255, 0.3)'}`,
-            color: '#fff',
-            padding: '8px 20px',
-            borderRadius: '24px',
-            cursor: 'pointer',
-            fontWeight: 900,
-            fontSize: '0.88rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            boxShadow: enabled ? '0 0 15px rgba(255, 23, 68, 0.5)' : 'none',
-            transition: 'all 0.2s ease'
-          }}
-        >
-          <span>{enabled ? '🔴 MAINTENANCE MODE: ACTIVE' : '⚪ MAINTENANCE MODE: OFF'}</span>
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+          <span
+            style={{
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              color: enabled ? '#fca5a5' : 'var(--console-text-secondary)',
+            }}
+          >
+            {enabled ? 'Lock Active' : 'Clients Live'}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label="Toggle platform maintenance mode"
+            className="console-switch is-danger"
+            onClick={() => setEnabled(!enabled)}
+          />
+        </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px', marginBottom: '16px' }}>
-        {/* Estimated Return Time Input & Presets */}
-        <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#ffd700', marginBottom: '6px' }}>
-            ⏳ ESTIMATED RETURN TIME
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+          gap: '16px',
+          marginBottom: '16px',
+        }}
+      >
+        <div className="console-field">
+          <label className="console-label" htmlFor="maintenance-return-time">
+            Estimated Return Time
           </label>
           <input
+            id="maintenance-return-time"
             type="text"
+            className="console-input"
             value={returnTime}
             onChange={(e) => setReturnTime(e.target.value)}
             placeholder="e.g. Asia Session Today, 21:00 EST"
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              borderRadius: '6px',
-              background: 'rgba(0, 0, 0, 0.4)',
-              border: '1px solid rgba(255, 215, 0, 0.4)',
-              color: '#fff',
-              fontSize: '0.85rem',
-              fontFamily: 'monospace'
-            }}
           />
-          {/* Quick Presets */}
-          <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
-            {['Asia Session Today', 'London Session Today', 'NY Session Today', '21:00 EST'].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setPresetTime(preset)}
-                style={{
-                  background: returnTime === preset ? 'rgba(255, 215, 0, 0.25)' : 'rgba(255, 255, 255, 0.05)',
-                  border: `1px solid ${returnTime === preset ? '#ffd700' : 'rgba(255, 255, 255, 0.15)'}`,
-                  color: returnTime === preset ? '#ffd700' : '#ccc',
-                  padding: '4px 8px',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  fontSize: '0.72rem',
-                  fontWeight: 700
-                }}
-              >
-                {preset}
-              </button>
-            ))}
+          <div style={{ display: 'flex', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
+            {RETURN_TIME_PRESETS.map((preset) => {
+              const isSelected = returnTime === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  className="console-btn console-btn-sm"
+                  onClick={() => setPresetTime(preset)}
+                  style={
+                    isSelected
+                      ? {
+                          background: 'var(--admin-gold-soft)',
+                          borderColor: 'var(--admin-gold-border)',
+                          color: '#f4dc85',
+                        }
+                      : undefined
+                  }
+                >
+                  {preset}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Maintenance Message Input */}
-        <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#00e5ff', marginBottom: '6px' }}>
-            📢 CLIENT ANNOUNCEMENT MESSAGE
+        <div className="console-field">
+          <label className="console-label" htmlFor="maintenance-client-message">
+            Client Announcement Message
           </label>
           <input
+            id="maintenance-client-message"
             type="text"
+            className="console-input"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="Manna is undergoing scheduled maintenance..."
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              borderRadius: '6px',
-              background: 'rgba(0, 0, 0, 0.4)',
-              border: '1px solid rgba(0, 229, 255, 0.4)',
-              color: '#fff',
-              fontSize: '0.85rem',
-              fontFamily: 'monospace'
-            }}
           />
         </div>
       </div>
 
       {statusNotice && (
-        <div style={{
-          padding: '10px 14px',
-          borderRadius: '6px',
-          background: statusNotice.includes('✅') ? 'rgba(0, 230, 118, 0.15)' : 'rgba(255, 23, 68, 0.15)',
-          border: `1px solid ${statusNotice.includes('✅') ? '#00e676' : '#ff1744'}`,
-          color: statusNotice.includes('✅') ? '#00e676' : '#ff1744',
-          fontSize: '0.82rem',
-          fontWeight: 800,
-          marginBottom: '14px'
-        }}>
+        <div
+          role="status"
+          style={{
+            padding: '10px 14px',
+            borderRadius: '8px',
+            background: isErrorNotice ? 'var(--op-red-bg)' : 'var(--op-green-bg)',
+            border: `1px solid ${isErrorNotice ? 'var(--op-red-border)' : 'var(--op-green-border)'}`,
+            color: isErrorNotice ? '#fca5a5' : 'var(--op-green-bright)',
+            fontSize: '0.82rem',
+            fontWeight: 600,
+            marginBottom: '14px',
+          }}
+        >
           {statusNotice}
         </div>
       )}
 
-      {/* Action Buttons */}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
         <button
           type="button"
+          className={`console-btn ${enabled ? 'console-btn-danger' : 'console-btn-primary'}`}
           onClick={handleSave}
           disabled={isSaving}
-          style={{
-            background: enabled ? 'linear-gradient(90deg, #ff1744 0%, #b71c1c 100%)' : 'linear-gradient(90deg, #00e5ff 0%, #00b0ff 100%)',
-            color: enabled ? '#fff' : '#000',
-            border: 'none',
-            padding: '10px 20px',
-            borderRadius: '6px',
-            cursor: 'pointer',
-            fontWeight: 900,
-            fontSize: '0.85rem',
-            boxShadow: enabled ? '0 0 15px rgba(255, 23, 68, 0.4)' : '0 0 15px rgba(0, 229, 255, 0.3)'
-          }}
         >
-          {isSaving ? '⏳ Saving...' : enabled ? '⚡ UPDATE & ENABLE MAINTENANCE' : '💾 SAVE SETTINGS'}
+          {isSaving ? 'Saving...' : enabled ? 'Save & Enable Maintenance' : 'Save Settings'}
         </button>
       </div>
     </div>

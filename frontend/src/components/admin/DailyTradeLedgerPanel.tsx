@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { API_BASE } from '../../config';
 import { useAuth } from '../../context/AuthContext';
+import { ConsoleIcon } from './ui/ConsoleIcons';
 import type {
   DailyLedgerSummary,
   DailyLedgerTrade,
@@ -283,90 +284,97 @@ export const DailyTradeLedgerPanel: React.FC = () => {
   const isDayPublished = publication?.status === 'published';
 
   return (
-    <div className="daily-ledger-panel font-mono">
+    <div className="daily-ledger-panel">
       {/* Live region for screen-reader sort announcements */}
       <div role="status" aria-live="polite" className="sr-only">
         {sortAnnouncement}
       </div>
 
-      {/* Hero Header & Global Record Wall Gate */}
+      {/* Hero Header & Global Record Wall Switch */}
       <div className="daily-ledger-hero">
         <div>
           <h2 className="daily-ledger-hero-title">
-            <span>📜</span>
-            <span>DAILY PUBLISHED TRADES LEDGER &amp; VERIFIED RECORD WALL</span>
+            <span className="daily-ledger-hero-title-icon">
+              <ConsoleIcon name="ledger" size={18} />
+            </span>
+            <span>Daily Trade Ledger &amp; Verified Record Wall</span>
           </h2>
           <p className="daily-ledger-hero-sub">
-            Complete daily audit of every published setup, its realized outcome (TP1, TP2, Runner @ BE, SL), and every
-            superseded trade replaced by fresher price zones. Download full CSV/JSON ledgers or publish verified days
-            to the public &amp; client Record Wall.
+            Daily audit of every published setup, realized outcome (TP1, TP2, Runner @ BE, SL), and superseded zone.
+            Export CSV or JSON ledgers, or publish verified days to the public &amp; client Record Wall.
           </p>
         </div>
 
         <div className="daily-ledger-wall-gate">
-          <div className="daily-ledger-wall-status">
-            <span className="daily-ledger-wall-status-label">Public Record Wall Visibility</span>
-            <span className={`daily-ledger-wall-status-val ${wallEnabled ? 'is-on' : 'is-off'}`}>
-              {wallEnabled ? '🟢 ENABLED FOR USERS' : '🔴 HIDDEN FROM USERS'}
-            </span>
+          <div className="daily-ledger-wall-toggle-wrap">
+            <div className="daily-ledger-wall-status">
+              <span className="daily-ledger-wall-status-label">Public Record Wall</span>
+              <span className={`daily-ledger-wall-status-val ${wallEnabled ? 'is-on' : 'is-off'}`}>
+                <span className="dtl-status-dot" />
+                {busyAction === 'wall-toggle'
+                  ? 'Updating…'
+                  : wallEnabled
+                    ? 'Live for users'
+                    : 'Hidden'}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={wallEnabled}
+              aria-label="Toggle public Record Wall visibility"
+              className="dtl-switch"
+              onClick={handleToggleGlobalWall}
+              disabled={busyAction === 'wall-toggle'}
+            />
           </div>
-          <button
-            type="button"
-            className={`daily-ledger-btn ${wallEnabled ? 'btn-red' : 'btn-green'}`}
-            onClick={handleToggleGlobalWall}
-            disabled={busyAction === 'wall-toggle'}
-          >
-            {busyAction === 'wall-toggle'
-              ? 'Updating...'
-              : wallEnabled
-              ? 'Disable Public Wall'
-              : 'Enable Public Wall'}
-          </button>
-          <Link to={`/record-wall${activeDay ? `?day=${activeDay}` : ''}`} className="daily-ledger-btn btn-cyan">
-            🏛️ View Record Wall ↗
+
+          <span className="dtl-wall-divider" aria-hidden="true" />
+
+          <Link to={`/record-wall${activeDay ? `?day=${activeDay}` : ''}`} className="daily-ledger-btn btn-gold-subtle">
+            <span>View Record Wall</span>
+            <ConsoleIcon name="arrow-right" size={14} />
           </Link>
         </div>
       </div>
 
-      {/* Quick Day Strip */}
+      {/* Unified Day Selector Bar (Scrollable Chips + Compact Older Dates Select) */}
       {days.length > 0 && (
-        <div className="daily-ledger-day-strip" role="navigation" aria-label="Trading Days">
-          {days.slice(0, 21).map((d) => {
-            const isSel = d.tradingDay === activeDay;
-            return (
-              <button
-                key={d.tradingDay}
-                type="button"
-                className={`daily-ledger-day-chip ${isSel ? 'is-selected' : ''}`}
-                onClick={() => setSelectedDay(d.tradingDay)}
-              >
-                <div className="daily-ledger-day-chip-top">
-                  <span>{d.tradingDay}</span>
-                  {d.publicationStatus === 'published' && (
-                    <span title="Published on Record Wall" style={{ color: '#00e676' }}>
-                      ● LIVE
+        <div className="daily-ledger-day-bar">
+          <div className="daily-ledger-day-strip" role="navigation" aria-label="Recent Trading Days">
+            {days.slice(0, 21).map((d) => {
+              const isSel = d.tradingDay === activeDay;
+              return (
+                <button
+                  key={d.tradingDay}
+                  type="button"
+                  aria-pressed={isSel}
+                  className={`daily-ledger-day-chip ${isSel ? 'is-selected' : ''}`}
+                  onClick={() => setSelectedDay(d.tradingDay)}
+                >
+                  <div className="daily-ledger-day-chip-top">
+                    <span>{d.tradingDay}</span>
+                    {d.publicationStatus === 'published' && (
+                      <span title="Published on Record Wall" className="dtl-chip-live">
+                        LIVE
+                      </span>
+                    )}
+                  </div>
+                  <div className="daily-ledger-day-chip-meta">
+                    {d.totalPublished} pub · {d.supersededCount} sup ·{' '}
+                    <span className={d.totalRealizedR >= 0 ? 'dtl-chip-r-pos' : 'dtl-chip-r-neg'}>
+                      {d.totalRealizedR >= 0 ? '+' : ''}
+                      {d.totalRealizedR.toFixed(2)}R
                     </span>
-                  )}
-                </div>
-                <div className="daily-ledger-day-chip-meta">
-                  {d.totalPublished} pub · {d.supersededCount} sup ·{' '}
-                  <span style={{ color: d.totalRealizedR >= 0 ? '#00e676' : '#ff5252', fontWeight: 800 }}>
-                    {d.totalRealizedR >= 0 ? '+' : ''}
-                    {d.totalRealizedR.toFixed(2)}R
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Filter & Download Bar */}
-      <div className="daily-ledger-controls-bar">
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'flex-end' }}>
-          <div className="daily-ledger-control-group">
-            <label htmlFor="ledger-day-select" className="daily-ledger-control-label">
-              ET Trading Day
+          <div className="daily-ledger-older-wrap">
+            <label htmlFor="ledger-day-select" className="daily-ledger-older-label">
+              Older dates
             </label>
             <select
               id="ledger-day-select"
@@ -376,215 +384,236 @@ export const DailyTradeLedgerPanel: React.FC = () => {
             >
               {days.map((d) => (
                 <option key={d.tradingDay} value={d.tradingDay}>
-                  {d.tradingDay} ({d.totalPublished} trades | {d.totalRealizedR >= 0 ? '+' : ''}
+                  {d.tradingDay} ({d.totalPublished} · {d.totalRealizedR >= 0 ? '+' : ''}
                   {d.totalRealizedR.toFixed(2)}R)
-                  {d.publicationStatus === 'published' ? ' [WALL LIVE]' : ''}
+                  {d.publicationStatus === 'published' ? ' [LIVE]' : ''}
                 </option>
               ))}
             </select>
           </div>
+        </div>
+      )}
 
-          <div className="daily-ledger-control-group">
-            <span className="daily-ledger-control-label">Market</span>
-            <div className="daily-ledger-pill-row">
+      {/* Crisp 2-Row Filter & Export Toolbar */}
+      <div className="daily-ledger-controls-bar">
+        {/* Row 1: Search, Market & Style segmented controls, Exports & Refresh */}
+        <div className="daily-ledger-toolbar-row">
+          <div className="daily-ledger-toolbar-left">
+            <div className="daily-ledger-search-wrap">
+              <span className="daily-ledger-search-icon">
+                <ConsoleIcon name="search" size={14} />
+              </span>
+              <input
+                id="ledger-search-input"
+                type="search"
+                aria-label="Search instrument or trade ID"
+                className="daily-ledger-input daily-ledger-input--search"
+                placeholder="Search instrument or trade ID…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <div className="console-segmented" role="group" aria-label="Filter by market">
               {(['all', 'forex', 'futures'] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
-                  className={`daily-ledger-pill ${marketFilter === m ? 'is-active' : ''}`}
+                  className={`console-segmented-btn ${marketFilter === m ? 'is-active is-gold' : ''}`}
                   onClick={() => setMarketFilter(m)}
                 >
-                  {m.toUpperCase()}
+                  {m === 'all' ? 'All Markets' : m === 'forex' ? 'Forex' : 'Futures'}
                 </button>
               ))}
             </div>
-          </div>
 
-          <div className="daily-ledger-control-group">
-            <span className="daily-ledger-control-label">Style</span>
-            <div className="daily-ledger-pill-row">
+            <div className="console-segmented" role="group" aria-label="Filter by trading style">
               {(['all', 'intraday', 'scalp', 'swing'] as const).map((s) => (
                 <button
                   key={s}
                   type="button"
-                  className={`daily-ledger-pill ${styleFilter === s ? 'is-active' : ''}`}
+                  className={`console-segmented-btn ${styleFilter === s ? 'is-active is-vault' : ''}`}
                   onClick={() => setStyleFilter(s)}
                 >
-                  {s.toUpperCase()}
+                  {s === 'all' ? 'All Styles' : s.charAt(0).toUpperCase() + s.slice(1)}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="daily-ledger-control-group">
-            <span className="daily-ledger-control-label">Outcome / Status</span>
-            <div className="daily-ledger-pill-row">
-              {(
-                [
-                  ['all', 'ALL'],
-                  ['won', 'WON'],
-                  ['lost', 'LOST'],
-                  ['breakeven', 'BE'],
-                  ['superseded', 'SUPERSEDED'],
-                  ['invalidated', 'INVALIDATED'],
-                  ['live', 'LIVE'],
-                  ['pending', 'PENDING'],
-                ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  className={`daily-ledger-pill ${statusFilter === val ? 'is-active' : ''}`}
-                  onClick={() => setStatusFilter(val)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="daily-ledger-control-group">
-            <label htmlFor="ledger-search-input" className="daily-ledger-control-label">
-              Search Instrument / Trade ID
-            </label>
-            <input
-              id="ledger-search-input"
-              type="search"
-              className="daily-ledger-input"
-              placeholder="e.g. EUR/USD or #GBPUSD"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+          <div className="daily-ledger-toolbar-right">
+            <button
+              type="button"
+              className="daily-ledger-btn btn-ghost"
+              onClick={() => {
+                fetchDaysIndex();
+                fetchDailyLedger();
+              }}
+            >
+              <ConsoleIcon name="refresh" size={13} />
+              Refresh
+            </button>
+            <a href={buildExportUrl('csv')} download className="daily-ledger-btn btn-gold-subtle">
+              CSV
+            </a>
+            <a href={buildExportUrl('json')} download className="daily-ledger-btn btn-vault">
+              JSON
+            </a>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button type="button" className="daily-ledger-btn" onClick={() => { fetchDaysIndex(); fetchDailyLedger(); }}>
-            🔄 Refresh
-          </button>
-          <a href={buildExportUrl('csv')} download className="daily-ledger-btn btn-gold">
-            📥 Download CSV
-          </a>
-          <a href={buildExportUrl('json')} download className="daily-ledger-btn btn-cyan">
-            📦 Download JSON
-          </a>
+        {/* Row 2: Outcome / Status Pills */}
+        <div className="daily-ledger-status-row">
+          <span className="daily-ledger-row-label">Outcome</span>
+          <div className="daily-ledger-pill-row" role="group" aria-label="Filter by outcome or status">
+            {(
+              [
+                ['all', 'All'],
+                ['won', 'Won'],
+                ['lost', 'Lost'],
+                ['breakeven', 'BE'],
+                ['superseded', 'Superseded'],
+                ['invalidated', 'Invalidated'],
+                ['live', 'Live'],
+                ['pending', 'Pending'],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={statusFilter === val}
+                className={`daily-ledger-pill ${statusFilter === val ? 'is-active' : ''}`}
+                onClick={() => setStatusFilter(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* KPI Summary Strip */}
+      {/* 4-Card Primary KPI Row + Inline Status Ledger Strip */}
       {summary && (
-        <div className="daily-ledger-kpi-grid">
-          <div className="daily-ledger-kpi-card">
-            <span className="daily-ledger-kpi-label">Total Published</span>
-            <span className="daily-ledger-kpi-val">{summary.totalPublished}</span>
-            <span className="daily-ledger-kpi-sub">
-              Intraday {summary.byStyle.INTRADAY.total} · Scalp {summary.byStyle.SCALP.total} · Swing{' '}
-              {summary.byStyle.SWING.total}
-            </span>
+        <div className="daily-ledger-kpi-section">
+          <div className="daily-ledger-kpi-grid">
+            <div className="daily-ledger-kpi-card">
+              <span className="daily-ledger-kpi-label">Total Published</span>
+              <span className="daily-ledger-kpi-val">{summary.totalPublished}</span>
+              <span className="daily-ledger-kpi-sub">
+                Intraday {summary.byStyle.INTRADAY.total} · Scalp {summary.byStyle.SCALP.total} · Swing{' '}
+                {summary.byStyle.SWING.total}
+              </span>
+            </div>
+
+            <div className="daily-ledger-kpi-card">
+              <span className="daily-ledger-kpi-label">Resolved Outcomes</span>
+              <span className="daily-ledger-kpi-val is-vault">{summary.resolvedTrades}</span>
+              <span className="daily-ledger-kpi-sub">
+                {summary.wins}W · {summary.losses}L · {summary.breakevens}BE
+              </span>
+            </div>
+
+            <div className="daily-ledger-kpi-card">
+              <span className="daily-ledger-kpi-label">Win Rate (Excl. BE)</span>
+              <span
+                className={`daily-ledger-kpi-val ${summary.winRate >= 55 ? 'is-emerald' : 'is-amber'}`}
+              >
+                {summary.winRate.toFixed(1)}%
+              </span>
+              <span className="daily-ledger-kpi-sub">
+                PF: {summary.profitFactor === null ? '∞' : summary.profitFactor.toFixed(2)}
+              </span>
+            </div>
+
+            <div className="daily-ledger-kpi-card">
+              <span className="daily-ledger-kpi-label">Net Realized R (80/20)</span>
+              <span
+                className={`daily-ledger-kpi-val ${summary.totalRealizedR >= 0 ? 'is-emerald' : 'is-rose'}`}
+              >
+                {summary.totalRealizedR >= 0 ? '+' : ''}
+                {summary.totalRealizedR.toFixed(2)}R
+              </span>
+              <span className="daily-ledger-kpi-sub">
+                Avg {summary.avgRealizedR >= 0 ? '+' : ''}
+                {summary.avgRealizedR.toFixed(2)}R / resolved
+              </span>
+            </div>
           </div>
 
-          <div className="daily-ledger-kpi-card">
-            <span className="daily-ledger-kpi-label">Resolved Outcomes</span>
-            <span className="daily-ledger-kpi-val" style={{ color: '#00e5ff' }}>
-              {summary.resolvedTrades}
-            </span>
-            <span className="daily-ledger-kpi-sub">
-              {summary.wins}W · {summary.losses}L · {summary.breakevens}BE
-            </span>
-          </div>
+          <div className="daily-ledger-status-strip" aria-label="Secondary Trade Status Counts">
+            <div className="dtl-strip-item">
+              <div className="dtl-strip-left">
+                <span className="dtl-strip-dot is-superseded" />
+                <span className="dtl-strip-label">Superseded</span>
+              </div>
+              <span className="dtl-strip-count">{summary.supersededCount}</span>
+            </div>
 
-          <div className="daily-ledger-kpi-card">
-            <span className="daily-ledger-kpi-label">Win Rate (Excl. BE)</span>
-            <span
-              className="daily-ledger-kpi-val"
-              style={{ color: summary.winRate >= 55 ? '#00e676' : '#ffd54f' }}
-            >
-              {summary.winRate.toFixed(1)}%
-            </span>
-            <span className="daily-ledger-kpi-sub">
-              PF: {summary.profitFactor === null ? '∞' : summary.profitFactor.toFixed(2)}
-            </span>
-          </div>
+            <div className="dtl-strip-item">
+              <div className="dtl-strip-left">
+                <span className="dtl-strip-dot is-invalidated" />
+                <span className="dtl-strip-label">Invalidated</span>
+              </div>
+              <span className="dtl-strip-count">{summary.invalidatedCount}</span>
+            </div>
 
-          <div className="daily-ledger-kpi-card">
-            <span className="daily-ledger-kpi-label">Net Realized R (80/20)</span>
-            <span
-              className="daily-ledger-kpi-val"
-              style={{ color: summary.totalRealizedR >= 0 ? '#00e676' : '#ff5252' }}
-            >
-              {summary.totalRealizedR >= 0 ? '+' : ''}
-              {summary.totalRealizedR.toFixed(2)}R
-            </span>
-            <span className="daily-ledger-kpi-sub">
-              Avg {summary.avgRealizedR >= 0 ? '+' : ''}
-              {summary.avgRealizedR.toFixed(2)}R / resolved
-            </span>
-          </div>
+            <div className="dtl-strip-item">
+              <div className="dtl-strip-left">
+                <span className="dtl-strip-dot is-live" />
+                <span className="dtl-strip-label">Live</span>
+              </div>
+              <span className="dtl-strip-count">{summary.liveCount}</span>
+            </div>
 
-          <div className="daily-ledger-kpi-card" style={{ borderColor: 'rgba(255, 171, 0, 0.35)' }}>
-            <span className="daily-ledger-kpi-label" style={{ color: '#ffab00' }}>
-              Superseded Trades
-            </span>
-            <span className="daily-ledger-kpi-val" style={{ color: '#ffab00' }}>
-              {summary.supersededCount}
-            </span>
-            <span className="daily-ledger-kpi-sub">Replaced by fresher SnD zone</span>
-          </div>
-
-          <div className="daily-ledger-kpi-card">
-            <span className="daily-ledger-kpi-label">Pre-Entry Invalidated</span>
-            <span className="daily-ledger-kpi-val" style={{ color: '#94a3b8' }}>
-              {summary.invalidatedCount}
-            </span>
-            <span className="daily-ledger-kpi-sub">Unfilled TP1 / SL / Expired</span>
-          </div>
-
-          <div className="daily-ledger-kpi-card">
-            <span className="daily-ledger-kpi-label">Live &amp; Pending</span>
-            <span className="daily-ledger-kpi-val" style={{ color: '#ce93d8' }}>
-              {summary.liveCount} / {summary.pendingCount}
-            </span>
-            <span className="daily-ledger-kpi-sub">Active in market / Awaiting fill</span>
+            <div className="dtl-strip-item">
+              <div className="dtl-strip-left">
+                <span className="dtl-strip-dot is-pending" />
+                <span className="dtl-strip-label">Pending</span>
+              </div>
+              <span className="dtl-strip-count">{summary.pendingCount}</span>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Record Wall Day Publication Controls */}
+      {/* Sleek & Compact Record Wall Publication Card */}
       <div className="daily-ledger-publish-card">
         <div className="daily-ledger-publish-top">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <h3 style={{ margin: 0, fontSize: '0.95rem', color: '#ffab00' }}>
-                🏛️ RECORD WALL PUBLICATION — {activeDay}
+            <div className="daily-ledger-publish-head">
+              <h3 className="daily-ledger-publish-title">
+                <ConsoleIcon name="audit" size={15} />
+                <span>Record Wall Publication</span>
+                {activeDay && <span className="dtl-tabular">— {activeDay}</span>}
               </h3>
               <span
                 className={`ledger-status-badge ${
                   isDayPublished ? 'status-won' : 'status-invalidated'
                 }`}
               >
-                {isDayPublished ? '● PUBLISHED ON RECORD WALL' : '○ NOT PUBLISHED'}
+                {isDayPublished ? 'Published' : 'Not Published'}
               </span>
             </div>
             {publication?.publishedAt && (
-              <div style={{ fontSize: '0.72rem', color: '#94a3b8', marginTop: '4px' }}>
+              <div className="daily-ledger-publish-meta">
                 Last published {new Date(publication.publishedAt).toUTCString()} by{' '}
                 {publication.publishedBy || 'super_admin'}
               </div>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <div className="daily-ledger-publish-actions">
             <button
               type="button"
-              className="daily-ledger-btn btn-green"
+              className="daily-ledger-btn btn-gold"
               onClick={handlePublishDay}
               disabled={busyAction === 'publish' || !activeDay}
             >
               {busyAction === 'publish'
-                ? '⏳ Publishing...'
+                ? 'Publishing…'
                 : isDayPublished
-                ? '🔄 Update Record Wall Snapshot'
-                : '🚀 Publish Day to Record Wall'}
+                  ? 'Update Snapshot'
+                  : 'Publish Day'}
             </button>
             {isDayPublished && (
               <button
@@ -593,7 +622,7 @@ export const DailyTradeLedgerPanel: React.FC = () => {
                 onClick={handleUnpublishDay}
                 disabled={busyAction === 'unpublish'}
               >
-                {busyAction === 'unpublish' ? '⏳ Removing...' : '🚫 Unpublish Day'}
+                {busyAction === 'unpublish' ? 'Removing…' : 'Unpublish'}
               </button>
             )}
           </div>
@@ -602,7 +631,7 @@ export const DailyTradeLedgerPanel: React.FC = () => {
         <div className="daily-ledger-publish-inputs">
           <div className="daily-ledger-control-group">
             <label htmlFor="wall-pub-title" className="daily-ledger-control-label">
-              Record Wall Day Headline
+              Record Wall Headline
             </label>
             <input
               id="wall-pub-title"
@@ -616,7 +645,7 @@ export const DailyTradeLedgerPanel: React.FC = () => {
 
           <div className="daily-ledger-control-group">
             <label htmlFor="wall-pub-notes" className="daily-ledger-control-label">
-              Super Admin Commentary / Desk Notes (Shown on Record Wall)
+              Desk Commentary / Notes
             </label>
             <input
               id="wall-pub-notes"
@@ -624,23 +653,15 @@ export const DailyTradeLedgerPanel: React.FC = () => {
               className="daily-ledger-input"
               value={publishNotes}
               onChange={(e) => setPublishNotes(e.target.value)}
-              placeholder="Optional session summary or execution notes for traders..."
+              placeholder="Optional session summary or execution notes for traders…"
             />
           </div>
         </div>
 
         {feedbackMsg && (
           <div
-            style={{
-              fontSize: '0.78rem',
-              padding: '8px 12px',
-              borderRadius: '6px',
-              background: feedbackMsg.startsWith('Error')
-                ? 'rgba(255, 82, 82, 0.14)'
-                : 'rgba(0, 230, 118, 0.14)',
-              color: feedbackMsg.startsWith('Error') ? '#ff5252' : '#00e676',
-              border: '1px solid currentColor',
-            }}
+            role="status"
+            className={`daily-ledger-feedback ${feedbackMsg.startsWith('Error') ? 'is-err' : 'is-ok'}`}
           >
             {feedbackMsg}
           </div>
@@ -656,7 +677,9 @@ export const DailyTradeLedgerPanel: React.FC = () => {
       >
         <table className="daily-ledger-table">
           <caption id="daily-ledger-caption">
-            Published Trades, Outcomes &amp; Superseded Signals for {activeDay} ({sortedTrades.length}{' '}
+            Published Trades, Outcomes &amp; Superseded Signals for{' '}
+            <span className="dtl-tabular">{activeDay}</span> (
+            <span className="dtl-tabular">{sortedTrades.length}</span>{' '}
             {sortedTrades.length === 1 ? 'record' : 'records'})
           </caption>
           <thead>
@@ -777,116 +800,105 @@ export const DailyTradeLedgerPanel: React.FC = () => {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={9} style={{ textAlign: 'center', padding: '28px', color: '#94a3b8' }}>
-                  ⏳ Loading daily trade ledger...
+                <td colSpan={9} className="dtl-empty-cell">
+                  Loading daily trade ledger…
                 </td>
               </tr>
             ) : sortedTrades.length === 0 ? (
               <tr>
-                <td colSpan={9} style={{ textAlign: 'center', padding: '28px', color: '#94a3b8' }}>
+                <td colSpan={9} className="dtl-empty-cell">
                   No published trades match the selected filters for {activeDay}.
                 </td>
               </tr>
             ) : (
-              sortedTrades.map((t) => (
-                <tr key={`${t.sourceTable}-${t.id}`} className={t.superseded ? 'row-superseded' : ''}>
-                  <th scope="row">
-                    <div>{t.tradeId}</div>
-                    <div style={{ fontSize: '0.65rem', color: '#64748b', fontWeight: 500 }}>
-                      {t.killzoneOrigin || t.market.toUpperCase()}
-                    </div>
-                  </th>
-                  <td>
-                    <div style={{ fontWeight: 800, color: '#f8fafc' }}>{t.instrument}</div>
-                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                      {t.tradingStyle} · {t.strategyName}
-                    </div>
-                  </td>
-                  <td>
-                    <span
-                      style={{
-                        fontWeight: 800,
-                        color: t.bias === 'long' ? '#00e676' : '#ff5252',
-                      }}
-                    >
-                      {t.bias === 'long' ? '▲ LONG' : '▼ SHORT'}
-                    </span>
-                    {t.zoneTimeframe && (
-                      <span style={{ marginLeft: '6px', color: '#94a3b8', fontSize: '0.72rem' }}>
-                        {t.zoneTimeframe}
+              sortedTrades.map((t) => {
+                const rTone =
+                  t.realizedR === null
+                    ? 'is-null'
+                    : t.realizedR > 0
+                      ? 'is-pos'
+                      : t.realizedR < 0
+                        ? 'is-neg'
+                        : 'is-be';
+                return (
+                  <tr key={`${t.sourceTable}-${t.id}`} className={t.superseded ? 'row-superseded' : ''}>
+                    <th scope="row">
+                      <div>{t.tradeId}</div>
+                      <div className="dtl-id-sub">
+                        {t.killzoneOrigin || t.market.toUpperCase()}
+                      </div>
+                    </th>
+                    <td>
+                      <div className="dtl-instrument">{t.instrument}</div>
+                      <div className="dtl-sub">
+                        {t.tradingStyle} · {t.strategyName}
+                      </div>
+                    </td>
+                    <td>
+                      <span className={t.bias === 'long' ? 'dtl-bias-long' : 'dtl-bias-short'}>
+                        {t.bias === 'long' ? '▲ LONG' : '▼ SHORT'}
                       </span>
-                    )}
-                    {t.nested5mUpgrade && <span className="ledger-upgrade-pill">5M WICK</span>}
-                  </td>
-                  <td className="num" data-value={t.entryZoneMid}>
-                    <div style={{ color: '#e2e8f0', fontWeight: 700 }}>
-                      E: {t.entryPrice ?? t.entryZoneMid}
-                    </div>
-                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                      SL: <span style={{ color: '#ff5252' }}>{t.stop}</span> · TP1:{' '}
-                      <span style={{ color: '#00e676' }}>{t.tp1}</span>
-                      {t.tp2 !== null ? ` · TP2: ${t.tp2}` : ''}
-                    </div>
-                  </td>
-                  <td>
-                    <span className={`ledger-status-badge status-${t.statusCategory}`}>
-                      {t.statusCategory.toUpperCase()}
-                    </span>
-                  </td>
-                  <td>
-                    <div style={{ fontWeight: 700, color: '#e2e8f0' }}>{t.outcomeLabel}</div>
-                    {t.superseded && (
-                      <div style={{ fontSize: '0.68rem', color: '#ffab00' }}>
-                        {t.supersededByTradeId
-                          ? `Replaced by ${t.supersededByTradeId}`
-                          : t.invalidationDetail || 'Replaced by newer institutional zone'}
+                      {t.zoneTimeframe && (
+                        <span className="dtl-tf-label">{t.zoneTimeframe}</span>
+                      )}
+                      {t.nested5mUpgrade && <span className="ledger-upgrade-pill">5M WICK</span>}
+                    </td>
+                    <td className="num" data-value={t.entryZoneMid}>
+                      <div className="dtl-price-main">
+                        E: {t.entryPrice ?? t.entryZoneMid}
                       </div>
-                    )}
-                    {!t.superseded && t.invalidationReason && (
-                      <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
-                        Reason: {t.invalidationReason.replace(/_/g, ' ')}
+                      <div className="dtl-price-sub">
+                        SL: <span className="dtl-price-sl">{t.stop}</span> · TP1:{' '}
+                        <span className="dtl-price-tp">{t.tp1}</span>
+                        {t.tp2 !== null ? ` · TP2: ${t.tp2}` : ''}
                       </div>
-                    )}
-                  </td>
-                  <td
-                    className="num"
-                    data-value={t.realizedR ?? -999}
-                    style={{
-                      fontWeight: 900,
-                      color:
-                        t.realizedR === null
-                          ? '#64748b'
-                          : t.realizedR > 0
-                          ? '#00e676'
-                          : t.realizedR < 0
-                          ? '#ff5252'
-                          : '#29b6f6',
-                    }}
-                  >
-                    {t.realizedR !== null
-                      ? `${t.realizedR >= 0 ? '+' : ''}${t.realizedR.toFixed(2)}R`
-                      : '—'}
-                  </td>
-                  <td className="num" data-value={t.convictionScore ?? -1}>
-                    {t.convictionScore !== null ? `${Math.round(t.convictionScore)}%` : '—'}
-                  </td>
-                  <td data-value={Date.parse(t.createdAt) || 0}>
-                    <div style={{ fontSize: '0.7rem', color: '#cbd5e1' }}>
-                      Pub: {t.createdAt.slice(11, 16)} UTC
-                    </div>
-                    {t.filledAt && (
-                      <div style={{ fontSize: '0.66rem', color: '#00e5ff' }}>
-                        Fill: {t.filledAt.slice(11, 16)} UTC
+                    </td>
+                    <td>
+                      <span className={`ledger-status-badge status-${t.statusCategory}`}>
+                        {t.statusCategory.toUpperCase()}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="dtl-outcome-main">{t.outcomeLabel}</div>
+                      {t.superseded && (
+                        <div className="dtl-outcome-superseded">
+                          {t.supersededByTradeId
+                            ? `Replaced by ${t.supersededByTradeId}`
+                            : t.invalidationDetail || 'Replaced by newer institutional zone'}
+                        </div>
+                      )}
+                      {!t.superseded && t.invalidationReason && (
+                        <div className="dtl-sub">
+                          Reason: {t.invalidationReason.replace(/_/g, ' ')}
+                        </div>
+                      )}
+                    </td>
+                    <td className={`num dtl-r-cell ${rTone}`} data-value={t.realizedR ?? -999}>
+                      {t.realizedR !== null
+                        ? `${t.realizedR >= 0 ? '+' : ''}${t.realizedR.toFixed(2)}R`
+                        : '—'}
+                    </td>
+                    <td className="num" data-value={t.convictionScore ?? -1}>
+                      {t.convictionScore !== null ? `${Math.round(t.convictionScore)}%` : '—'}
+                    </td>
+                    <td data-value={Date.parse(t.createdAt) || 0}>
+                      <div className="dtl-time-pub">
+                        Pub: {t.createdAt.slice(11, 16)} UTC
                       </div>
-                    )}
-                    {t.resolvedAt && (
-                      <div style={{ fontSize: '0.66rem', color: '#94a3b8' }}>
-                        Exit: {t.resolvedAt.slice(11, 16)} UTC
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))
+                      {t.filledAt && (
+                        <div className="dtl-time-fill">
+                          Fill: {t.filledAt.slice(11, 16)} UTC
+                        </div>
+                      )}
+                      {t.resolvedAt && (
+                        <div className="dtl-time-exit">
+                          Exit: {t.resolvedAt.slice(11, 16)} UTC
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

@@ -1,0 +1,1596 @@
+/* ==========================================================================
+   Elite Fractal — Classified Intel Dashboard Stylesheet
+   Inherits Obsidian Royal tokens from AdminDesignSystem.css
+   Market Color Standard: Forex = Vault Violet (#b388ff), Futures = Champagne Gold (#d4af37)
+   ========================================================================== */
+
+.ef-dashboard {
+  font-family: var(--font-body, 'Barlow', system-ui, sans-serif);
+  color: var(--console-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Market semantic tokens (consistent across cards, runners, calendar, analytics, tables) */
+.ef-dashboard {
+  --ef-forex: var(--vault-purple, #b388ff);
+  --ef-forex-text: #d8c2ff;
+  --ef-forex-bg: rgba(179, 136, 255, 0.12);
+  --ef-forex-border: rgba(179, 136, 255, 0.38);
+
+  --ef-futures: var(--admin-gold, #d4af37);
+  --ef-futures-text: #f4dc85;
+  --ef-futures-bg: rgba(212, 175, 55, 0.12);
+  --ef-futures-border: rgba(212, 175, 55, 0.38);
+
+  --ef-runner-text: #fcd34d;
+  --ef-runner-bg: rgba(245, 158, 11, 0.1);
+  --ef-runner-border: rgba(245, 158, 11, 0.38);
+}
+
+.ef-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.ef-mono {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Header Surface
+   ========================================================================== */
+
+.ef-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 18px 20px;
+}
+
+.ef-header-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.ef-header-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ef-header-emblem {
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: 10px;
+  background: var(--vault-purple-soft);
+  border: 1px solid var(--vault-purple-border);
+  color: var(--vault-purple);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ef-header-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--console-text-primary);
+}
+
+.ef-header-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--console-text-secondary);
+}
+
+.ef-header-quarantine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--console-text-muted);
+  line-height: 1.4;
+}
+
+.ef-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ef-market-select {
+  inline-size: auto;
+  min-inline-size: 132px;
+  padding: 7px 10px;
+  font-size: 0.8rem;
+}
+
+.ef-autoscan-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  padding-inline-start: 6px;
+}
+
+.ef-autoscan-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+}
+
+.ef-autoscan-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--console-text-secondary);
+  white-space: nowrap;
+}
+
+.ef-autoscan-label.is-on {
+  color: var(--op-green-bright);
+}
+
+.ef-sync-time {
+  font-size: 0.7rem;
+  color: var(--console-text-muted);
+}
+
+/* ==========================================================================
+   1-Row Executive KPI Ribbon
+   ========================================================================== */
+
+.ef-kpi-ribbon {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(110px, 1fr)) minmax(220px, 1.8fr);
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.ef-kpi-cell {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  border-inline-end: 1px solid var(--console-border);
+  min-inline-size: 0;
+}
+
+.ef-kpi-cell:last-child {
+  border-inline-end: none;
+}
+
+.ef-kpi-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--console-text-muted);
+}
+
+.ef-kpi-value {
+  font-size: 1.24rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--console-text-primary);
+}
+
+.ef-kpi-value.is-positive {
+  color: var(--op-green-bright);
+}
+
+.ef-kpi-value.is-negative {
+  color: var(--op-red-soft);
+}
+
+.ef-kpi-value.is-gold {
+  color: var(--ef-futures-text);
+}
+
+.ef-kpi-value.is-vault {
+  color: var(--ef-forex-text);
+}
+
+.ef-kpi-sub {
+  font-size: 0.72rem;
+  color: var(--console-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ef-kpi-scope-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ef-kpi-scope-date {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--console-text-primary);
+}
+
+/* ==========================================================================
+   Section Tabs Bar
+   ========================================================================== */
+
+.ef-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ef-tabs-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ef-tab-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--console-text-muted);
+  font-family: var(--font-body, 'Barlow', system-ui, sans-serif);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ef-tab-btn:hover {
+  color: var(--console-text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ef-tab-btn[aria-selected='true'] {
+  background: var(--vault-purple-soft);
+  border-color: var(--vault-purple-border);
+  color: var(--console-text-primary);
+}
+
+.ef-tab-btn[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 12px;
+  inset-block-end: 0;
+  border-block-end: 2px solid var(--vault-purple);
+}
+
+.ef-tab-btn.is-runner-tab[aria-selected='true'] {
+  background: var(--ef-runner-bg);
+  border-color: var(--ef-runner-border);
+  color: var(--ef-runner-text);
+}
+
+.ef-tab-btn.is-runner-tab[aria-selected='true']::after {
+  border-block-end-color: var(--op-amber);
+}
+
+.ef-tab-count {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--console-text-secondary);
+}
+
+.ef-tab-btn[aria-selected='true'] .ef-tab-count {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--console-text-primary);
+}
+
+/* ==========================================================================
+   Market Badges & Group Headers
+   ========================================================================== */
+
+.ef-market-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ef-market-pill.is-forex {
+  background: var(--ef-forex-bg);
+  border: 1px solid var(--ef-forex-border);
+  color: var(--ef-forex-text);
+}
+
+.ef-market-pill.is-futures {
+  background: var(--ef-futures-bg);
+  border: 1px solid var(--ef-futures-border);
+  color: var(--ef-futures-text);
+}
+
+.ef-market-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ef-market-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-end: 8px;
+  border-block-end: 1px solid var(--console-border);
+}
+
+.ef-market-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ef-market-group-title.is-forex {
+  color: var(--ef-forex-text);
+}
+
+.ef-market-group-title.is-futures {
+  color: var(--ef-futures-text);
+}
+
+.ef-market-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.ef-market-dot.is-forex {
+  background: var(--ef-forex);
+}
+
+.ef-market-dot.is-futures {
+  background: var(--ef-futures);
+}
+
+/* ==========================================================================
+   Signal Cards (Live & Runner)
+   ========================================================================== */
+
+.ef-signals-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ef-signals-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(490px, 1fr));
+  gap: 14px;
+}
+
+.ef-signal-card {
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.ef-signal-card:hover {
+  border-color: var(--console-border-strong);
+  background: #140c24;
+}
+
+.ef-signal-card.is-runner {
+  border-color: var(--ef-runner-border);
+}
+
+.ef-signal-card.is-runner:hover {
+  border-color: rgba(245, 158, 11, 0.58);
+}
+
+/* Card Row 1: Header */
+.ef-card-row-1 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ef-card-identity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.ef-instrument-name {
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: var(--console-text-primary);
+  letter-spacing: 0.02em;
+}
+
+.ef-bias-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ef-bias-pill.is-long {
+  background: var(--op-green-bg);
+  border: 1px solid var(--op-green-border);
+  color: var(--op-green-bright);
+}
+
+.ef-bias-pill.is-short {
+  background: var(--op-red-bg);
+  border: 1px solid var(--op-red-border);
+  color: var(--op-red-soft);
+}
+
+.ef-trade-id {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--console-input-bg);
+  border: 1px solid var(--console-border);
+  color: var(--console-text-secondary);
+}
+
+.ef-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ef-conviction-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+}
+
+.ef-conviction-val {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--console-text-primary);
+}
+
+.ef-conviction-val.is-forex {
+  color: var(--ef-forex-text);
+}
+
+.ef-conviction-val.is-futures {
+  color: var(--ef-futures-text);
+}
+
+.ef-conviction-lbl {
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--console-text-muted);
+}
+
+.ef-dismiss-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--console-text-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ef-dismiss-btn:hover:not(:disabled) {
+  background: var(--op-red-bg);
+  border-color: var(--op-red-border);
+  color: #fca5a5;
+}
+
+.ef-dismiss-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Card Row 2: 5-Column Price Bar + Inline RR Pill */
+.ef-card-row-2 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ef-price-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--console-border);
+  border: 1px solid var(--console-border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.ef-price-cell {
+  background: var(--console-surface-2);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.ef-price-label {
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--console-text-muted);
+}
+
+.ef-price-val {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--console-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ef-price-val.is-stop {
+  color: var(--op-red-soft);
+}
+
+.ef-price-val.is-tp {
+  color: var(--op-green-bright);
+}
+
+.ef-price-val.is-live {
+  color: #7dd3fc;
+}
+
+.ef-price-sub {
+  font-size: 0.65rem;
+  color: var(--console-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inline Live RR Bar */
+.ef-rr-inline {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+}
+
+.ef-rr-inline.is-positive {
+  border-color: var(--op-green-border);
+  background: rgba(16, 185, 129, 0.07);
+}
+
+.ef-rr-inline.is-negative {
+  border-color: var(--op-red-border);
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.ef-rr-inline.is-runner {
+  border-color: var(--ef-runner-border);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.ef-rr-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.ef-rr-detail {
+  font-size: 0.74rem;
+  color: var(--console-text-secondary);
+}
+
+.ef-rr-right {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ef-rr-figure {
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.ef-rr-figure.is-positive {
+  color: var(--op-green-bright);
+}
+
+.ef-rr-figure.is-negative {
+  color: var(--op-red-soft);
+}
+
+.ef-rr-figure.is-runner {
+  color: var(--ef-runner-text);
+}
+
+.ef-rr-meta-chip {
+  font-size: 0.72rem;
+  color: var(--console-text-secondary);
+}
+
+.ef-rr-meta-chip strong {
+  color: var(--console-text-primary);
+}
+
+/* Card Row 3: Compact 4TF Verification Stepper & Session Metadata */
+.ef-card-row-3 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--console-border);
+}
+
+.ef-stepper-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ef-stepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ef-stepper-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--console-text-muted);
+  margin-inline-end: 2px;
+}
+
+.ef-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--op-green-bg);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  color: var(--op-green-bright);
+  font-size: 0.69rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ef-step-sep {
+  color: var(--console-text-muted);
+  font-size: 0.72rem;
+}
+
+.ef-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.73rem;
+  color: var(--console-text-muted);
+}
+
+.ef-session-times {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ef-session-times strong {
+  color: var(--console-text-secondary);
+  font-weight: 600;
+}
+
+.ef-session-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ef-session-badge {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--console-border);
+  background: var(--console-surface-2);
+  color: var(--console-text-secondary);
+}
+
+.ef-session-badge.is-asia {
+  background: var(--op-amber-bg);
+  border-color: var(--op-amber-border);
+  color: var(--op-amber-soft);
+}
+
+.ef-session-badge.is-london {
+  background: var(--op-cyan-bg);
+  border-color: var(--op-cyan-border);
+  color: #7dd3fc;
+}
+
+.ef-session-badge.is-ny-am {
+  background: var(--op-green-bg);
+  border-color: var(--op-green-border);
+  color: var(--op-green-bright);
+}
+
+.ef-session-badge.is-ny-pm {
+  background: var(--vault-purple-soft);
+  border-color: var(--vault-purple-border);
+  color: #d8c2ff;
+}
+
+.ef-rationale {
+  font-size: 0.75rem;
+  color: var(--console-text-muted);
+  line-height: 1.48;
+}
+
+/* ==========================================================================
+   Empty & Loading States
+   ========================================================================== */
+
+.ef-empty-state {
+  text-align: center;
+  padding: 48px 24px;
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.ef-empty-icon {
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 10px;
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+  color: var(--console-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-block-end: 4px;
+}
+
+.ef-empty-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--console-text-primary);
+}
+
+.ef-empty-desc {
+  font-size: 0.8rem;
+  color: var(--console-text-muted);
+  max-inline-size: 46ch;
+  line-height: 1.45;
+}
+
+/* ==========================================================================
+   Runners Banner
+   ========================================================================== */
+
+.ef-info-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 12px;
+}
+
+.ef-info-banner.is-runner {
+  border-color: var(--ef-runner-border);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.07) 0%, var(--console-surface-1) 100%);
+}
+
+.ef-info-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.ef-info-banner-icon {
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 8px;
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+  color: var(--vault-purple);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ef-info-banner.is-runner .ef-info-banner-icon {
+  background: var(--ef-runner-bg);
+  border-color: var(--ef-runner-border);
+  color: var(--ef-runner-text);
+}
+
+.ef-info-banner-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--console-text-primary);
+}
+
+.ef-info-banner.is-runner .ef-info-banner-title {
+  color: var(--ef-runner-text);
+}
+
+.ef-info-banner-desc {
+  font-size: 0.78rem;
+  color: var(--console-text-muted);
+  margin-block-start: 2px;
+  line-height: 1.4;
+}
+
+/* ==========================================================================
+   Telemetry Tab: Pipeline & Cards
+   ========================================================================== */
+
+.ef-telemetry-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ef-pipeline-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ef-pipeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ef-pipeline-grid {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ef-phase-card {
+  flex: 1 1 150px;
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ef-phase-card.is-active.is-scanning {
+  border-color: rgba(152, 142, 181, 0.4);
+}
+
+.ef-phase-card.is-active.is-candidate {
+  background: var(--op-amber-bg);
+  border-color: var(--op-amber-border);
+}
+
+.ef-phase-card.is-active.is-validated {
+  background: var(--vault-purple-soft);
+  border-color: var(--vault-purple-border);
+}
+
+.ef-phase-card.is-active.is-entry-ready {
+  background: var(--op-green-bg);
+  border-color: var(--op-green-border);
+}
+
+.ef-phase-card.is-rejected {
+  background: var(--op-red-bg);
+  border-color: var(--op-red-border);
+}
+
+.ef-phase-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ef-phase-step {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--console-text-muted);
+}
+
+.ef-phase-count {
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--console-text-muted);
+}
+
+.ef-phase-card.is-active .ef-phase-count {
+  color: var(--console-text-primary);
+}
+
+.ef-phase-card.is-active.is-candidate .ef-phase-count {
+  color: var(--op-amber-soft);
+}
+
+.ef-phase-card.is-active.is-validated .ef-phase-count {
+  color: var(--ef-forex-text);
+}
+
+.ef-phase-card.is-active.is-entry-ready .ef-phase-count {
+  color: var(--op-green-bright);
+}
+
+.ef-phase-card.is-rejected .ef-phase-count {
+  color: var(--op-red-soft);
+}
+
+.ef-phase-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--console-text-secondary);
+}
+
+.ef-pipeline-arrow {
+  display: inline-flex;
+  align-items: center;
+  color: var(--console-text-muted);
+  padding-inline: 2px;
+}
+
+.ef-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--console-text-secondary);
+  margin-block-end: 10px;
+}
+
+.ef-section-heading.is-hot {
+  color: var(--op-green-bright);
+}
+
+.ef-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 10px;
+}
+
+.ef-telemetry-card {
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.ef-telemetry-card:hover {
+  background: var(--console-surface-2);
+  border-color: var(--vault-purple-border);
+}
+
+.ef-telemetry-card:focus-within {
+  border-color: var(--vault-purple);
+}
+
+.ef-telemetry-card.is-hot {
+  border-color: var(--op-green-border);
+  background: #130f22;
+}
+
+.ef-telemetry-card.is-hot.is-validated {
+  border-color: var(--vault-purple-border);
+}
+
+.ef-telemetry-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.ef-telemetry-symbol {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--console-text-primary);
+}
+
+.ef-telemetry-state {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--console-text-secondary);
+}
+
+.ef-telemetry-state.is-entry-ready {
+  color: var(--op-green-bright);
+}
+
+.ef-telemetry-state.is-validated {
+  color: var(--ef-forex-text);
+}
+
+.ef-telemetry-state.is-candidate {
+  color: var(--op-amber-soft);
+}
+
+.ef-telemetry-state.is-rejected {
+  color: var(--op-red-soft);
+}
+
+.ef-telemetry-meta {
+  font-size: 0.72rem;
+  color: var(--console-text-muted);
+}
+
+.ef-telemetry-meta strong {
+  color: var(--console-text-secondary);
+}
+
+.ef-telemetry-levels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--console-input-bg);
+  border: 1px solid var(--console-border);
+  border-radius: 7px;
+  text-align: center;
+}
+
+.ef-telemetry-lvl-k {
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--console-text-muted);
+}
+
+.ef-telemetry-lvl-v {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--console-text-primary);
+}
+
+.ef-telemetry-lvl-v.is-stop {
+  color: var(--op-red-soft);
+}
+
+.ef-telemetry-lvl-v.is-tp {
+  color: var(--op-green-bright);
+}
+
+.ef-telemetry-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: auto;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--console-border);
+}
+
+.ef-telemetry-scan {
+  font-size: 0.68rem;
+  color: var(--console-text-muted);
+}
+
+/* ==========================================================================
+   Analytics Tab
+   ========================================================================== */
+
+.ef-analytics-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ef-analytics-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.ef-analytics-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block-start: 10px;
+  font-size: 0.76rem;
+  color: var(--console-text-secondary);
+}
+
+.ef-analytics-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.ef-deep-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ef-deep-kpi-card {
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ef-deep-kpi-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--console-text-muted);
+}
+
+.ef-deep-kpi-value {
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--console-text-primary);
+}
+
+.ef-deep-kpi-value.is-danger {
+  color: var(--op-red-soft);
+}
+
+.ef-deep-kpi-value.is-success {
+  color: var(--op-green-bright);
+}
+
+.ef-deep-kpi-value.is-vault {
+  color: var(--ef-forex-text);
+}
+
+.ef-deep-kpi-desc {
+  font-size: 0.74rem;
+  color: var(--console-text-muted);
+  line-height: 1.4;
+  margin-block-start: 2px;
+}
+
+/* Head-to-Head Comparison */
+.ef-h2h-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ef-h2h-panel {
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ef-h2h-panel.is-forex {
+  border-color: var(--ef-forex-border);
+}
+
+.ef-h2h-panel.is-futures {
+  border-color: var(--ef-futures-border);
+}
+
+.ef-h2h-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ef-h2h-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.ef-h2h-title.is-forex {
+  color: var(--ef-forex-text);
+}
+
+.ef-h2h-title.is-futures {
+  color: var(--ef-futures-text);
+}
+
+.ef-h2h-pairs {
+  font-size: 0.72rem;
+  color: var(--console-text-muted);
+  background: var(--console-input-bg);
+  border: 1px solid var(--console-border);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.ef-h2h-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ef-h2h-stat {
+  background: var(--console-input-bg);
+  border: 1px solid var(--console-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ef-h2h-stat-k {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--console-text-muted);
+}
+
+.ef-h2h-stat-v {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--console-text-primary);
+}
+
+.ef-h2h-stat-v.is-forex {
+  color: var(--ef-forex-text);
+}
+
+.ef-h2h-stat-v.is-futures {
+  color: var(--ef-futures-text);
+}
+
+.ef-h2h-stat-v.is-positive {
+  color: var(--op-green-bright);
+}
+
+.ef-h2h-stat-v.is-negative {
+  color: var(--op-red-soft);
+}
+
+.ef-h2h-stat-sub {
+  font-size: 0.71rem;
+  color: var(--console-text-muted);
+}
+
+/* ==========================================================================
+   Export Tab
+   ========================================================================== */
+
+.ef-export-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ef-export-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ef-presets-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ef-date-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  max-inline-size: 560px;
+}
+
+.ef-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 0.82rem;
+  color: var(--console-text-secondary);
+}
+
+.ef-checkbox-row input[type='checkbox'] {
+  inline-size: 16px;
+  block-size: 16px;
+  accent-color: var(--vault-purple);
+  cursor: pointer;
+}
+
+.ef-schema-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px 14px;
+  font-size: 0.75rem;
+  color: var(--console-text-secondary);
+}
+
+.ef-schema-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ef-schema-bullet {
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 999px;
+  background: var(--vault-purple);
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Reset Analytics Modal
+   ========================================================================== */
+
+.ef-modal-status {
+  background: var(--console-input-bg);
+  border: 1px solid var(--console-border);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block-end: 14px;
+}
+
+.ef-modal-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--console-text-secondary);
+}
+
+.ef-modal-status-row strong {
+  color: var(--console-text-primary);
+}
+
+.ef-modal-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ef-modal-option {
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ef-modal-option.is-primary {
+  border-color: var(--vault-purple-border);
+}
+
+.ef-modal-option.is-danger {
+  background: rgba(239, 68, 68, 0.06);
+  border-color: var(--op-red-border);
+}
+
+.ef-modal-option-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ef-modal-option-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--console-text-primary);
+}
+
+.ef-modal-option.is-danger .ef-modal-option-title {
+  color: #fca5a5;
+}
+
+.ef-modal-option-desc {
+  font-size: 0.77rem;
+  color: var(--console-text-muted);
+  line-height: 1.45;
+}
+
+.ef-modal-option.is-danger .ef-modal-option-desc {
+  color: #fecaca;
+}
+
+/* ==========================================================================
+   Calendar Header Strip
+   ========================================================================== */
+
+.ef-calendar-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ef-calendar-counts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Responsive Breakpoints
+   ========================================================================== */
+
+@media (max-width: 1120px) {
+  .ef-kpi-ribbon {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ef-kpi-cell {
+    border-block-end: 1px solid var(--console-border);
+  }
+  .ef-kpi-cell:nth-child(3n) {
+    border-inline-end: none;
+  }
+  .ef-deep-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ef-h2h-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .ef-signals-grid {
+    grid-template-columns: 1fr;
+  }
+  .ef-price-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ef-kpi-ribbon {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ef-kpi-cell:nth-child(3n) {
+    border-inline-end: 1px solid var(--console-border);
+  }
+  .ef-kpi-cell:nth-child(2n) {
+    border-inline-end: none;
+  }
+  .ef-autoscan-group {
+    align-items: flex-start;
+    padding-inline-start: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .ef-deep-kpi-grid,
+  .ef-h2h-metrics {
+    grid-template-columns: 1fr;
+  }
+}
