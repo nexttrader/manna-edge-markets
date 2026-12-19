@@ -21,6 +21,9 @@ export interface PropSimConfig {
   stage: StageMode;
   profitTargetPct: number;
   maxDrawdownPct: number;
+  profitTargetUsdOverride?: number;
+  maxDrawdownUsdOverride?: number;
+  dailyLossUsdOverride?: number;
   drawdownType: DrawdownType;
   lockTrailingAtInitialBufferUsd: number;
   dailyLossPct: number;
@@ -115,6 +118,39 @@ export interface EquityPoint {
 
 export type SimVerdictCode = 'PASSED' | 'SURVIVED' | 'BLOWN_MAX_DD' | 'BLOWN_DAILY_LOSS' | 'CONSISTENCY_HOLD';
 
+export interface BlockedAssetSummary {
+  instrument: string;
+  unitLabel: string;
+  totalTrades: number;
+  blockedCount: number;
+  blockedPct: number;
+  minUnitRiskUsd: number;
+  medianUnitRiskUsd: number;
+  maxUnitRiskUsd: number;
+  unlock90RiskUsd: number;
+  unlock100RiskUsd: number;
+}
+
+export interface RiskCandidateRow {
+  riskUsd: number;
+  riskPctOfAccount: number;
+  verdict: SimVerdictCode;
+  endingBalance: number;
+  netPnlUsd: number;
+  tradesTaken: number;
+  blockedTooExpensive: number;
+  blockedPct: number;
+  worstDayPnl: number;
+  maxDrawdownBufferLeftUsd: number;
+}
+
+export interface RiskRecommendationReport {
+  recommendedRiskUsd: number | null;
+  recommendedVerdict: SimVerdictCode | null;
+  recommendedReason: string;
+  candidates: RiskCandidateRow[];
+}
+
 export interface PropSimResult {
   verdict: SimVerdictCode;
   verdictTitle: string;
@@ -156,6 +192,7 @@ export interface PropSimResult {
   bestDayPctOfProfit: number;
   tradingDaysCount: number;
   maxMin1MicroCostSample?: number;
+  blockedByAsset: BlockedAssetSummary[];
   equityCurve: EquityPoint[];
   ledger: SimTradeRow[];
 }
@@ -196,9 +233,22 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     minTradingDays,
   } = config;
 
-  const maxDrawdownUsd = (accountSize * maxDrawdownPct) / 100;
-  const dailyLossUsd = dailyLossPct > 0 ? (accountSize * dailyLossPct) / 100 : 0;
-  const profitTargetUsd = profitTargetPct > 0 ? (accountSize * profitTargetPct) / 100 : 0;
+  const maxDrawdownUsd =
+    config.maxDrawdownUsdOverride !== undefined && config.maxDrawdownUsdOverride > 0
+      ? config.maxDrawdownUsdOverride
+      : (accountSize * maxDrawdownPct) / 100;
+  const dailyLossUsd =
+    config.dailyLossUsdOverride !== undefined
+      ? Math.max(0, config.dailyLossUsdOverride)
+      : dailyLossPct > 0
+      ? (accountSize * dailyLossPct) / 100
+      : 0;
+  const profitTargetUsd =
+    config.profitTargetUsdOverride !== undefined
+      ? Math.max(0, config.profitTargetUsdOverride)
+      : profitTargetPct > 0
+      ? (accountSize * profitTargetPct) / 100
+      : 0;
   const targetBalance = accountSize + profitTargetUsd;
 
   // Date window cutoff
@@ -282,6 +332,22 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
   let totalFeesUsd = 0;
   let totalSlippageUsd = 0;
   let maxMin1MicroCostSample = 0;
+
+  // Per-asset tracking of minimum 1-unit (1 Micro / 0.01 lot) risk & blocked trades
+  const assetRiskTracker = new Map<
+    string,
+    { unitLabel: string; totalTrades: number; blockedCount: number; unitRisks: number[] }
+  >();
+  const trackAssetAttempt = (inst: string, unitLabel: string, minUnitRiskUsd: number, wasBlocked: boolean) => {
+    let rec = assetRiskTracker.get(inst);
+    if (!rec) {
+      rec = { unitLabel, totalTrades: 0, blockedCount: 0, unitRisks: [] };
+      assetRiskTracker.set(inst, rec);
+    }
+    rec.totalTrades++;
+    if (wasBlocked) rec.blockedCount++;
+    if (Number.isFinite(minUnitRiskUsd) && minUnitRiskUsd > 0) rec.unitRisks.push(minUnitRiskUsd);
+  };
 
   const rollDayIfNeeded = (newDay: string) => {
     if (currentDayStr && newDay !== currentDayStr) {
@@ -471,6 +537,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
       if (rawMicros < 1) {
         const within125 = riskPerMicro <= riskUsd * 1.25;
         if (unaffordableMode === 'skip' || (unaffordableMode === 'allow_1_25x' && !within125)) {
+          trackAssetAttempt(inst, spec.microSymbol || inst, riskPerMicro, true);
           tradesSkipped++;
           skippedTooExpensive++;
           ledger.push({
@@ -508,6 +575,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
         displayUnit = `1 ${spec.microSymbol || inst}`;
         actualRiskUsd = riskPerMicro;
         overRisked = riskPerMicro > riskUsd * 1.01;
+        trackAssetAttempt(inst, spec.microSymbol || inst, riskPerMicro, false);
         if (includeFeesAndSlippage) {
           feesUsd = spec.microFeeRT || 1.24;
           const slipPerUnit =
@@ -517,6 +585,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
         }
       } else {
         let microCount = Math.floor(rawMicros);
+        trackAssetAttempt(inst, spec.microSymbol || inst, riskPerMicro, false);
         if (maxContractsMicro > 0 && microCount > maxContractsMicro) {
           microCount = maxContractsMicro;
           cappedMaxContracts++;
@@ -559,6 +628,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
       if (flooredLots < 0.01) {
         const minLotRisk = 0.01 * riskPerStdLot;
         if (unaffordableMode === 'skip' || (unaffordableMode === 'allow_1_25x' && minLotRisk > riskUsd * 1.25)) {
+          trackAssetAttempt(inst, '0.01 lot', minLotRisk, true);
           tradesSkipped++;
           skippedTooExpensive++;
           ledger.push({
@@ -594,8 +664,10 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
         }
         units = 0.01;
         overRisked = minLotRisk > riskUsd * 1.01;
+        trackAssetAttempt(inst, '0.01 lot', minLotRisk, false);
       } else {
         units = Number(flooredLots.toFixed(2));
+        trackAssetAttempt(inst, '0.01 lot', 0.01 * riskPerStdLot, false);
       }
       displayUnit = `${units.toFixed(2)} lots`;
       actualRiskUsd = units * riskPerStdLot;
@@ -876,6 +948,30 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     }
   }
 
+  const blockedByAsset: BlockedAssetSummary[] = Array.from(assetRiskTracker.entries())
+    .map(([instrument, rec]) => {
+      const sorted = [...rec.unitRisks].sort((a, b) => a - b);
+      const minUnitRiskUsd = sorted.length > 0 ? sorted[0] : 0;
+      const medianUnitRiskUsd = sorted.length > 0 ? sorted[Math.floor(sorted.length / 2)] : 0;
+      const maxUnitRiskUsd = sorted.length > 0 ? sorted[sorted.length - 1] : 0;
+      const idx90 = sorted.length > 0 ? Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9)) : 0;
+      const unlock90RiskUsd = sorted.length > 0 ? sorted[idx90] : 0;
+      return {
+        instrument,
+        unitLabel: rec.unitLabel,
+        totalTrades: rec.totalTrades,
+        blockedCount: rec.blockedCount,
+        blockedPct: rec.totalTrades > 0 ? Number(((rec.blockedCount / rec.totalTrades) * 100).toFixed(1)) : 0,
+        minUnitRiskUsd: Number(minUnitRiskUsd.toFixed(2)),
+        medianUnitRiskUsd: Number(medianUnitRiskUsd.toFixed(2)),
+        maxUnitRiskUsd: Number(maxUnitRiskUsd.toFixed(2)),
+        unlock90RiskUsd: Math.ceil(unlock90RiskUsd),
+        unlock100RiskUsd: Math.ceil(maxUnitRiskUsd),
+      };
+    })
+    .filter((a) => a.blockedCount > 0)
+    .sort((a, b) => b.blockedCount - a.blockedCount || b.blockedPct - a.blockedPct);
+
   const evalCount = wins + losses;
   return {
     verdict,
@@ -918,7 +1014,117 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     bestDayPctOfProfit,
     tradingDaysCount,
     maxMin1MicroCostSample: Number(maxMin1MicroCostSample.toFixed(2)),
+    blockedByAsset,
     equityCurve,
     ledger,
+  };
+}
+
+/**
+ * Tests multiple realistic risk-per-trade amounts against the exact selected prop firm
+ * account & rules to find the strongest safe risk level (or honestly report if none survives).
+ */
+export function analyzeRiskLevels(
+  rawOutcomes: SimTradeInput[],
+  baseConfig: PropSimConfig
+): RiskRecommendationReport {
+  const { accountSize, maxDrawdownPct, dailyLossPct } = baseConfig;
+  const maxDdUsd =
+    baseConfig.maxDrawdownUsdOverride !== undefined && baseConfig.maxDrawdownUsdOverride > 0
+      ? baseConfig.maxDrawdownUsdOverride
+      : (accountSize * maxDrawdownPct) / 100;
+  const dllUsd =
+    baseConfig.dailyLossUsdOverride !== undefined && baseConfig.dailyLossUsdOverride > 0
+      ? baseConfig.dailyLossUsdOverride
+      : dailyLossPct > 0
+      ? (accountSize * dailyLossPct) / 100
+      : maxDdUsd;
+  const hardCeiling = Math.max(50, Math.min(maxDdUsd * 0.6, dllUsd * 0.8));
+
+  const pctSteps = [0.001, 0.0015, 0.002, 0.0025, 0.0035, 0.005, 0.0075, 0.01, 0.0125, 0.015, 0.02];
+  const fixedSeeds = baseConfig.market === 'futures'
+    ? [50, 75, 100, 125, 150, 200, 250, 300, 400, 500]
+    : [25, 50, 75, 100, 150, 200, 250, 350, 500];
+
+  const pool = new Set<number>();
+  for (const v of fixedSeeds) {
+    if (v <= hardCeiling) pool.add(v);
+  }
+  for (const p of pctSteps) {
+    const rounded = Math.round((accountSize * p) / 25) * 25;
+    if (rounded >= 25 && rounded <= hardCeiling) pool.add(rounded);
+  }
+  const testRisks = Array.from(pool).sort((a, b) => a - b).slice(0, 10);
+  if (testRisks.length === 0) testRisks.push(Math.max(25, Math.round(hardCeiling / 2)));
+
+  const candidates: RiskCandidateRow[] = testRisks.map((r) => {
+    const sim = runPropFirmSimulation(rawOutcomes, { ...baseConfig, riskUsd: r });
+    const blockedPct =
+      sim.tradesConsidered > 0 ? Number(((sim.skippedTooExpensive / sim.tradesConsidered) * 100).toFixed(1)) : 0;
+    return {
+      riskUsd: r,
+      riskPctOfAccount: Number(((r / accountSize) * 100).toFixed(2)),
+      verdict: sim.verdict,
+      endingBalance: sim.endingBalance,
+      netPnlUsd: sim.netPnlUsd,
+      tradesTaken: sim.tradesTaken,
+      blockedTooExpensive: sim.skippedTooExpensive,
+      blockedPct,
+      worstDayPnl: sim.worstDayPnl,
+      maxDrawdownBufferLeftUsd: Number(Math.max(0, sim.endingBalance - sim.finalFloor).toFixed(0)),
+    };
+  });
+
+  const passed = candidates
+    .filter((c) => c.verdict === 'PASSED' || c.verdict === 'CONSISTENCY_HOLD')
+    .sort((a, b) => (a.verdict === 'PASSED' ? -1 : 1) - (b.verdict === 'PASSED' ? -1 : 1) || b.netPnlUsd - a.netPnlUsd);
+
+  const survivedPositive = candidates
+    .filter((c) => c.verdict === 'SURVIVED' && c.netPnlUsd > 0)
+    .sort((a, b) => b.netPnlUsd - a.netPnlUsd);
+
+  const survivedAny = candidates
+    .filter((c) => c.verdict === 'SURVIVED')
+    .sort((a, b) => b.netPnlUsd - a.netPnlUsd);
+
+  if (passed.length > 0) {
+    const best = passed[0];
+    return {
+      recommendedRiskUsd: best.riskUsd,
+      recommendedVerdict: best.verdict,
+      recommendedReason:
+        best.verdict === 'PASSED'
+          ? `$${best.riskUsd}/trade (${best.riskPctOfAccount}%) passed the challenge on historical data with +$${best.netPnlUsd.toFixed(0)} net (${best.tradesTaken} trades taken, ${best.blockedTooExpensive} blocked).`
+          : `$${best.riskUsd}/trade (${best.riskPctOfAccount}%) hit the profit target but tripped the consistency rule — steady smaller sizing keeps more profit days.`,
+      candidates,
+    };
+  }
+
+  if (survivedPositive.length > 0) {
+    const best = survivedPositive[0];
+    return {
+      recommendedRiskUsd: best.riskUsd,
+      recommendedVerdict: best.verdict,
+      recommendedReason: `No tested risk hit the full profit target without blowing, so the safest profitable choice is $${best.riskUsd}/trade (${best.riskPctOfAccount}%): survived with +$${best.netPnlUsd.toFixed(0)} net and $${best.maxDrawdownBufferLeftUsd} buffer above the floor.`,
+      candidates,
+    };
+  }
+
+  if (survivedAny.length > 0) {
+    const best = survivedAny[0];
+    return {
+      recommendedRiskUsd: best.riskUsd,
+      recommendedVerdict: best.verdict,
+      recommendedReason: `Under these rules and fees, no tested risk finished positive — $${best.riskUsd}/trade (${best.riskPctOfAccount}%) survived with the smallest drawdown ($${best.netPnlUsd.toFixed(0)} net). Consider reducing fees, tightening trade selection, or skipping high-volatility news.`,
+      candidates,
+    };
+  }
+
+  return {
+    recommendedRiskUsd: null,
+    recommendedVerdict: null,
+    recommendedReason:
+      'Every tested risk level blew this account under the selected rules & historical sequence. Try switching date window, turning on a news blackout, or lowering risk below the smallest tested tier.',
+    candidates,
   };
 }

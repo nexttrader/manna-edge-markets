@@ -5,13 +5,16 @@ import {
   type DailyLossType,
   type DrawdownType,
   type NewsRuleType,
+  type PropAccountPlan,
   type PropFirmRuleSet,
   type PropMarket,
 } from '../utils/propFirmPresets';
 import {
+  analyzeRiskLevels,
   runPropFirmSimulation,
   type DataSourceMode,
   type DateWindowMode,
+  type PropSimConfig,
   type PropSimResult,
   type SimTradeInput,
   type StageMode,
@@ -46,28 +49,37 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   const activePreset: PropFirmRuleSet =
     presets.find((p) => p.id === selectedPresetId) || presets[0];
 
+  const getDefaultPlan = (p: PropFirmRuleSet): PropAccountPlan =>
+    p.accounts.find((a) => a.accountSize === p.defaultAccountSize) || p.accounts[0];
+
+  const [selectedPlanId, setSelectedPlanId] = useState<string>(getDefaultPlan(activePreset).id);
+  const activePlan: PropAccountPlan =
+    activePreset.accounts.find((a) => a.id === selectedPlanId) || getDefaultPlan(activePreset);
+  const isCustomFirm = activePreset.id === 'futures_custom' || activePreset.id === 'forex_custom';
+
   const [stage, setStage] = useState<StageMode>('eval');
-  const [accountSize, setAccountSize] = useState<number>(activePreset.defaultAccountSize);
+  const [accountSize, setAccountSize] = useState<number>(activePlan.accountSize);
   const [riskMode, setRiskMode] = useState<'usd' | 'pct'>('usd');
-  const [riskInput, setRiskInput] = useState<number>(market === 'futures' ? 250 : 250);
+  const [riskInput, setRiskInput] = useState<number>(250);
 
-  // Rule overrides (auto-filled when selecting a firm preset)
-  const [profitTargetPct, setProfitTargetPct] = useState<number>(activePreset.profitTargetPct);
-  const [maxDrawdownPct, setMaxDrawdownPct] = useState<number>(activePreset.maxDrawdownPct);
-  const [drawdownType, setDrawdownType] = useState<DrawdownType>(activePreset.drawdownType);
-  const [lockBufferUsd, setLockBufferUsd] = useState<number>(activePreset.lockTrailingAtInitialBufferUsd ?? 0);
-  const [dailyLossPct, setDailyLossPct] = useState<number>(activePreset.dailyLossPct);
-  const [dailyLossType, setDailyLossType] = useState<DailyLossType>(activePreset.dailyLossType);
-  const getStageConsistency = (p: PropFirmRuleSet, s: StageMode) =>
-    s === 'funded'
-      ? (p.consistencyMaxPctFunded ?? p.consistencyMaxPct)
-      : (p.consistencyMaxPctEval ?? p.consistencyMaxPct);
+  // Exact official dollar rule overrides (auto-filled when selecting a firm OR account size)
+  const [profitTargetPct, setProfitTargetPct] = useState<number>(activePlan.profitTargetPct);
+  const [profitTargetUsdOverride, setProfitTargetUsdOverride] = useState<number | undefined>(activePlan.profitTargetUsd);
+  const [maxDrawdownPct, setMaxDrawdownPct] = useState<number>(activePlan.maxDrawdownPct);
+  const [maxDrawdownUsdOverride, setMaxDrawdownUsdOverride] = useState<number | undefined>(activePlan.maxDrawdownUsd);
+  const [drawdownType, setDrawdownType] = useState<DrawdownType>(activePlan.drawdownType);
+  const [lockBufferUsd, setLockBufferUsd] = useState<number>(activePlan.lockTrailingAtInitialBufferUsd ?? 0);
+  const [dailyLossPct, setDailyLossPct] = useState<number>(activePlan.dailyLossPct);
+  const [dailyLossUsdOverride, setDailyLossUsdOverride] = useState<number | undefined>(activePlan.dailyLossUsd);
+  const [dailyLossType, setDailyLossType] = useState<DailyLossType>(activePlan.dailyLossType);
+  const getStageConsistency = (plan: PropAccountPlan, s: StageMode) =>
+    s === 'funded' ? plan.consistencyMaxPctFunded : plan.consistencyMaxPctEval;
 
-  const [consistencyMaxPct, setConsistencyMaxPct] = useState<number>(getStageConsistency(activePreset, 'eval'));
-  const [maxContractsMicro, setMaxContractsMicro] = useState<number>(activePreset.maxContractsMicro ?? 50);
-  const [requiresFlatten410, setRequiresFlatten410] = useState<boolean>(Boolean(activePreset.requiresDailyFlatten410));
-  const [newsRule, setNewsRule] = useState<NewsRuleType>(activePreset.newsRuleEval);
-  const [minTradingDays, setMinTradingDays] = useState<number>(activePreset.minTradingDays);
+  const [consistencyMaxPct, setConsistencyMaxPct] = useState<number>(getStageConsistency(activePlan, 'eval'));
+  const [maxContractsMicro, setMaxContractsMicro] = useState<number>(activePlan.maxContractsMicro ?? 50);
+  const [requiresFlatten410, setRequiresFlatten410] = useState<boolean>(Boolean(activePlan.requiresDailyFlatten410));
+  const [newsRule, setNewsRule] = useState<NewsRuleType>(activePlan.newsRuleEval);
+  const [minTradingDays, setMinTradingDays] = useState<number>(activePlan.minTradingDays);
 
   // Reality controls
   const [unaffordableMode, setUnaffordableMode] = useState<UnaffordableMode>('skip');
@@ -80,6 +92,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   const [customEndDate, setCustomEndDate] = useState<string>('');
 
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'taken' | 'skipped' | 'news' | 'flat410' | 'audit'>('all');
+  const [showDeepDive, setShowDeepDive] = useState<boolean>(false);
   const [runNonce, setRunNonce] = useState<number>(0);
 
   const hasRawAuditData = useMemo(
@@ -93,20 +106,28 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   );
   const effectiveDataSource: DataSourceMode = hasRawAuditData ? dataSourceMode : 'verified';
 
+  const applyPlan = (plan: PropAccountPlan, nextStage: StageMode = stage) => {
+    setSelectedPlanId(plan.id);
+    setAccountSize(plan.accountSize);
+    setProfitTargetPct(nextStage === 'funded' ? 0 : plan.profitTargetPct);
+    setProfitTargetUsdOverride(nextStage === 'funded' ? 0 : plan.profitTargetUsd);
+    setMaxDrawdownPct(plan.maxDrawdownPct);
+    setMaxDrawdownUsdOverride(plan.maxDrawdownUsd);
+    setDrawdownType(plan.drawdownType);
+    setLockBufferUsd(plan.lockTrailingAtInitialBufferUsd ?? 0);
+    setDailyLossPct(plan.dailyLossPct);
+    setDailyLossUsdOverride(plan.dailyLossUsd);
+    setDailyLossType(plan.dailyLossType);
+    setConsistencyMaxPct(getStageConsistency(plan, nextStage));
+    setMaxContractsMicro(plan.maxContractsMicro ?? 50);
+    setRequiresFlatten410(Boolean(plan.requiresDailyFlatten410));
+    setNewsRule(nextStage === 'funded' ? plan.newsRuleFunded : plan.newsRuleEval);
+    setMinTradingDays(plan.minTradingDays);
+  };
+
   const applyPreset = (p: PropFirmRuleSet, nextStage: StageMode = stage) => {
     setSelectedPresetId(p.id);
-    setAccountSize(p.defaultAccountSize);
-    setProfitTargetPct(nextStage === 'funded' ? 0 : p.profitTargetPct);
-    setMaxDrawdownPct(p.maxDrawdownPct);
-    setDrawdownType(p.drawdownType);
-    setLockBufferUsd(p.lockTrailingAtInitialBufferUsd ?? 0);
-    setDailyLossPct(p.dailyLossPct);
-    setDailyLossType(p.dailyLossType);
-    setConsistencyMaxPct(getStageConsistency(p, nextStage));
-    setMaxContractsMicro(p.maxContractsMicro ?? 50);
-    setRequiresFlatten410(Boolean(p.requiresDailyFlatten410));
-    setNewsRule(nextStage === 'funded' ? p.newsRuleFunded : p.newsRuleEval);
-    setMinTradingDays(p.minTradingDays);
+    applyPlan(getDefaultPlan(p), nextStage);
   };
 
   const handleSwitchMarket = (nextMarket: PropMarket) => {
@@ -118,9 +139,10 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
 
   const handleSwitchStage = (nextStage: StageMode) => {
     setStage(nextStage);
-    setProfitTargetPct(nextStage === 'funded' ? 0 : activePreset.profitTargetPct);
-    setConsistencyMaxPct(getStageConsistency(activePreset, nextStage));
-    setNewsRule(nextStage === 'funded' ? activePreset.newsRuleFunded : activePreset.newsRuleEval);
+    setProfitTargetPct(nextStage === 'funded' ? 0 : activePlan.profitTargetPct);
+    setProfitTargetUsdOverride(nextStage === 'funded' ? 0 : activePlan.profitTargetUsd);
+    setConsistencyMaxPct(getStageConsistency(activePlan, nextStage));
+    setNewsRule(nextStage === 'funded' ? activePlan.newsRuleFunded : activePlan.newsRuleEval);
   };
 
   useEffect(() => {
@@ -133,14 +155,17 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
 
   const effectiveRiskUsd = riskMode === 'pct' ? (accountSize * riskInput) / 100 : riskInput;
 
-  const result: PropSimResult = useMemo(() => {
-    return runPropFirmSimulation(outcomes, {
+  const baseSimConfig: PropSimConfig = useMemo(
+    () => ({
       market,
       accountSize: Math.max(1000, accountSize || 50000),
       riskUsd: Math.max(1, effectiveRiskUsd || 100),
       stage,
       profitTargetPct: Math.max(0, profitTargetPct),
       maxDrawdownPct: Math.max(0.5, maxDrawdownPct),
+      profitTargetUsdOverride,
+      maxDrawdownUsdOverride,
+      dailyLossUsdOverride,
       drawdownType,
       lockTrailingAtInitialBufferUsd: lockBufferUsd,
       dailyLossPct: Math.max(0, dailyLossPct),
@@ -158,35 +183,46 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
       customStartDate,
       customEndDate,
       minTradingDays,
-    });
+    }),
+    [
+      market,
+      accountSize,
+      effectiveRiskUsd,
+      stage,
+      profitTargetPct,
+      maxDrawdownPct,
+      profitTargetUsdOverride,
+      maxDrawdownUsdOverride,
+      dailyLossUsdOverride,
+      drawdownType,
+      lockBufferUsd,
+      dailyLossPct,
+      dailyLossType,
+      consistencyMaxPct,
+      maxContractsMicro,
+      requiresFlatten410,
+      newsRule,
+      unaffordableMode,
+      includeFeesAndSlippage,
+      includeNewsSlippage,
+      checkIntradayFloatingDip,
+      effectiveDataSource,
+      dateWindowMode,
+      customStartDate,
+      customEndDate,
+      minTradingDays,
+    ]
+  );
+
+  const result: PropSimResult = useMemo(() => {
+    return runPropFirmSimulation(outcomes, baseSimConfig);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    outcomes,
-    market,
-    accountSize,
-    effectiveRiskUsd,
-    stage,
-    profitTargetPct,
-    maxDrawdownPct,
-    drawdownType,
-    lockBufferUsd,
-    dailyLossPct,
-    dailyLossType,
-    consistencyMaxPct,
-    maxContractsMicro,
-    requiresFlatten410,
-    newsRule,
-    unaffordableMode,
-    includeFeesAndSlippage,
-    includeNewsSlippage,
-    checkIntradayFloatingDip,
-    effectiveDataSource,
-    dateWindowMode,
-    customStartDate,
-    customEndDate,
-    minTradingDays,
-    runNonce,
-  ]);
+  }, [outcomes, baseSimConfig, runNonce]);
+
+  const deepDiveReport = useMemo(() => {
+    if (!showDeepDive) return null;
+    return analyzeRiskLevels(outcomes, baseSimConfig);
+  }, [showDeepDive, outcomes, baseSimConfig]);
 
   const filteredLedger = useMemo(() => {
     if (ledgerFilter === 'all') return result.ledger;
@@ -396,16 +432,42 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
           <div className="pfs-controls-panel">
             <div className="pfs-inputs-grid">
               <div className="pfs-field">
-                <label className="pfs-label" htmlFor="pfs-acct">Account Size ($)</label>
-                <input
-                  id="pfs-acct"
-                  type="number"
-                  className="pfs-input"
-                  value={accountSize}
-                  min={1000}
-                  step={5000}
-                  onChange={(e) => setAccountSize(Math.max(1000, Number(e.target.value) || 0))}
-                />
+                <label className="pfs-label" htmlFor="pfs-acct">
+                  {isCustomFirm ? 'Custom Account Size ($)' : `${activePreset.firmName} Account / Plan`}
+                </label>
+                {isCustomFirm ? (
+                  <input
+                    id="pfs-acct"
+                    type="number"
+                    className="pfs-input"
+                    value={accountSize}
+                    min={1000}
+                    step={5000}
+                    onChange={(e) => {
+                      const sz = Math.max(1000, Number(e.target.value) || 0);
+                      setAccountSize(sz);
+                      setProfitTargetUsdOverride(undefined);
+                      setMaxDrawdownUsdOverride(undefined);
+                      setDailyLossUsdOverride(undefined);
+                    }}
+                  />
+                ) : (
+                  <select
+                    id="pfs-acct"
+                    className="pfs-select"
+                    value={activePlan.id}
+                    onChange={(e) => {
+                      const found = activePreset.accounts.find((a) => a.id === e.target.value);
+                      if (found) applyPlan(found, stage);
+                    }}
+                  >
+                    {activePreset.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="pfs-field">
@@ -498,7 +560,10 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                     value={profitTargetPct}
                     min={0}
                     step={0.5}
-                    onChange={(e) => setProfitTargetPct(Math.max(0, Number(e.target.value) || 0))}
+                    onChange={(e) => {
+                      setProfitTargetPct(Math.max(0, Number(e.target.value) || 0));
+                      setProfitTargetUsdOverride(undefined);
+                    }}
                     title="Profit Target %"
                   />
                   <input
@@ -509,7 +574,10 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                     value={maxDrawdownPct}
                     min={0.5}
                     step={0.5}
-                    onChange={(e) => setMaxDrawdownPct(Math.max(0.5, Number(e.target.value) || 0))}
+                    onChange={(e) => {
+                      setMaxDrawdownPct(Math.max(0.5, Number(e.target.value) || 0));
+                      setMaxDrawdownUsdOverride(undefined);
+                    }}
                     title="Max Drawdown %"
                   />
                 </div>
@@ -586,14 +654,56 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                   value={dailyLossPct}
                   min={0}
                   step={0.5}
-                  onChange={(e) => setDailyLossPct(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) => {
+                    setDailyLossPct(Math.max(0, Number(e.target.value) || 0));
+                    setDailyLossUsdOverride(undefined);
+                  }}
                 />
               </div>
             </div>
 
+            {/* Active Official Account Rules Summary Strip */}
+            <div className="pfs-official-strip">
+              <span className="pfs-official-tag">
+                Account: <strong>{fmtUsd(accountSize)}</strong>
+              </span>
+              <span className="pfs-official-tag">
+                Target: <strong>{result.profitTargetUsd > 0 ? fmtUsd(result.profitTargetUsd) : 'Funded (No Target)'}</strong>
+              </span>
+              <span className="pfs-official-tag">
+                Max DD: <strong>{fmtUsd(result.maxDrawdownLimitUsd)}</strong> ({drawdownType === 'static' ? 'Static' : drawdownType === 'eod_trailing' ? 'EOD Trail' : 'Intraday MFE Trail'})
+              </span>
+              <span className="pfs-official-tag">
+                DLL: <strong>{result.dailyLossLimitUsd > 0 ? `${fmtUsd(result.dailyLossLimitUsd)} ${dailyLossType === 'hard_breach' ? 'Hard' : 'Soft'}` : 'None'}</strong>
+              </span>
+              {market === 'futures' && (
+                <span className="pfs-official-tag">
+                  Max Size: <strong>{activePlan.maxContractsMini ? `${activePlan.maxContractsMini} Mini / ` : ''}{maxContractsMicro} Micros</strong>
+                </span>
+              )}
+              {consistencyMaxPct > 0 && (
+                <span className="pfs-official-tag">
+                  Consistency: <strong>{consistencyMaxPct}%</strong>
+                </span>
+              )}
+              <span className="pfs-official-tag">
+                Min Days: <strong>{minTradingDays}</strong>
+              </span>
+              {activePreset.officialUrl && (
+                <a
+                  href={activePreset.officialUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="pfs-official-link"
+                >
+                  Verify Official Rules ↗
+                </a>
+              )}
+            </div>
+
             <div className="pfs-run-row">
               <div className="pfs-firm-note">
-                <strong style={{ color: '#e9e1f8' }}>{activePreset.firmName}:</strong> {activePreset.notes}
+                <strong style={{ color: '#e9e1f8' }}>{activePreset.firmName}:</strong> {activePlan.notes || activePreset.notes}
               </div>
               <button type="button" className="pfs-run-btn" onClick={() => setRunNonce((n) => n + 1)}>
                 Run Prop Firm Simulation
@@ -710,6 +820,168 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
               Trading Days: <strong>{result.tradingDaysCount}</strong>
             </span>
           </div>
+
+          {/* Expandable Risk Optimizer & Blocked Assets Deep Dive */}
+          <button
+            type="button"
+            className="pfs-deepdive-toggle"
+            aria-expanded={showDeepDive}
+            onClick={() => setShowDeepDive((prev) => !prev)}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 3v18h18" />
+                <path d="m19 9-5 5-4-4-3 3" />
+              </svg>
+              <span>Risk Optimizer &amp; Blocked Assets Deep Dive</span>
+            </span>
+            <span className="pfs-deepdive-meta">
+              <span>{result.skippedTooExpensive} blocked at {fmtUsd(effectiveRiskUsd)} risk ({result.blockedByAsset.length} assets)</span>
+              <span>{showDeepDive ? 'Hide ▲' : 'Expand ▼'}</span>
+            </span>
+          </button>
+
+          {showDeepDive && deepDiveReport && (
+            <div className="pfs-deepdive-panel">
+              <div
+                className={`pfs-rec-banner ${
+                  deepDiveReport.recommendedVerdict === 'PASSED'
+                    ? ''
+                    : deepDiveReport.recommendedRiskUsd !== null
+                    ? 'is-warn'
+                    : 'is-danger'
+                }`}
+              >
+                <div style={{ flex: 1, minWidth: '220px' }}>
+                  <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#f3effb', marginBottom: '3px' }}>
+                    {deepDiveReport.recommendedRiskUsd !== null
+                      ? `Recommended Risk for ${activePreset.firmName} ${fmtUsd(accountSize)}: ${fmtUsd(deepDiveReport.recommendedRiskUsd)}/trade`
+                      : `No Safe Risk Found for ${activePreset.firmName} ${fmtUsd(accountSize)}`}
+                  </div>
+                  <div style={{ fontSize: '0.77rem', color: '#cdc5e2' }}>
+                    {deepDiveReport.recommendedReason}
+                  </div>
+                </div>
+                {deepDiveReport.recommendedRiskUsd !== null && (
+                  <button
+                    type="button"
+                    className="pfs-apply-btn"
+                    onClick={() => {
+                      setRiskMode('usd');
+                      setRiskInput(deepDiveReport.recommendedRiskUsd!);
+                    }}
+                  >
+                    Use {fmtUsd(deepDiveReport.recommendedRiskUsd)} Risk
+                  </button>
+                )}
+              </div>
+
+              <div className="pfs-deepdive-grid">
+                {/* Risk Level Sweep Comparison */}
+                <div className="pfs-subcard">
+                  <div className="pfs-subcard-head">
+                    <span>Tested Risk Levels ({activePreset.firmName} {fmtUsd(accountSize)})</span>
+                    <span style={{ fontSize: '0.7rem', color: '#9c92b6' }}>Same exact rules</span>
+                  </div>
+                  <div className="pfs-table-wrap">
+                    <table className="pfs-table">
+                      <thead>
+                        <tr>
+                          <th>Risk / Trade</th>
+                          <th>Verdict</th>
+                          <th className="is-num">Net P&amp;L</th>
+                          <th className="is-num">Taken</th>
+                          <th className="is-num">Blocked</th>
+                          <th className="is-num">Worst Day</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {deepDiveReport.candidates.map((c) => {
+                          const isCurrent = Math.abs(c.riskUsd - effectiveRiskUsd) < 1;
+                          return (
+                            <tr key={c.riskUsd} className={isCurrent ? 'pfs-row-active' : ''}>
+                              <td style={{ fontWeight: 700, color: '#f4dc85' }}>
+                                {fmtUsd(c.riskUsd)} <span style={{ color: '#9c92b6', fontWeight: 500, fontSize: '0.7rem' }}>({c.riskPctOfAccount}%)</span>
+                              </td>
+                              <td>
+                                <span
+                                  className={`pfs-badge ${
+                                    c.verdict === 'PASSED'
+                                      ? 'is-win'
+                                      : c.verdict === 'SURVIVED' || c.verdict === 'CONSISTENCY_HOLD'
+                                      ? 'is-flat'
+                                      : 'is-loss'
+                                  }`}
+                                >
+                                  {c.verdict.replace('BLOWN_', '').replace('_', ' ')}
+                                </span>
+                              </td>
+                              <td className="is-num" style={{ fontWeight: 700, color: c.netPnlUsd >= 0 ? '#6ee7b7' : '#fca5a5' }}>
+                                {fmtUsd(c.netPnlUsd, true)}
+                              </td>
+                              <td className="is-num">{c.tradesTaken}</td>
+                              <td className="is-num" style={{ color: c.blockedTooExpensive > 0 ? '#fcd34d' : '#9c92b6' }}>
+                                {c.blockedTooExpensive} ({c.blockedPct}%)
+                              </td>
+                              <td className="is-num" style={{ color: '#fca5a5' }}>{fmtUsd(c.worstDayPnl, true)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Blocked-Out Trades by Asset */}
+                <div className="pfs-subcard">
+                  <div className="pfs-subcard-head">
+                    <span>Blocked Assets (1 {market === 'futures' ? 'Micro' : '0.01 Lot'} &gt; {fmtUsd(effectiveRiskUsd)})</span>
+                    <span style={{ fontSize: '0.7rem', color: '#fcd34d' }}>{result.skippedTooExpensive} total blocked</span>
+                  </div>
+                  {result.blockedByAsset.length === 0 ? (
+                    <div className="pfs-empty-note">
+                      Zero trades were blocked at {fmtUsd(effectiveRiskUsd)} risk — every asset fit within your risk amount.
+                    </div>
+                  ) : (
+                    <div className="pfs-table-wrap">
+                      <table className="pfs-table">
+                        <thead>
+                          <tr>
+                            <th>Asset</th>
+                            <th className="is-num">Blocked / Total</th>
+                            <th className="is-num">Min Unit Cost</th>
+                            <th className="is-num">Unlock 90%</th>
+                            <th className="is-num">Unlock 100%</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {result.blockedByAsset.map((a) => (
+                            <tr key={a.instrument}>
+                              <td style={{ fontWeight: 700, color: '#f4dc85' }}>
+                                {a.instrument}{' '}
+                                <span style={{ color: '#9c92b6', fontWeight: 500, fontSize: '0.68rem' }}>
+                                  ({a.unitLabel})
+                                </span>
+                              </td>
+                              <td className="is-num" style={{ color: '#fcd34d', fontWeight: 600 }}>
+                                {a.blockedCount}/{a.totalTrades} ({a.blockedPct}%)
+                              </td>
+                              <td className="is-num">
+                                {fmtUsd(a.minUnitRiskUsd)}–{fmtUsd(a.maxUnitRiskUsd)}{' '}
+                                <span style={{ color: '#9c92b6', fontSize: '0.68rem' }}>(med {fmtUsd(a.medianUnitRiskUsd)})</span>
+                              </td>
+                              <td className="is-num" style={{ color: '#6ee7b7' }}>{fmtUsd(a.unlock90RiskUsd)}</td>
+                              <td className="is-num" style={{ color: '#c4b5fd' }}>{fmtUsd(a.unlock100RiskUsd)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Equity Curve vs Floor Chart */}
           <div className="pfs-chart-card">
