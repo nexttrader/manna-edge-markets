@@ -19,7 +19,7 @@ import { StrategyComparisonDashboard } from '../components/admin/StrategyCompari
 import { TradingStyleComparisonCard } from '../components/admin/TradingStyleComparisonCard';
 import { AssetControlHub } from '../components/admin/AssetControlHub';
 import { formatETDate, formatETTime } from '../utils/time';
-import { ExclusiveSignalsDashboard } from '../components/admin/ExclusiveSignalsDashboard';
+import { ExclusiveSignalsDashboard, type ExclusiveSection } from '../components/admin/ExclusiveSignalsDashboard';
 import { DailyTradeLedgerPanel } from '../components/admin/DailyTradeLedgerPanel';
 import { BrokerAutoExecutionPanel } from '../components/admin/BrokerAutoExecutionPanel';
 import { SignalCenterPanel } from '../components/admin/SignalCenterPanel';
@@ -55,7 +55,11 @@ function normalizeVaultTab(raw: string | null): VaultLeafTab {
     case 'daily_ledger':
     case 'strategies':
     case 'sentinel':
+      return raw;
     case 'exclusive_signals':
+    case 'elite_fractal':
+    case 'elite_fractal_calendar':
+      return 'exclusive_signals';
     case 'strategy_comparison':
     case 'confluence_tracker':
     case 'client_accuracy':
@@ -92,8 +96,19 @@ export const SuperAdminPanel: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialActiveTab = normalizeVaultTab(searchParams.get('tab'));
+  const rawInitialTab = searchParams.get('tab');
+  const rawInitialSection = searchParams.get('section') as ExclusiveSection | null;
+  const validExclusiveSections: ExclusiveSection[] = ['live', 'runners', 'calendar', 'telemetry', 'analytics', 'history', 'export'];
+  const initialExclusiveSection: ExclusiveSection =
+    rawInitialTab === 'elite_fractal_calendar'
+      ? 'calendar'
+      : rawInitialSection && validExclusiveSections.includes(rawInitialSection)
+      ? rawInitialSection
+      : 'live';
 
   const [activeTab, setActiveTab] = useState<VaultLeafTab>(initialActiveTab);
+  const [exclusiveSection, setExclusiveSection] = useState<ExclusiveSection>(initialExclusiveSection);
+  const [exclusiveSectionNonce, setExclusiveSectionNonce] = useState(0);
   const [isCommandCenterOpen, setIsCommandCenterOpen] = useState(false);
   const [showSndRulesRef, setShowSndRulesRef] = useState(false);
   const [showCapHistoryRef, setShowCapHistoryRef] = useState(false);
@@ -101,7 +116,17 @@ export const SuperAdminPanel: React.FC = () => {
   const handleSelectTab = (tab: string) => {
     const normalized = normalizeVaultTab(tab);
     setActiveTab(normalized);
-    setSearchParams({ tab: normalized }, { replace: true });
+    if (tab === 'elite_fractal_calendar') {
+      setExclusiveSection('calendar');
+      setExclusiveSectionNonce((n) => n + 1);
+      setSearchParams({ tab: 'exclusive_signals', section: 'calendar' }, { replace: true });
+    } else if (tab === 'exclusive_signals' || tab === 'elite_fractal') {
+      setExclusiveSection('live');
+      setExclusiveSectionNonce((n) => n + 1);
+      setSearchParams({ tab: 'exclusive_signals' }, { replace: true });
+    } else {
+      setSearchParams({ tab: normalized }, { replace: true });
+    }
     if (normalized === 'notifications') {
       fetchLatestAuditReport();
     } else if (normalized === 'client_accuracy') {
@@ -711,11 +736,12 @@ export const SuperAdminPanel: React.FC = () => {
         onOpenCommandCenter={() => setIsCommandCenterOpen(true)}
         onLogout={() => { logout(); navigate('/login'); }}
         quickShortcut={{
-          label: 'Performance Calendar',
+          label: 'Elite Fractal Calendar',
           icon: 'calendar',
           tone: 'emerald',
-          title: 'Jump straight to Admin Performance & Session Calendar',
-          onClick: () => navigate('/admin?tab=analytics&sub=performance'),
+          active: activeTab === 'exclusive_signals' && exclusiveSection === 'calendar',
+          title: 'Jump straight to the Super Admin Elite Fractal Performance Calendar',
+          onClick: () => handleSelectTab('elite_fractal_calendar'),
         }}
         twelveDataUsage={twelveDataUsage}
         onRefreshTwelveData={() => fetchTwelveDataUsage(true)}
@@ -938,7 +964,7 @@ export const SuperAdminPanel: React.FC = () => {
             items={[
               { id: 'strategies', label: 'Governance & SnD Rules', icon: 'strategies', badge: strategiesList.length },
               { id: 'sentinel', label: 'Manna Elite Tuning', icon: 'tuning', badge: sentinelSetups.length },
-              { id: 'exclusive_signals', label: 'Classified Intel', icon: 'intel' },
+              { id: 'exclusive_signals', label: 'Elite Fractal (Classified)', icon: 'intel' },
             ]}
           />
         )}
@@ -2639,7 +2665,19 @@ export const SuperAdminPanel: React.FC = () => {
         {/* TAB: Daily Published Trade Ledger, Broker Feed, Classified Intel & System */}
         {activeTab === 'broker_feed' && <BrokerAutoExecutionPanel />}
         {activeTab === 'daily_ledger' && <DailyTradeLedgerPanel />}
-        {activeTab === 'exclusive_signals' && <ExclusiveSignalsDashboard />}
+        {activeTab === 'exclusive_signals' && (
+          <ExclusiveSignalsDashboard
+            initialSection={exclusiveSection}
+            sectionSyncNonce={exclusiveSectionNonce}
+            onSectionChange={(sec) => {
+              setExclusiveSection(sec);
+              setSearchParams(
+                sec === 'live' ? { tab: 'exclusive_signals' } : { tab: 'exclusive_signals', section: sec },
+                { replace: true }
+              );
+            }}
+          />
+        )}
 
         {activeTab === 'system' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>

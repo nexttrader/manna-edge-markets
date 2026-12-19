@@ -348,12 +348,13 @@ export const AdminLandingTiles: React.FC<AdminLandingTilesProps> = ({
           targetTab: 'strategies',
           title: 'Strategies & Tuning',
           description:
-            'Master strategy killswitches, Manna SnD execution & daily cap rules, EdgeFinder rollout, Manna Elite tuning, and Classified Intel.',
+            'Master strategy killswitches, Manna SnD execution & daily cap rules, EdgeFinder rollout, Manna Elite tuning, and Elite Fractal (Classified Intel).',
           icon: 'strategies',
           statLabel: `${strategiesCount} modules`,
           quickLinks: [
             { label: 'Elite Tuning', targetTab: 'sentinel' },
-            { label: 'Classified Intel', targetTab: 'exclusive_signals' },
+            { label: 'Elite Fractal', targetTab: 'exclusive_signals' },
+            { label: 'Elite Fractal Calendar', targetTab: 'elite_fractal_calendar' },
           ],
         },
       ],

@@ -221,13 +221,23 @@ export const AdminCommandCenter: React.FC<AdminCommandCenterProps> = ({
         },
         {
           id: 'vault_exclusive',
-          title: 'Classified Intel',
-          description: 'Private Super Admin exclusive signals dashboard',
+          title: 'Elite Fractal — Classified Intel',
+          description: 'Private Super Admin Elite Fractal signals, runners, telemetry, and analytics',
           category: 'Workspaces',
           icon: 'intel',
           tag: 'Strategies',
           isVault: true,
           onSelect: () => { onSelectTab('exclusive_signals'); onClose(); },
+        },
+        {
+          id: 'vault_elite_fractal_calendar',
+          title: 'Elite Fractal Performance Calendar',
+          description: 'Super Admin exclusive Elite Fractal daily trading calendar, R-multiples, and session audit',
+          category: 'Workspaces',
+          icon: 'calendar',
+          tag: 'Calendar',
+          isVault: true,
+          onSelect: () => { onSelectTab('elite_fractal_calendar'); onClose(); },
         },
         {
           id: 'vault_strategy_comparison',
@@ -344,15 +354,26 @@ export const AdminCommandCenter: React.FC<AdminCommandCenterProps> = ({
           onSelect: () => { onClose(); navigate('/vault-5287'); },
         });
       } else {
-        items.push({
-          id: 'nav_switch_admin',
-          title: 'Switch to Admin Console',
-          description: 'Open operational engine scans, reports, users, and support inbox',
-          category: 'Switch Console',
-          icon: 'shield',
-          tag: 'Admin',
-          onSelect: () => { onClose(); navigate('/admin'); },
-        });
+        items.push(
+          {
+            id: 'nav_switch_admin',
+            title: 'Switch to Admin Console',
+            description: 'Open operational engine scans, reports, users, and support inbox',
+            category: 'Switch Console',
+            icon: 'shield',
+            tag: 'Admin',
+            onSelect: () => { onClose(); navigate('/admin'); },
+          },
+          {
+            id: 'nav_admin_perf_calendar',
+            title: 'Open Admin Performance Calendar',
+            description: 'Jump to the Admin Console SnD & session performance calendar',
+            category: 'Switch Console',
+            icon: 'calendar',
+            tag: 'Admin',
+            onSelect: () => { onClose(); navigate('/admin?tab=analytics&sub=performance'); },
+          }
+        );
       }
     }
 

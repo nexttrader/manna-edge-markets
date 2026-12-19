@@ -557,7 +557,19 @@ const ExclusiveSignalCard: React.FC<{ signal: EdgeSetup; onDismiss: (id: string)
    Main Dashboard Component
    ========================================================================== */
 
-export const ExclusiveSignalsDashboard: React.FC = () => {
+export type ExclusiveSection = 'live' | 'runners' | 'calendar' | 'telemetry' | 'analytics' | 'history' | 'export';
+
+export interface ExclusiveSignalsDashboardProps {
+  initialSection?: ExclusiveSection;
+  sectionSyncNonce?: number;
+  onSectionChange?: (section: ExclusiveSection) => void;
+}
+
+export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps> = ({
+  initialSection = 'live',
+  sectionSyncNonce,
+  onSectionChange,
+}) => {
   const {
     signals,
     historySignals: rawHistorySignals,
@@ -590,7 +602,16 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
     [rawHistorySignals]
   );
 
-  const [activeSection, setActiveSection] = useState<'live' | 'runners' | 'calendar' | 'telemetry' | 'analytics' | 'history' | 'export'>('live');
+  const [activeSection, setActiveSection] = useState<ExclusiveSection>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection, sectionSyncNonce]);
+
+  const handleSelectSection = (next: ExclusiveSection) => {
+    setActiveSection(next);
+    onSectionChange?.(next);
+  };
   const [scanningMarket, setScanningMarket] = useState<'both' | 'forex' | 'futures'>('both');
   const [activeChartSetup, setActiveChartSetup] = useState<EdgeSetup | null>(null);
   const [resettingBaseline, setResettingBaseline] = useState(false);
@@ -892,7 +913,7 @@ export const ExclusiveSignalsDashboard: React.FC = () => {
             role="tab"
             aria-selected={activeSection === tab.id}
             className={`ef-tab-btn${tab.isRunnerTab ? ' is-runner-tab' : ''}`}
-            onClick={() => setActiveSection(tab.id as any)}
+            onClick={() => handleSelectSection(tab.id as ExclusiveSection)}
           >
             {tab.icon}
             <span>{tab.label}</span>
