@@ -87,7 +87,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   const [includeNewsSlippage, setIncludeNewsSlippage] = useState<boolean>(true);
   const [checkIntradayFloatingDip, setCheckIntradayFloatingDip] = useState<boolean>(true);
   const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>('verified');
-  const [dateWindowMode, setDateWindowMode] = useState<DateWindowMode>('all');
+  const [dateWindowMode, setDateWindowMode] = useState<DateWindowMode>('last_30d');
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
 
