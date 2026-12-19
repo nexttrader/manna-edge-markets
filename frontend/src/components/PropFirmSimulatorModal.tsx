@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   getPresetsByMarket,
   type DailyLossType,
@@ -273,7 +274,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
     );
   }, [result]);
 
-  return (
+  return createPortal(
     <div className="pfs-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label="Prop Firm Simulator">
       <div className="pfs-modal" onClick={(e) => e.stopPropagation()}>
         <div className="pfs-header">
@@ -790,6 +791,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

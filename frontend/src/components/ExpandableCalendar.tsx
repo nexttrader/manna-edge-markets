@@ -2338,6 +2338,16 @@ export function ExpandableCalendar({
           />
         )}
 
+        {/* Prop Firm Simulator Modal (Super Admin: Elite Fractal & Manna SnD) */}
+        {enablePropSimulator && showPropSimModal && (
+          <PropFirmSimulatorModal
+            outcomes={propSimStrategyOutcomes}
+            initialMarket={currentMarketFilter === 'forex' ? 'forex' : 'futures'}
+            strategyLabel={propSimulatorLabel}
+            onClose={() => setShowPropSimModal(false)}
+          />
+        )}
+
         {/* Top vs Worst Performing Assets Modal */}
         {showAssetPerfModal && (
           <AssetPerformanceModal
