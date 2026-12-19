@@ -6,9 +6,15 @@ import { mapTimestampToKillzone, isTradingSessionActive } from './killzone-mappe
 import { queryDb } from '../db/database';
 import { createLogger } from '../telemetry/logger';
 import { getLiveQuoteDetails, getLiveCurrentPrice, getLiveCandles, prefetchLiveQuotes } from '../discovery/yahoo-provider';
+import { getInstrumentSpread, deriveBidAsk } from '../discovery/spread-helper';
 import { calculateTradeExcursion } from '../analytics/candle-excursion-service';
 import { getSignalCenterConfig } from '../notifications/signal-center-store';
 import { eliteFractalEvents } from '../notifications/signal-events';
+import {
+  checkTier1NewsWindow,
+  isFuturesDailyFlattenWindow,
+  getEliteFractalPropGuards,
+} from './elite-fractal-news';
 
 export { eliteFractalEvents };
 
@@ -142,10 +148,15 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
       let currentPrice = quote?.price || await getLiveCurrentPrice(setup.instrument);
       if (!currentPrice || currentPrice <= 0) continue;
 
-      const currentBid = quote?.bid || currentPrice;
-      const currentAsk = quote?.ask || currentPrice;
+      const fallbackSpread = getInstrumentSpread(setup.instrument);
+      const derivedQ = deriveBidAsk(currentPrice, setup.instrument, quote?.bid, quote?.ask);
+      const currentBid = quote?.bid && quote.bid > 0 ? quote.bid : derivedQ.bid;
+      const currentAsk = quote?.ask && quote.ask > 0 ? quote.ask : derivedQ.ask;
+      const effectiveSpread = Number(setup.spread_at_entry) > 0
+        ? Number(setup.spread_at_entry)
+        : (quote?.spread && quote.spread > 0 ? quote.spread : fallbackSpread);
 
-      // Comprehensive multi-candle wick analysis across the active phase of the trade.
+      // Comprehensive chronological bar-by-bar candle analysis across the active phase of the trade.
       // For runners or BE-protected setups, only inspect candles strictly AFTER tp1_hit_at / be_moved_at
       // so entry-area candles from before the stop moved to BE never falsely trigger a BE stop-out.
       let existingMeta: Record<string, any> = {};
@@ -159,6 +170,7 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
           : (setup.entry_triggered_at || setup.created_at);
       const strictAfterPhase = isRunnerPre || isBePre;
 
+      let postCandles: any[] = [];
       let maxHigh = currentAsk;
       let minLow = currentBid;
       try {
@@ -181,22 +193,24 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
         }
 
         if (candles && candles.length > 0) {
-          // Only include candles from the active phase onward — never replay pre-entry / pre-TP1 / pre-BE wicks.
-          const post = candles.filter((c: any) => {
-            const t = new Date(c.timestamp).getTime();
-            return strictAfterPhase ? t > anchorMs : t >= anchorMs;
-          });
-          if (post.length > 0) {
-            maxHigh = Math.max(currentAsk, ...post.map((c: any) => c.high));
-            minLow = Math.min(currentBid, ...post.map((c: any) => c.low));
+          // Only include candles from the active phase onward, sorted strictly oldest -> newest
+          postCandles = candles
+            .filter((c: any) => {
+              const t = new Date(c.timestamp).getTime();
+              return strictAfterPhase ? t > anchorMs : t >= anchorMs;
+            })
+            .sort((a: any, b: any) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+          if (postCandles.length > 0) {
+            maxHigh = Math.max(currentAsk, ...postCandles.map((c: any) => Number(c.high)));
+            minLow = Math.min(currentBid, ...postCandles.map((c: any) => Number(c.low)));
           }
         }
       } catch {}
 
       const entryPrice = Number(setup.entry_price_recorded || setup.entry_zone_mid || 0);
       const isRunner = setup.signal_state === 'runner';
-      const isBE = Boolean(setup.is_breakeven);
-      const currentStop = Number(setup.stop || 0);
+      let isBE = Boolean(setup.is_breakeven);
+      let currentStop = Number(setup.stop || 0);
 
       // Robust initial stop & risk derivation:
       let initialStop = setup.initial_stop ? Number(setup.initial_stop) : null;
@@ -207,12 +221,13 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
           : 0;
 
       // If risk is 0 (because initial_stop was null and stop was moved to BE entryPrice):
-      // Derive risk from TP1: tp1 = entryPrice - 2.0 * risk
+      // Derive risk from TP1: tp1 = entryPrice ± 2.0 * risk
       if (risk <= 0 && setup.tp1 && Math.abs(entryPrice - Number(setup.tp1)) > 0) {
         risk = Math.abs(entryPrice - Number(setup.tp1)) / (setup.r_multiple_1 || 2.0);
       }
 
       const isLong = setup.bias === 'long';
+      const digits = setup.instrument?.includes('JPY') ? 3 : (setup.market === 'forex' ? 5 : 2);
 
       // If risk is still 0 (extreme edge case): fallback to standard tick/pip risk
       if (risk <= 0) {
@@ -221,199 +236,270 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
 
       if (!initialStop || initialStop === entryPrice) {
         initialStop = isLong
-          ? Number((entryPrice - risk).toFixed(setup.market === 'forex' ? 5 : 2))
-          : Number((entryPrice + risk).toFixed(setup.market === 'forex' ? 5 : 2));
+          ? Number((entryPrice - risk).toFixed(digits))
+          : Number((entryPrice + risk).toFixed(digits));
       }
+
+      const r1 = Number(setup.r_multiple_1 || 2.0);
+      const r2 = Number(setup.r_multiple_2 || 3.0);
 
       const tp1 = setup.tp1
         ? Number(setup.tp1)
         : isLong
-          ? Number((entryPrice + 2.0 * risk).toFixed(setup.market === 'forex' ? 5 : 2))
-          : Number((entryPrice - 2.0 * risk).toFixed(setup.market === 'forex' ? 5 : 2));
+          ? Number((entryPrice + r1 * risk).toFixed(digits))
+          : Number((entryPrice - r1 * risk).toFixed(digits));
 
       const tp2 = setup.tp2
         ? Number(setup.tp2)
         : isLong
-          ? Number((entryPrice + (setup.r_multiple_2 || 3.0) * risk).toFixed(setup.market === 'forex' ? 5 : 2))
-          : Number((entryPrice - (setup.r_multiple_2 || 3.0) * risk).toFixed(setup.market === 'forex' ? 5 : 2));
-
-      const r1 = setup.r_multiple_1 || 2.0;
-      const r2 = setup.r_multiple_2 || 3.0;
-
-      // Identify lowest price reached
-      const lowestObserved = Math.min(
-        currentPrice > 0 ? currentPrice : Infinity,
-        currentBid > 0 ? currentBid : Infinity,
-        minLow > 0 ? minLow : Infinity
-      );
-
-      // Identify highest price reached
-      const highestObserved = Math.max(
-        currentPrice > 0 ? currentPrice : 0,
-        currentAsk > 0 ? currentAsk : 0,
-        maxHigh > 0 ? maxHigh : 0
-      );
-
-      // Unrealized R multiple reached
-      const maxExcursionR = risk > 0
-        ? isLong
-          ? (highestObserved > 0 ? Number(((highestObserved - entryPrice) / risk).toFixed(2)) : 0)
-          : (lowestObserved !== Infinity ? Number(((entryPrice - lowestObserved) / risk).toFixed(2)) : 0)
-        : 0;
+          ? Number((entryPrice + r2 * risk).toFixed(digits))
+          : Number((entryPrice - r2 * risk).toFixed(digits));
 
       let hit = false;
       let outcomeType = '';
       let exitPrice = isLong ? currentBid : currentAsk;
       let realizedR = 0;
 
-      // Optional +1.0R Breakeven rule (OFF by default — controlled from Super Admin Signal Center)
+      // Check optional Super Admin guards (both OFF by default)
       let efBreakevenAt1REnabled = false;
       try {
         const scCfg = await getSignalCenterConfig();
         efBreakevenAt1REnabled = Boolean(scCfg.efractalBreakevenAt1R);
       } catch {}
 
-      if (efBreakevenAt1REnabled && !isRunner && !isBE && maxExcursionR >= 1.0 && maxExcursionR < r1) {
-        const beNow = new Date().toISOString();
-        let metaObj: any = {};
-        try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
-        metaObj.be_moved_at = beNow;
-        await queryDb(
-          `UPDATE superadmin_edge_setups SET stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, metadata = ? WHERE id = ?`,
-          [entryPrice, initialStop, JSON.stringify(metaObj), setup.id]
-        );
-        setup.stop = entryPrice;
-        setup.initial_stop = initialStop;
-        setup.is_breakeven = 1;
-        setup.metadata = JSON.stringify(metaObj);
-        eliteFractalEvents.emit('ef_setup_breakeven', { ...setup });
-        logger.info({ instrument: setup.instrument, entryPrice }, '🛡️ EliteFractal: +1.0R BE enabled — Stop moved to Breakeven');
+      let futuresFlattenEnabled = false;
+      try {
+        const propGuards = await getEliteFractalPropGuards();
+        futuresFlattenEnabled = propGuards.futuresFlattenEnabled;
+      } catch {}
+
+      // Build ordered price bars to replay: historical post-anchor candles (oldest -> newest)
+      // plus the live quote as the final synthetic bar.
+      // Bid-based candles: Longs exit at Bid (c.low/c.high); Shorts exit at Ask (c.low+spread / c.high+spread).
+      const replayBars: Array<{ high: number; low: number; ts: string; isLive: boolean }> = [
+        ...postCandles.map((c: any) => ({
+          high: isLong ? Number(c.high) : Number(c.high) + effectiveSpread,
+          low: isLong ? Number(c.low) : Number(c.low) + effectiveSpread,
+          ts: c.timestamp,
+          isLive: false,
+        })),
+        {
+          high: isLong ? currentBid : currentAsk,
+          low: isLong ? currentBid : currentAsk,
+          ts: evalNow.toISOString(),
+          isLive: true,
+        },
+      ];
+
+      let promotedToRunner = false;
+      let resolvedBarTs: string | null = null;
+      let runningMaxFavorableR = Number(setup.mfe || 0);
+
+      for (const bar of replayBars) {
+        if (!isLong) {
+          // SHORT exits on Ask (bar.high / bar.low already include spread)
+          const hitStop = bar.high >= currentStop;
+          const hitTp2 = bar.low <= tp2;
+          const hitTp1 = !isRunner && bar.low <= tp1;
+
+          // Conservative tie-break: if SL and TP are BOTH touched inside the same bar, SL ALWAYS wins.
+          if (hitStop) {
+            hit = true;
+            exitPrice = currentStop;
+            resolvedBarTs = bar.ts;
+            if (isRunner) {
+              outcomeType = 'tp1_hit';
+              realizedR = Number((0.80 * r1).toFixed(2));
+            } else if (isBE) {
+              outcomeType = 'be_hit';
+              realizedR = 0.0;
+            } else {
+              outcomeType = 'sl_hit';
+              realizedR = -1.0;
+            }
+            break;
+          }
+
+          if (hitTp2) {
+            hit = true;
+            outcomeType = 'tp2_hit';
+            exitPrice = tp2;
+            resolvedBarTs = bar.ts;
+            realizedR = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
+            break;
+          }
+
+          if (hitTp1) {
+            const now = bar.isLive ? evalNow.toISOString() : bar.ts;
+            const barFavR = risk > 0 ? Number(((entryPrice - bar.low) / risk).toFixed(2)) : r1;
+            let metaObj: any = {};
+            try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
+            metaObj.outcome_type = 'tp1_hit';
+            metaObj.tp1_hit_at = now;
+            metaObj.realized_r = Number((0.80 * r1).toFixed(2));
+            metaObj.mfe_r = Math.max(r1, barFavR, runningMaxFavorableR);
+            metaObj.scale_out = { tp1_pct: 0.80, tp2_pct: 0.20, tp1_r: r1, tp2_r: r2 };
+
+            await queryDb(
+              `UPDATE superadmin_edge_setups SET signal_state = 'runner', stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, mfe = ?, metadata = ? WHERE id = ?`,
+              [entryPrice, initialStop, metaObj.mfe_r, JSON.stringify(metaObj), setup.id]
+            );
+
+            eliteFractalEvents.emit('ef_setup_tp1_hit', {
+              ...setup,
+              signal_state: 'runner',
+              stop: entryPrice,
+              initial_stop: initialStop,
+              is_breakeven: 1,
+              tp1,
+              tp2,
+              metadata: JSON.stringify(metaObj),
+            });
+
+            logger.info(
+              { instrument: setup.instrument, tp1, entryPrice, initialStop, bankedR: metaObj.realized_r, spread: effectiveSpread },
+              '🎯 EliteFractal: TP1 (+2.0R) hit chronologically (ask-adjusted)! Banked 80%. Moved 20% to RUNNER with BE stop.'
+            );
+            promotedToRunner = true;
+            break;
+          }
+
+          const barFavR = risk > 0 ? Number(((entryPrice - bar.low) / risk).toFixed(2)) : 0;
+          if (barFavR > runningMaxFavorableR) runningMaxFavorableR = barFavR;
+
+          // Optional +1.0R BE rule (OFF by default)
+          if (efBreakevenAt1REnabled && !isRunner && !isBE && barFavR >= 1.0 && barFavR < r1) {
+            const beNow = bar.isLive ? evalNow.toISOString() : bar.ts;
+            let metaObj: any = {};
+            try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
+            metaObj.be_moved_at = beNow;
+            await queryDb(
+              `UPDATE superadmin_edge_setups SET stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, metadata = ? WHERE id = ?`,
+              [entryPrice, initialStop, JSON.stringify(metaObj), setup.id]
+            );
+            setup.stop = entryPrice;
+            setup.initial_stop = initialStop;
+            setup.is_breakeven = 1;
+            setup.metadata = JSON.stringify(metaObj);
+            currentStop = entryPrice;
+            isBE = true;
+            eliteFractalEvents.emit('ef_setup_breakeven', { ...setup });
+            logger.info({ instrument: setup.instrument, entryPrice }, '🛡️ EliteFractal: +1.0R BE enabled — Stop moved to Breakeven');
+          }
+        } else {
+          // LONG exits on Bid (bar.high / bar.low are Bid)
+          const hitStop = bar.low <= currentStop;
+          const hitTp2 = bar.high >= tp2;
+          const hitTp1 = !isRunner && bar.high >= tp1;
+
+          // Conservative tie-break: if SL and TP are BOTH touched inside the same bar, SL ALWAYS wins.
+          if (hitStop) {
+            hit = true;
+            exitPrice = currentStop;
+            resolvedBarTs = bar.ts;
+            if (isRunner) {
+              outcomeType = 'tp1_hit';
+              realizedR = Number((0.80 * r1).toFixed(2));
+            } else if (isBE) {
+              outcomeType = 'be_hit';
+              realizedR = 0.0;
+            } else {
+              outcomeType = 'sl_hit';
+              realizedR = -1.0;
+            }
+            break;
+          }
+
+          if (hitTp2) {
+            hit = true;
+            outcomeType = 'tp2_hit';
+            exitPrice = tp2;
+            resolvedBarTs = bar.ts;
+            realizedR = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
+            break;
+          }
+
+          if (hitTp1) {
+            const now = bar.isLive ? evalNow.toISOString() : bar.ts;
+            const barFavR = risk > 0 ? Number(((bar.high - entryPrice) / risk).toFixed(2)) : r1;
+            let metaObj: any = {};
+            try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
+            metaObj.outcome_type = 'tp1_hit';
+            metaObj.tp1_hit_at = now;
+            metaObj.realized_r = Number((0.80 * r1).toFixed(2));
+            metaObj.mfe_r = Math.max(r1, barFavR, runningMaxFavorableR);
+            metaObj.scale_out = { tp1_pct: 0.80, tp2_pct: 0.20, tp1_r: r1, tp2_r: r2 };
+
+            await queryDb(
+              `UPDATE superadmin_edge_setups SET signal_state = 'runner', stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, mfe = ?, metadata = ? WHERE id = ?`,
+              [entryPrice, initialStop, metaObj.mfe_r, JSON.stringify(metaObj), setup.id]
+            );
+
+            eliteFractalEvents.emit('ef_setup_tp1_hit', {
+              ...setup,
+              signal_state: 'runner',
+              stop: entryPrice,
+              initial_stop: initialStop,
+              is_breakeven: 1,
+              tp1,
+              tp2,
+              metadata: JSON.stringify(metaObj),
+            });
+
+            logger.info(
+              { instrument: setup.instrument, tp1, entryPrice, initialStop, bankedR: metaObj.realized_r },
+              '🎯 EliteFractal: TP1 (+2.0R) hit chronologically! Banked 80%. Moved 20% to RUNNER with BE stop.'
+            );
+            promotedToRunner = true;
+            break;
+          }
+
+          const barFavR = risk > 0 ? Number(((bar.high - entryPrice) / risk).toFixed(2)) : 0;
+          if (barFavR > runningMaxFavorableR) runningMaxFavorableR = barFavR;
+
+          // Optional +1.0R BE rule (OFF by default)
+          if (efBreakevenAt1REnabled && !isRunner && !isBE && barFavR >= 1.0 && barFavR < r1) {
+            const beNow = bar.isLive ? evalNow.toISOString() : bar.ts;
+            let metaObj: any = {};
+            try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
+            metaObj.be_moved_at = beNow;
+            await queryDb(
+              `UPDATE superadmin_edge_setups SET stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, metadata = ? WHERE id = ?`,
+              [entryPrice, initialStop, JSON.stringify(metaObj), setup.id]
+            );
+            setup.stop = entryPrice;
+            setup.initial_stop = initialStop;
+            setup.is_breakeven = 1;
+            setup.metadata = JSON.stringify(metaObj);
+            currentStop = entryPrice;
+            isBE = true;
+            eliteFractalEvents.emit('ef_setup_breakeven', { ...setup });
+            logger.info({ instrument: setup.instrument, entryPrice }, '🛡️ EliteFractal: +1.0R BE enabled — Stop moved to Breakeven');
+          }
+        }
       }
 
-      if (!isLong) {
-        // Bearish SELL setups:
-        // Profit is downward: lowest price drops to/below TP2 / TP1.
-        // Loss is upward: highest price rises to/above Stop.
+      if (promotedToRunner) continue;
 
-        // 1. TP2 HIT (80% at TP1 + 20% at TP2)
-        if (lowestObserved <= tp2 || maxExcursionR >= r2 || (setup.mfe && setup.mfe >= r2)) {
-          hit = true;
-          outcomeType = 'tp2_hit';
-          exitPrice = tp2;
-          realizedR = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
-        }
-        // 2. TP1 HIT (Bank 80% at 2.0R, move 20% runner to BE)
-        else if (!isRunner && (lowestObserved <= tp1 || maxExcursionR >= r1 || (setup.mfe && setup.mfe >= r1))) {
-          const now = new Date().toISOString();
-          let metaObj: any = {};
-          try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
-          metaObj.outcome_type = 'tp1_hit';
-          metaObj.tp1_hit_at = now;
-          metaObj.realized_r = Number((0.80 * r1).toFixed(2));
-          metaObj.mfe_r = Math.max(r1, maxExcursionR);
-          metaObj.scale_out = { tp1_pct: 0.80, tp2_pct: 0.20, tp1_r: r1, tp2_r: r2 };
-
-          await queryDb(
-            `UPDATE superadmin_edge_setups SET signal_state = 'runner', stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, mfe = ?, metadata = ? WHERE id = ?`,
-            [entryPrice, initialStop, Math.max(r1, maxExcursionR), JSON.stringify(metaObj), setup.id]
-          );
-
-          eliteFractalEvents.emit('ef_setup_tp1_hit', {
-            ...setup,
-            signal_state: 'runner',
-            stop: entryPrice,
-            initial_stop: initialStop,
-            is_breakeven: 1,
-            tp1,
-            tp2,
-            metadata: JSON.stringify(metaObj)
-          });
-
-          logger.info(
-            { instrument: setup.instrument, tp1, entryPrice, initialStop, bankedR: metaObj.realized_r },
-            '🎯 EliteFractal: TP1 (+2.0R) hit! Banked 80% (+1.60R). Moved 20% to RUNNER with Stop at BE targeting TP2'
-          );
-          continue;
-        }
-        // 3. STOP LOSS / BREAKEVEN HIT
-        else if (highestObserved >= currentStop || currentAsk >= currentStop || (currentPrice > 0 && currentPrice >= currentStop)) {
-          hit = true;
-          exitPrice = currentStop;
-          if (isRunner) {
-            outcomeType = 'tp1_hit';
-            realizedR = Number((0.80 * r1).toFixed(2));
-          } else if (isBE) {
-            outcomeType = 'be_hit';
-            realizedR = 0.0;
-          } else {
-            outcomeType = 'sl_hit';
-            realizedR = -1.0;
-          }
-        }
-      } else {
-        // Bullish BUY setups:
-        // Profit is upward: highest price rises to/above TP2 / TP1.
-        // Loss is downward: lowest price drops to/below Stop.
-
-        // 1. TP2 HIT (80% at TP1 + 20% at TP2)
-        if (highestObserved >= tp2 || maxExcursionR >= r2 || (setup.mfe && setup.mfe >= r2)) {
-          hit = true;
-          outcomeType = 'tp2_hit';
-          exitPrice = tp2;
-          realizedR = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
-        }
-        // 2. TP1 HIT (Bank 80% at 2.0R, move 20% runner to BE)
-        else if (!isRunner && (highestObserved >= tp1 || maxExcursionR >= r1 || (setup.mfe && setup.mfe >= r1))) {
-          const now = new Date().toISOString();
-          let metaObj: any = {};
-          try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
-          metaObj.outcome_type = 'tp1_hit';
-          metaObj.tp1_hit_at = now;
-          metaObj.realized_r = Number((0.80 * r1).toFixed(2));
-          metaObj.mfe_r = Math.max(r1, maxExcursionR);
-          metaObj.scale_out = { tp1_pct: 0.80, tp2_pct: 0.20, tp1_r: r1, tp2_r: r2 };
-
-          await queryDb(
-            `UPDATE superadmin_edge_setups SET signal_state = 'runner', stop = ?, initial_stop = COALESCE(initial_stop, ?), is_breakeven = 1, mfe = ?, metadata = ? WHERE id = ?`,
-            [entryPrice, initialStop, Math.max(r1, maxExcursionR), JSON.stringify(metaObj), setup.id]
-          );
-
-          eliteFractalEvents.emit('ef_setup_tp1_hit', {
-            ...setup,
-            signal_state: 'runner',
-            stop: entryPrice,
-            initial_stop: initialStop,
-            is_breakeven: 1,
-            tp1,
-            tp2,
-            metadata: JSON.stringify(metaObj)
-          });
-
-          logger.info(
-            { instrument: setup.instrument, tp1, entryPrice, initialStop, bankedR: metaObj.realized_r },
-            '🎯 EliteFractal: TP1 (+2.0R) hit! Banked 80% (+1.60R). Moved 20% to RUNNER with Stop at BE targeting TP2'
-          );
-          continue;
-        }
-        // 3. STOP LOSS / BREAKEVEN HIT
-        else if (lowestObserved <= currentStop || currentBid <= currentStop || (currentPrice > 0 && currentPrice <= currentStop)) {
-          hit = true;
-          exitPrice = currentStop;
-          if (isRunner) {
-            outcomeType = 'tp1_hit';
-            realizedR = Number((0.80 * r1).toFixed(2));
-          } else if (isBE) {
-            outcomeType = 'be_hit';
-            realizedR = 0.0;
-          } else {
-            outcomeType = 'sl_hit';
-            realizedR = -1.0;
-          }
+      // Optional 4:05 PM ET Futures Auto-Flatten (for prop-firm daily close compliance)
+      if (!hit && futuresFlattenEnabled && setupMarket === 'futures' && isFuturesDailyFlattenWindow(evalNow, 16, 5)) {
+        hit = true;
+        exitPrice = isLong ? currentBid : currentAsk;
+        resolvedBarTs = evalNow.toISOString();
+        const remainingR = risk > 0
+          ? Number(((isLong ? exitPrice - entryPrice : entryPrice - exitPrice) / risk).toFixed(2))
+          : 0;
+        if (isRunner) {
+          outcomeType = 'daily_flatten_405';
+          realizedR = Number(((0.80 * r1) + (0.20 * Math.max(0, remainingR))).toFixed(2));
+        } else {
+          outcomeType = 'daily_flatten_405';
+          realizedR = Math.max(-1.0, remainingR);
         }
       }
 
       if (hit) {
-        const now = new Date().toISOString();
+        const now = resolvedBarTs || evalNow.toISOString();
         let metaObj: any = {};
         try { metaObj = JSON.parse(setup.metadata || '{}'); } catch {}
 
@@ -452,6 +538,12 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
           }
         }
 
+        // Flag if trade crossed a Tier-1 news window (CPI / NFP / FOMC)
+        const newsHit = checkTier1NewsWindow(new Date(entryTime), 5, 5);
+        const exitNewsHit = checkTier1NewsWindow(new Date(now), 5, 5);
+        const activeNewsLabel = setup.news_event_name || newsHit.eventName || exitNewsHit.eventName || null;
+        const isNewsFlag = Boolean(setup.is_news_window || newsHit.inWindow || exitNewsHit.inWindow);
+
         metaObj.outcome_type = outcomeType;
         metaObj.exit_price = exitPrice;
         metaObj.exit_time = now;
@@ -461,6 +553,12 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
         metaObj.highest_price = highestPrice;
         metaObj.lowest_price = lowestPrice;
         metaObj.duration_min = durationMin;
+        metaObj.spread_used = effectiveSpread;
+        metaObj.chronological_replay = true;
+        if (isNewsFlag) {
+          metaObj.is_news_window = true;
+          metaObj.news_event_name = activeNewsLabel;
+        }
 
         // Capture exit session using killzone mapping
         try {
@@ -481,6 +579,10 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
                mfe = ?, 
                duration_min = ?, 
                exit_reason = ?, 
+               is_news_window = ?,
+               news_event_name = COALESCE(news_event_name, ?),
+               audit_status = 'live_chronological',
+               audit_verified_at = ?,
                metadata = ? 
            WHERE id = ?`,
           [
@@ -492,6 +594,9 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
             mfeR,
             durationMin,
             outcomeType,
+            isNewsFlag ? 1 : 0,
+            activeNewsLabel,
+            evalNow.toISOString(),
             JSON.stringify(metaObj),
             setup.id
           ]
@@ -553,6 +658,17 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
     const now = new Date();
     const kzInfo = mapTimestampToKillzone(now);
 
+    // Optional Prop-Grade News Blackout Guard (OFF by default — controlled in Super Admin Elite Fractal header)
+    const propGuards = await getEliteFractalPropGuards();
+    const newsCheck = checkTier1NewsWindow(now, propGuards.newsWindowMinutes, propGuards.newsWindowMinutes);
+    if (propGuards.newsBlackoutEnabled && newsCheck.inWindow) {
+      logger.info(
+        { eventName: newsCheck.eventName, windowMin: propGuards.newsWindowMinutes },
+        '🛡️ EliteFractal: News Blackout Guard active — skipping new entries during Tier-1 release window'
+      );
+      return { scanned: 0, created: 0 };
+    }
+
     // Use a fallback killzone if we're between sessions (edge case)
     const killzone = kzInfo || {
       killzone: 'asia' as const,
@@ -607,11 +723,20 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
           continue;
         }
 
-        // Validate live current price before executing trade
+        // Validate live current quote (with real Bid/Ask spread) before executing trade
         let currentPrice = 0;
+        let quoteBid = 0;
+        let quoteAsk = 0;
+        let quoteSpread = getInstrumentSpread(candidate.instrument);
         try {
           const quote = await getLiveQuoteDetails(candidate.instrument);
           currentPrice = quote?.price || await getLiveCurrentPrice(candidate.instrument) || 0;
+          if (currentPrice > 0) {
+            const derived = deriveBidAsk(currentPrice, candidate.instrument, quote?.bid, quote?.ask);
+            quoteBid = quote?.bid && quote.bid > 0 ? quote.bid : derived.bid;
+            quoteAsk = quote?.ask && quote.ask > 0 ? quote.ask : derived.ask;
+            quoteSpread = quote?.spread && quote.spread > 0 ? quote.spread : derived.spread;
+          }
         } catch {}
 
         if (currentPrice <= 0) {
@@ -620,6 +745,8 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
         }
 
         const isLong = candidate.bias === 'long';
+        // Real broker market fill: Longs BUY at Ask; Shorts SELL at Bid.
+        const execPrice = isLong ? (quoteAsk || currentPrice) : (quoteBid || currentPrice);
 
         // SAFETY GUARDS:
         // 1. Current price must NEVER be at or beyond the stop loss!
@@ -681,7 +808,6 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
           }
         }
 
-        const execPrice = currentPrice;
         const initialStop = candidate.stop;
         const risk = Math.abs(execPrice - initialStop);
 
@@ -697,26 +823,36 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
           continue;
         }
 
-        const tp1 = candidate.tp1 || (isLong
-          ? Number((execPrice + 2.0 * risk).toFixed(candidate.market === 'forex' ? 5 : 2))
-          : Number((execPrice - 2.0 * risk).toFixed(candidate.market === 'forex' ? 5 : 2)));
-        const tp2 = candidate.tp2 || (isLong
-          ? Number((execPrice + 3.0 * risk).toFixed(candidate.market === 'forex' ? 5 : 2))
-          : Number((execPrice - 3.0 * risk).toFixed(candidate.market === 'forex' ? 5 : 2)));
+        // Always anchor TP1 and TP2 strictly to the ACTUAL fill price (`execPrice`) and real `risk`
+        // so +2.0R is truly +2.0R and +3.0R is truly +3.0R.
+        const r1Target = Number(candidate.r_multiple_1 || 2.0);
+        const r2Target = Number(candidate.r_multiple_2 || 3.0);
+        const priceDigits = isJPYInstrument ? 3 : (candidate.market === 'forex' ? 5 : 2);
+        const tp1 = isLong
+          ? Number((execPrice + r1Target * risk).toFixed(priceDigits))
+          : Number((execPrice - r1Target * risk).toFixed(priceDigits));
+        const tp2 = isLong
+          ? Number((execPrice + r2Target * risk).toFixed(priceDigits))
+          : Number((execPrice - r2Target * risk).toFixed(priceDigits));
 
         const id = `ef_${candidate.instrument.replace(/[^a-z0-9]/gi, '_')}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const ts = new Date().toISOString();
+        const entryNewsCheck = checkTier1NewsWindow(new Date(ts), 5, 5);
 
-        // Enrich metadata with session_found (which killzone the signal was discovered in)
+        // Enrich metadata with session_found, spread, and news window context
         let metaObj: any = {};
         try { metaObj = JSON.parse(candidate.metadata || '{}'); } catch {}
         metaObj.session_found = killzone.killzone;
         metaObj.session_found_at = ts;
         metaObj.trade_id = id;
         metaObj.order_type = 'MARKET';
+        metaObj.spread_at_entry = quoteSpread;
+        metaObj.is_news_window = entryNewsCheck.inWindow;
+        metaObj.news_event_name = entryNewsCheck.eventName;
+        metaObj.tp_anchored_to_fill = true;
         const enrichedMetadata = JSON.stringify(metaObj);
 
-        // INSTANT MARKET EXECUTION: Trade enters immediately at current market price
+        // INSTANT MARKET EXECUTION: Trade enters at real Ask (Long) / Bid (Short)
         await queryDb(
           `INSERT INTO superadmin_edge_setups (
             id, instrument, market, created_at, created_by_run,
@@ -727,8 +863,9 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
             strategy_id, strategy_tier, metadata,
             signal_state, superseded, tradable,
             entry_triggered_at, entry_price_recorded, initial_stop,
-            state_machine_state, state_machine_phase, state_changed_at
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',0,1,?,?,?,?,?,?)`,
+            state_machine_state, state_machine_phase, state_changed_at,
+            spread_at_entry, is_news_window, news_event_name
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',0,1,?,?,?,?,?,?,?,?,?)`,
           [
             id,
             candidate.instrument,
@@ -744,19 +881,22 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
             initialStop,
             tp1,
             tp2,
-            candidate.r_multiple_1 || 2.0,
-            candidate.r_multiple_2 || 3.0,
+            r1Target,
+            r2Target,
             candidate.conviction_score ?? null,
             candidate.liquidity_score ?? null,
             candidate.strategy_id ?? 'elite_fractal',
             candidate.strategy_tier ?? 'elite',
             enrichedMetadata,
             ts, // entry_triggered_at: filled immediately
-            execPrice, // entry_price_recorded: executed at live market price
+            execPrice, // entry_price_recorded: executed at real Bid/Ask
             initialStop, // initial_stop
             'ENTRY_READY',
             'ENTRY_READY',
-            ts
+            ts,
+            quoteSpread,
+            entryNewsCheck.inWindow ? 1 : 0,
+            entryNewsCheck.eventName
           ]
         );
 

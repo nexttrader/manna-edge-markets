@@ -590,12 +590,19 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
     getExportUrl,
     continuousScanEnabled,
     togglingContinuousScan,
-    setContinuousScan
+    setContinuousScan,
+    propGuards,
+    savingPropGuards,
+    updatePropGuards
   } = useExclusiveSignals();
 
-  const outcomes = React.useMemo(
-    () => (rawOutcomes || []).filter((o) => !isWeekendTrade(o) && !isHiddenCalendarMonthTrade(o)),
+  const allNonWeekendOutcomes = React.useMemo(
+    () => (rawOutcomes || []).filter((o) => !isWeekendTrade(o)),
     [rawOutcomes]
+  );
+  const outcomes = React.useMemo(
+    () => allNonWeekendOutcomes.filter((o) => !isHiddenCalendarMonthTrade(o)),
+    [allNonWeekendOutcomes]
   );
   const historySignals = React.useMemo(
     () => (rawHistorySignals || []).filter((s) => !isWeekendTrade(s)),
@@ -1062,7 +1069,7 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
               <div>
                 <div className="ef-info-banner-title">Manna Elite (Elite Fractal) Performance Calendar</div>
                 <div className="ef-info-banner-desc">
-                  Daily trading session breakdown, Forex vs. Futures journaling, R-multiples, and win/loss audit for Super Admin.
+                  Daily trading session breakdown, Forex vs. Futures journaling, R-multiples, and verified prop-grade audit for Super Admin.
                 </div>
               </div>
             </div>
@@ -1079,6 +1086,50 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
             </div>
           </div>
 
+          <div
+            className="console-surface-inset"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              padding: '11px 14px',
+              borderRadius: '10px',
+              border: '1px solid rgba(179, 136, 255, 0.22)',
+              background: 'rgba(17, 10, 31, 0.8)',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f3effb' }}>
+                Live Prop-Firm Execution Guards (Elite Fractal Only)
+              </span>
+              <span style={{ fontSize: '0.73rem', color: '#9e93b8' }}>
+                Optional live protections: pause new entries around CPI/NFP/FOMC releases or auto-close Futures at 4:05 PM ET.
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+              <button
+                type="button"
+                className={`console-btn console-btn-sm ${propGuards.newsBlackoutEnabled ? 'console-btn-vault' : ''}`}
+                disabled={savingPropGuards}
+                onClick={() => updatePropGuards({ newsBlackoutEnabled: !propGuards.newsBlackoutEnabled })}
+                title="Pause new Elite Fractal signals within ±15 minutes of official CPI, NFP, or FOMC releases"
+              >
+                News Blackout (±{propGuards.newsWindowMinutes}m): {propGuards.newsBlackoutEnabled ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                className={`console-btn console-btn-sm ${propGuards.futuresFlattenEnabled ? 'console-btn-success' : ''}`}
+                disabled={savingPropGuards}
+                onClick={() => updatePropGuards({ futuresFlattenEnabled: !propGuards.futuresFlattenEnabled })}
+                title="Automatically close open Futures positions between 4:05 PM and 5:59 PM ET for prop-firm daily close rules"
+              >
+                4:05 PM ET Futures Flatten: {propGuards.futuresFlattenEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+
           <ExpandableCalendar
             outcomes={outcomes}
             strategyFilter="elite_fractal"
@@ -1092,6 +1143,9 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
             showDailyTradeCount={true}
             consoleTheme={true}
             defaultExpanded={true}
+            enablePropSimulator={true}
+            propSimulatorLabel="Elite Fractal"
+            propSimulatorOutcomes={allNonWeekendOutcomes}
           />
         </div>
       )}

@@ -3,6 +3,7 @@ import type { EdgeSetup } from '../types';
 import { API_BASE } from '../config';
 import { SetupChartModal } from './SetupChartModal';
 import { AssetPerformanceModal } from './AssetPerformanceModal';
+import { PropFirmSimulatorModal } from './PropFirmSimulatorModal';
 import { formatTelegramTradeId } from '../utils/tradeId';
 import {
   buildMacroEventsMap,
@@ -235,6 +236,9 @@ interface ExpandableCalendarProps {
   viewerMode?: 'super_admin' | 'compact';
   consoleTheme?: boolean;
   defaultExpanded?: boolean;
+  enablePropSimulator?: boolean;
+  propSimulatorLabel?: string;
+  propSimulatorOutcomes?: Outcome[];
 }
 
 function getOutcomeMarket(trade: Outcome): 'forex' | 'futures' {
@@ -281,6 +285,9 @@ export function ExpandableCalendar({
   viewerMode = 'super_admin',
   consoleTheme = false,
   defaultExpanded = false,
+  enablePropSimulator = false,
+  propSimulatorLabel = 'Elite Fractal',
+  propSimulatorOutcomes,
 }: ExpandableCalendarProps) {
   const isCompactViewer = viewerMode === 'compact';
   const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
@@ -312,6 +319,7 @@ export function ExpandableCalendar({
   const [selectedDayStr, setSelectedDayStr] = useState<string | null>(null);
   const [selectedReviewSetup, setSelectedReviewSetup] = useState<EdgeSetup | null>(null);
   const [showAssetPerfModal, setShowAssetPerfModal] = useState<boolean>(false);
+  const [showPropSimModal, setShowPropSimModal] = useState<boolean>(false);
   const [copiedTradeId, setCopiedTradeId] = useState<string | null>(null);
   const [riskPerR, setRiskPerR] = useState<number>(100); // User adjustable risk size in USD
   const [liveMacroEvents, setLiveMacroEvents] = useState<LiveFeedEventLike[]>([]);
@@ -1395,6 +1403,27 @@ export function ExpandableCalendar({
                     aria-label="Risk per trade in USD"
                   />
                 </label>
+              )}
+
+              {!isCompactViewer && enablePropSimulator && (
+                <button
+                  type="button"
+                  className="console-btn console-btn-sm"
+                  style={{
+                    borderColor: 'rgba(212, 175, 55, 0.55)',
+                    background: 'rgba(212, 175, 55, 0.14)',
+                    color: '#fae69e',
+                    fontWeight: 700,
+                  }}
+                  onClick={() => setShowPropSimModal(true)}
+                  title="Test these trades against Futures & Forex prop firm rules with real whole-contract sizing, fees, slippage, and 4:10 PM ET close checks"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                  <span>Prop Firm Simulator</span>
+                </button>
               )}
 
               {!isCompactViewer && (
@@ -3222,6 +3251,16 @@ export function ExpandableCalendar({
         <SetupChartModal
           setup={selectedReviewSetup}
           onClose={() => setSelectedReviewSetup(null)}
+        />
+      )}
+
+      {/* Prop Firm Simulator Modal (enabled on Elite Fractal first) */}
+      {enablePropSimulator && showPropSimModal && (
+        <PropFirmSimulatorModal
+          outcomes={propSimulatorOutcomes && propSimulatorOutcomes.length > 0 ? propSimulatorOutcomes : combinedOutcomes}
+          initialMarket={currentMarketFilter === 'forex' ? 'forex' : 'futures'}
+          strategyLabel={propSimulatorLabel}
+          onClose={() => setShowPropSimModal(false)}
         />
       )}
 

@@ -103,6 +103,16 @@ export function useExclusiveSignals() {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [continuousScanEnabled, setContinuousScanEnabled] = useState<boolean>(true);
   const [togglingContinuousScan, setTogglingContinuousScan] = useState(false);
+  const [propGuards, setPropGuards] = useState<{
+    newsBlackoutEnabled: boolean;
+    newsWindowMinutes: number;
+    futuresFlattenEnabled: boolean;
+  }>({
+    newsBlackoutEnabled: false,
+    newsWindowMinutes: 15,
+    futuresFlattenEnabled: false,
+  });
+  const [savingPropGuards, setSavingPropGuards] = useState(false);
   const activeSignalSignatureRef = useRef<string | null>(null);
   const lastArchiveFetchAtRef = useRef<number>(0);
 
@@ -144,15 +154,24 @@ export function useExclusiveSignals() {
         'x-user-role': 'super_admin'
       };
 
-      const [signalsRes, telemetryRes, continuousScanRes] = await Promise.all([
+      const [signalsRes, telemetryRes, continuousScanRes, propGuardsRes] = await Promise.all([
         fetch(`${API_BASE}/api/super-admin/exclusive-signals`, { headers }),
         fetch(`${API_BASE}/api/super-admin/exclusive-signals/state-machine`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/continuous-scan`, { headers }).catch(() => null)
+        fetch(`${API_BASE}/api/super-admin/exclusive-signals/continuous-scan`, { headers }).catch(() => null),
+        fetch(`${API_BASE}/api/super-admin/exclusive-signals/prop-guards`, { headers }).catch(() => null)
       ]);
 
       if (continuousScanRes && continuousScanRes.ok) {
         const data = await continuousScanRes.json();
         if (typeof data.enabled === 'boolean') setContinuousScanEnabled(data.enabled);
+      }
+      if (propGuardsRes && propGuardsRes.ok) {
+        const g = await propGuardsRes.json();
+        setPropGuards({
+          newsBlackoutEnabled: Boolean(g.newsBlackoutEnabled),
+          newsWindowMinutes: Number(g.newsWindowMinutes || 15),
+          futuresFlattenEnabled: Boolean(g.futuresFlattenEnabled),
+        });
       }
       if (signalsRes.ok) {
         const data = await signalsRes.json();
@@ -286,6 +305,30 @@ export function useExclusiveSignals() {
     }
   }, []);
 
+  const updatePropGuards = useCallback(async (patch: Partial<{ newsBlackoutEnabled: boolean; newsWindowMinutes: number; futuresFlattenEnabled: boolean }>) => {
+    setSavingPropGuards(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/super-admin/exclusive-signals/prop-guards`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-role': 'super_admin'
+        },
+        body: JSON.stringify(patch)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update prop guards');
+      setPropGuards({
+        newsBlackoutEnabled: Boolean(data.newsBlackoutEnabled),
+        newsWindowMinutes: Number(data.newsWindowMinutes || 15),
+        futuresFlattenEnabled: Boolean(data.futuresFlattenEnabled),
+      });
+      return data;
+    } finally {
+      setSavingPropGuards(false);
+    }
+  }, []);
+
   const getExportUrl = useCallback((startDate?: string, endDate?: string, sinceReset?: boolean) => {
     const params = new URLSearchParams();
     if (startDate) params.set('start_date', startDate);
@@ -315,6 +358,9 @@ export function useExclusiveSignals() {
     getExportUrl,
     continuousScanEnabled,
     togglingContinuousScan,
-    setContinuousScan
+    setContinuousScan,
+    propGuards,
+    savingPropGuards,
+    updatePropGuards
   };
 }

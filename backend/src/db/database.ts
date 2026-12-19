@@ -160,6 +160,11 @@ export async function initializeDatabase(): Promise<void> {
                     `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION`,
                     `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS realized_r DOUBLE PRECISION`,
                     `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS exit_reason TEXT`,
+                    `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS spread_at_entry DOUBLE PRECISION`,
+                    `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS is_news_window INTEGER DEFAULT 0`,
+                    `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS news_event_name TEXT`,
+                    `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS audit_status TEXT`,
+                    `ALTER TABLE superadmin_edge_setups ADD COLUMN IF NOT EXISTS audit_verified_at TEXT`,
                     `CREATE TABLE IF NOT EXISTS superadmin_strategy_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)`,
                     `UPDATE superadmin_edge_setups SET signal_state = 'active', entry_triggered_at = COALESCE(entry_triggered_at, created_at), entry_price_recorded = COALESCE(entry_price_recorded, entry_zone_mid), initial_stop = COALESCE(initial_stop, stop) WHERE signal_state = 'awaiting_entry'`,
                     `CREATE TABLE IF NOT EXISTS signal_center_config (id TEXT PRIMARY KEY DEFAULT 'current', config_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -948,6 +953,11 @@ export async function initializeDatabase(): Promise<void> {
       try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN exit_price REAL`); } catch {}
       try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN realized_r REAL`); } catch {}
       try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN exit_reason TEXT`); } catch {}
+      try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN spread_at_entry REAL`); } catch {}
+      try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN is_news_window INTEGER DEFAULT 0`); } catch {}
+      try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN news_event_name TEXT`); } catch {}
+      try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN audit_status TEXT`); } catch {}
+      try { db.exec(`ALTER TABLE superadmin_edge_setups ADD COLUMN audit_verified_at TEXT`); } catch {}
       try { db.exec(`CREATE TABLE IF NOT EXISTS superadmin_strategy_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)`); } catch {}
       try { db.exec(`UPDATE superadmin_edge_setups SET signal_state = 'active', entry_triggered_at = COALESCE(entry_triggered_at, created_at), entry_price_recorded = COALESCE(entry_price_recorded, entry_zone_mid), initial_stop = COALESCE(initial_stop, stop) WHERE signal_state = 'awaiting_entry'`); } catch {}
       try { db.exec(`CREATE TABLE IF NOT EXISTS signal_center_config (id TEXT PRIMARY KEY DEFAULT 'current', config_json TEXT NOT NULL, updated_at TEXT NOT NULL)`); } catch {}

@@ -2479,7 +2479,7 @@ router.get('/exclusive-signals/outcomes', verifySuperAdmin, async (req: Request,
       sql += ` AND created_at >= ?`;
       params.push(resetAt);
     }
-    sql += ` ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT 500`;
+    sql += ` ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT 2500`;
 
     const rawRows = await queryDb<any>(sql, params);
     const rows = rawRows.filter((s: any) => {
@@ -2508,8 +2508,12 @@ router.get('/exclusive-signals/outcomes', verifySuperAdmin, async (req: Request,
       const isBeHit = s.invalidation_reason === 'be_hit' || meta.outcome_type === 'be_hit';
       const isSlHit = s.invalidation_reason === 'sl_hit' || meta.outcome_type === 'sl_hit';
 
+      const isFlatten = s.invalidation_reason === 'daily_flatten_405' || s.invalidation_reason === 'eod_flatten' || meta.outcome_type === 'daily_flatten_405';
+
       let realizedR: number;
-      if (isTp2Hit) {
+      if (isFlatten && (s.realized_r !== null && s.realized_r !== undefined)) {
+        realizedR = Number(s.realized_r);
+      } else if (isTp2Hit) {
         realizedR = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
       } else if (isTp1Achieved) {
         realizedR = Number((0.80 * r1).toFixed(2));
@@ -2559,6 +2563,11 @@ router.get('/exclusive-signals/outcomes', verifySuperAdmin, async (req: Request,
         created_at: s.created_at,
         setup_market: detectedMarket,
         invalidation_reason: s.invalidation_reason || meta.outcome_type,
+        spread_at_entry: s.spread_at_entry !== null && s.spread_at_entry !== undefined ? Number(s.spread_at_entry) : (meta.spread_at_entry ?? meta.spread_used ?? null),
+        is_news_window: Boolean(s.is_news_window || meta.is_news_window),
+        news_event_name: s.news_event_name || meta.news_event_name || null,
+        audit_status: s.audit_status || meta.audit_status || null,
+        audit_verified_at: s.audit_verified_at || meta.audit_verified_at || null,
         trade_id: s.id,
         metadata: s.metadata
       };
@@ -2706,7 +2715,7 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
       sql += ` WHERE created_at >= ?`;
       params.push(resetAt);
     }
-    sql += ` ORDER BY created_at DESC LIMIT 500`;
+    sql += ` ORDER BY created_at DESC LIMIT 2500`;
 
     const rawAllSignals = await queryDb<any>(sql, params);
     const allSignals = rawAllSignals.filter((s: any) => !isWeekendTrade({
@@ -2752,15 +2761,18 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
           if (s.mfe !== null && s.mfe !== undefined) { totalMfe += Number(s.mfe); mfeCount++; }
           else if (meta.mfe_r !== undefined) { totalMfe += Number(meta.mfe_r); mfeCount++; }
 
+          const isFlatten = meta.outcome_type === 'daily_flatten_405' || s.invalidation_reason === 'daily_flatten_405' || s.invalidation_reason === 'eod_flatten';
           const isTp2Hit = meta.outcome_type === 'tp2_hit' || s.invalidation_reason === 'tp2_hit';
-          const isTp1Achieved = !isTp2Hit && (s.invalidation_reason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit' || s.invalidation_reason?.includes('tp1'));
-          const isBeHit = meta.outcome_type === 'be_hit' || s.invalidation_reason?.includes('be') || s.invalidation_reason?.includes('breakeven');
-          const isSlHit = meta.outcome_type === 'sl_hit' || s.invalidation_reason?.includes('sl') || s.invalidation_reason?.includes('stop');
+          const isTp1Achieved = !isTp2Hit && !isFlatten && (s.invalidation_reason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit' || s.invalidation_reason?.includes('tp1'));
+          const isBeHit = !isFlatten && (meta.outcome_type === 'be_hit' || s.invalidation_reason?.includes('be') || s.invalidation_reason?.includes('breakeven'));
+          const isSlHit = !isFlatten && (meta.outcome_type === 'sl_hit' || s.invalidation_reason?.includes('sl') || s.invalidation_reason?.includes('stop'));
 
           const r1 = Number(s.r_multiple_1 || 2.0);
           const r2 = 3.0;
 
-          if (isTp2Hit) {
+          if (isFlatten && s.realized_r !== null && s.realized_r !== undefined) {
+            rVal = Number(s.realized_r);
+          } else if (isTp2Hit) {
             rVal = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
           } else if (isTp1Achieved) {
             rVal = Number((0.80 * r1).toFixed(2));
@@ -2969,6 +2981,35 @@ router.put('/exclusive-signals/continuous-scan', verifySuperAdmin, async (req: R
       message: enabled
         ? 'Elite Fractal continuous scanning enabled (every 5 minutes).'
         : 'Elite Fractal continuous scanning disabled. Open trades will still be tracked to resolution.'
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/exclusive-signals/prop-guards', verifySuperAdmin, async (_req: Request, res: Response) => {
+  try {
+    const { getEliteFractalPropGuards } = await import('../scheduler/elite-fractal-news');
+    const guards = await getEliteFractalPropGuards();
+    return res.json({ success: true, ...guards });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/exclusive-signals/prop-guards', verifySuperAdmin, async (req: Request, res: Response) => {
+  try {
+    const { newsBlackoutEnabled, newsWindowMinutes, futuresFlattenEnabled } = req.body || {};
+    const { setEliteFractalPropGuards } = await import('../scheduler/elite-fractal-news');
+    const guards = await setEliteFractalPropGuards({
+      ...(typeof newsBlackoutEnabled === 'boolean' ? { newsBlackoutEnabled } : {}),
+      ...(typeof futuresFlattenEnabled === 'boolean' ? { futuresFlattenEnabled } : {}),
+      ...(typeof newsWindowMinutes === 'number' ? { newsWindowMinutes } : {}),
+    });
+    return res.json({
+      success: true,
+      ...guards,
+      message: 'Elite Fractal prop-firm execution guards updated.'
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
