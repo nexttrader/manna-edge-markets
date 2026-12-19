@@ -239,6 +239,7 @@ interface ExpandableCalendarProps {
   enablePropSimulator?: boolean;
   propSimulatorLabel?: string;
   propSimulatorOutcomes?: Outcome[];
+  assetPerfOutcomes?: Outcome[];
 }
 
 function getOutcomeMarket(trade: Outcome): 'forex' | 'futures' {
@@ -288,6 +289,7 @@ export function ExpandableCalendar({
   enablePropSimulator = false,
   propSimulatorLabel = 'Elite Fractal',
   propSimulatorOutcomes,
+  assetPerfOutcomes,
 }: ExpandableCalendarProps) {
   const isCompactViewer = viewerMode === 'compact';
   const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
@@ -750,16 +752,18 @@ export function ExpandableCalendar({
   }, [propSimulatorOutcomes, combinedOutcomes, strategyFilter, activeStyleFilter]);
 
   // Base outcomes for AssetPerformanceModal: preserves strategy, scalp v2 rules, and market filter
-  // while keeping all trading styles and EdgeFinder confluence degrees available to filter inside the modal
+  // while keeping all trading styles and EdgeFinder confluence degrees available to filter inside the modal.
+  // When `assetPerfOutcomes` is passed (e.g. Elite Fractal full history), "All Time" includes hidden calendar months too.
   const assetPerfBaseOutcomes = useMemo(() => {
-    return combinedOutcomes.filter(o => {
+    const source = assetPerfOutcomes && assetPerfOutcomes.length > 0 ? assetPerfOutcomes : combinedOutcomes;
+    return source.filter(o => {
       const style = getTradeStyleCategory(o);
       if (style === 'intraday' && !matchesStrategy(o.strategy_id)) return false;
       if (!matchesNewScalpRules(o)) return false;
       if (currentMarketFilter !== 'all' && getOutcomeMarket(o) !== currentMarketFilter) return false;
       return true;
     });
-  }, [combinedOutcomes, strategyFilter, currentMarketFilter, applyNewScalpRules]);
+  }, [assetPerfOutcomes, combinedOutcomes, strategyFilter, currentMarketFilter, applyNewScalpRules]);
 
   const processedOutcomes = useMemo(() => {
     // Group by Trading Day

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getTodayPlainDateStr } from '../data/macroCalendarDates';
 import {
+  getAccurateRealizedR,
   getEffectiveRealizedR,
   getETTradingDayAndSession,
   getTradeMarketCategory,
@@ -85,6 +86,12 @@ export interface AssetPerfOutcomeLike {
   stop?: number;
   r_multiple_1?: number;
   r_multiple_2?: number;
+  mfe?: number | null;
+  mfe_r?: number | null;
+  mae?: number | null;
+  mae_r?: number | null;
+  audit_status?: string | null;
+  metadata?: string | Record<string, unknown> | null;
   time_exited?: string;
   execution_time?: string;
   created_at?: string;
@@ -399,10 +406,10 @@ export function AssetPerformanceModal({
 
       const instrument = (o.instrument || 'UNKNOWN').trim();
       const market = getTradeMarketCategory(o);
+      const grossR = getAccurateRealizedR(o, exitProfile);
       const r = getEffectiveRealizedR(o, includeFees, exitProfile);
-      const ot = String(o.outcome_type || o.invalidation_reason || '').toLowerCase();
-      const isWin = ot.includes('tp') || (ot.includes('be') && Boolean(o.was_runner));
-      const isLoss = ot.includes('sl') || ot.includes('stop');
+      const isWin = grossR > 0.005;
+      const isLoss = grossR < -0.005;
 
       let entry = map.get(instrument);
       if (!entry) {
@@ -490,6 +497,17 @@ export function AssetPerformanceModal({
       hasMixedSigns: mixed,
     };
   }, [dateFilteredRows, activeStyleFilter, selectedDegrees, hasAnyConfluenceData, confluenceLoaded, includeFees, exitProfile]);
+
+  const verifiedAuditCount = useMemo(
+    () =>
+      outcomes.filter(
+        (o) =>
+          o.audit_status === 'verified_1m' ||
+          o.audit_status === 'verified_5m' ||
+          o.audit_status === 'live_chronological'
+      ).length,
+    [outcomes]
+  );
 
   const activeStyleLabel =
     activeStyleFilter === 'scalp'
@@ -704,6 +722,11 @@ export function AssetPerformanceModal({
                 {includeFees ? 'Net of Fees' : 'Gross R'}
               </span>
               <span className="context-pill">${riskPerR}/R</span>
+              {verifiedAuditCount > 0 && (
+                <span className="context-pill is-fees-on" title="Verified chronologically against 1m/5m historical candles with Ask/Bid spread and SL-first tie-breaking">
+                  Verified Audit ({verifiedAuditCount}/{outcomes.length})
+                </span>
+              )}
             </div>
           </div>
 

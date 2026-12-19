@@ -1146,6 +1146,7 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
             enablePropSimulator={true}
             propSimulatorLabel="Elite Fractal"
             propSimulatorOutcomes={allNonWeekendOutcomes}
+            assetPerfOutcomes={allNonWeekendOutcomes}
           />
         </div>
       )}
