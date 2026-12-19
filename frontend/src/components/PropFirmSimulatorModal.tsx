@@ -73,6 +73,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   const [unaffordableMode, setUnaffordableMode] = useState<UnaffordableMode>('skip');
   const [includeFeesAndSlippage, setIncludeFeesAndSlippage] = useState<boolean>(true);
   const [includeNewsSlippage, setIncludeNewsSlippage] = useState<boolean>(true);
+  const [checkIntradayFloatingDip, setCheckIntradayFloatingDip] = useState<boolean>(true);
   const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>('verified');
   const [dateWindowMode, setDateWindowMode] = useState<DateWindowMode>('all');
   const [customStartDate, setCustomStartDate] = useState<string>('');
@@ -151,6 +152,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
       unaffordableMode,
       includeFeesAndSlippage,
       includeNewsSlippage,
+      checkIntradayFloatingDip,
       dataSourceMode: effectiveDataSource,
       dateWindowMode,
       customStartDate,
@@ -177,6 +179,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
     unaffordableMode,
     includeFeesAndSlippage,
     includeNewsSlippage,
+    checkIntradayFloatingDip,
     effectiveDataSource,
     dateWindowMode,
     customStartDate,
@@ -543,6 +546,14 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                 />
                 <span>Extra CPI/NFP/FOMC Spike Slippage</span>
               </label>
+              <label className="pfs-check" title="Checks each trade's real mid-trade adverse dip (MAE, clamped to 1.0R) against Hard Daily Loss and Max Drawdown before the trade recovered">
+                <input
+                  type="checkbox"
+                  checked={checkIntradayFloatingDip}
+                  onChange={(e) => setCheckIntradayFloatingDip(e.target.checked)}
+                />
+                <span>Check Intra-Trade Floating Dip (MAE)</span>
+              </label>
               {market === 'futures' && (
                 <label className="pfs-check">
                   <input
@@ -680,6 +691,11 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                 Over-Risked (1 Min Unit): <strong>{result.overRiskedCount}</strong>
               </span>
             )}
+            {result.intradayEquityBreach && (
+              <span className="pfs-stat-pill is-warn">
+                Breached Mid-Trade (Floating Dip)
+              </span>
+            )}
             {market === 'futures' && (
               <span className="pfs-stat-pill is-info">
                 4:10 PM ET Flattened: <strong>{result.flattened410Count}</strong>
@@ -785,6 +801,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                                 </span>
                               )}
                               {r.used410Flatten && <span className="pfs-badge is-flat">4:10 ET</span>}
+                              {r.intradayDipBreach && <span className="pfs-badge is-loss">FLOATING DIP</span>}
                               {r.overRisked && <span className="pfs-badge is-news">OVER-RISK</span>}
                               {r.auditChanged && <span className="pfs-badge is-audit">FIXED</span>}
                             </span>

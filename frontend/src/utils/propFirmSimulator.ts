@@ -32,6 +32,7 @@ export interface PropSimConfig {
   unaffordableMode: UnaffordableMode;
   includeFeesAndSlippage: boolean;
   includeNewsSlippage: boolean;
+  checkIntradayFloatingDip?: boolean;
   dataSourceMode: DataSourceMode;
   dateWindowMode: DateWindowMode;
   customStartDate?: string;
@@ -88,6 +89,7 @@ export interface SimTradeRow {
   newsCapApplied: boolean;
   auditChanged: boolean;
   auditStatus?: string | null;
+  intradayDipBreach?: boolean;
   contractsOrLots: number;
   actualRiskUsd: number;
   targetRiskUsd: number;
@@ -119,6 +121,7 @@ export interface PropSimResult {
   verdictSummary: string;
   verdictEventDate?: string;
   verdictEventInstrument?: string;
+  intradayEquityBreach: boolean;
   startingBalance: number;
   endingBalance: number;
   netPnlUsd: number;
@@ -185,6 +188,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     unaffordableMode,
     includeFeesAndSlippage,
     includeNewsSlippage,
+    checkIntradayFloatingDip = true,
     dataSourceMode,
     dateWindowMode,
     customStartDate,
@@ -250,6 +254,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
   let verdictSummary = '';
   let verdictEventDate = '';
   let verdictEventInstrument = '';
+  let intradayEquityBreach = false;
   let passedDate = '';
   let passedInstrument = '';
   let hasPassedTarget = false;
@@ -626,6 +631,99 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     }
 
     const netPnlUsd = grossPnlUsd - feesUsd - slippageUsd;
+    let eventLabel: string | undefined;
+    let intradayDipBreach = false;
+
+    // Real-time intra-trade floating equity (MAE) breach check:
+    // Catches trades that dipped into floating loss and breached Max DD or Hard Daily Loss
+    // BEFORE later recovering to finish at profit or breakeven. Clamped to <= 1.0R so stale/post-stop wicks never fake a breach.
+    const rawMaeR = Number(trade.mae ?? meta.mae_r ?? 0);
+    const clampedMaeR =
+      !used410Flatten && Number.isFinite(rawMaeR) && rawMaeR > 0 ? Math.min(rawMaeR, 1.0) : 0;
+
+    if (checkIntradayFloatingDip && clampedMaeR > 0 && baseR >= 0) {
+      const floatingDipUsd = clampedMaeR * actualRiskUsd + feesUsd;
+      const floatingEquityLow = balance - floatingDipUsd;
+      const floatingDayPnlLow = dayPnl - floatingDipUsd;
+
+      if (floatingEquityLow <= floor) {
+        blown = true;
+        intradayEquityBreach = true;
+        intradayDipBreach = true;
+        balance = floatingEquityLow;
+        dayPnl = floatingDayPnlLow;
+        dailyTotals.set(dateStr, (dailyTotals.get(dateStr) || 0) - floatingDipUsd);
+        verdict = 'BLOWN_MAX_DD';
+        verdictTitle = 'Account Blown — Intra-Trade Drawdown';
+        verdictEventDate = dateStr;
+        verdictEventInstrument = inst;
+        verdictSummary = `Floating equity dipped to $${floatingEquityLow.toFixed(2)} (-${clampedMaeR.toFixed(2)}R mid-trade) during ${inst} on ${dateStr}, breaching the $${floor.toFixed(2)} floor before the trade recovered to ${outcomeLabel}.`;
+        eventLabel = `FLOATING DD (${inst})`;
+      } else if (dailyLossUsd > 0 && floatingDayPnlLow <= -dailyLossUsd) {
+        if (dailyLossType === 'hard_breach') {
+          blown = true;
+          intradayEquityBreach = true;
+          intradayDipBreach = true;
+          balance = floatingEquityLow;
+          dayPnl = floatingDayPnlLow;
+          dailyTotals.set(dateStr, (dailyTotals.get(dateStr) || 0) - floatingDipUsd);
+          verdict = 'BLOWN_DAILY_LOSS';
+          verdictTitle = 'Account Blown — Intra-Trade Daily Limit';
+          verdictEventDate = dateStr;
+          verdictEventInstrument = inst;
+          verdictSummary = `Floating daily loss dipped to -$${Math.abs(floatingDayPnlLow).toFixed(2)} (-${clampedMaeR.toFixed(2)}R mid-trade) during ${inst} on ${dateStr}, breaching the hard $${dailyLossUsd.toFixed(0)} daily limit before the trade recovered to ${outcomeLabel}.`;
+          eventLabel = `FLOATING DLL (${inst})`;
+        } else if (dailyLossType === 'soft_pause' && !dayLocked) {
+          dayLocked = true;
+          eventLabel = `Daily Pause (${dateStr})`;
+        }
+      }
+    }
+
+    if (intradayDipBreach) {
+      tradesTaken++;
+      losses++;
+      totalFeesUsd += feesUsd;
+      ledger.push({
+        id: String(trade.id || trade.setup_id || `${dateStr}_${ledger.length}`),
+        dateStr,
+        timeStr,
+        instrument: inst,
+        displayUnit,
+        bias,
+        status: 'taken',
+        outcomeLabel: `${outcomeLabel} (DIP)`,
+        grossR: -clampedMaeR,
+        used410Flatten,
+        isNewsTrade,
+        newsEventName,
+        newsCapApplied: false,
+        auditChanged,
+        auditStatus: trade.audit_status || meta.audit_status || null,
+        intradayDipBreach: true,
+        contractsOrLots: units,
+        actualRiskUsd: Number(actualRiskUsd.toFixed(2)),
+        targetRiskUsd: riskUsd,
+        overRisked,
+        grossPnlUsd: Number((-clampedMaeR * actualRiskUsd).toFixed(2)),
+        feesUsd: Number(feesUsd.toFixed(2)),
+        slippageUsd: 0,
+        netPnlUsd: Number((-(clampedMaeR * actualRiskUsd + feesUsd)).toFixed(2)),
+        balanceAfter: Number(balance.toFixed(2)),
+        floorAfter: Number(floor.toFixed(2)),
+        dailyPnlAfter: Number(dayPnl.toFixed(2)),
+      });
+      equityCurve.push({
+        idx: equityCurve.length,
+        dateStr,
+        balance: Number(balance.toFixed(2)),
+        floor: Number(floor.toFixed(2)),
+        target: targetBalance,
+        eventLabel,
+      });
+      continue;
+    }
+
     tradesTaken++;
     totalFeesUsd += feesUsd;
     totalSlippageUsd += slippageUsd;
@@ -657,8 +755,6 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
         if (candidateFloor > floor) floor = candidateFloor;
       }
     }
-
-    let eventLabel: string | undefined;
 
     // Check Max Drawdown breach
     if (balance <= floor) {
@@ -787,6 +883,7 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
     verdictSummary,
     verdictEventDate,
     verdictEventInstrument,
+    intradayEquityBreach,
     startingBalance: accountSize,
     endingBalance: Number(balance.toFixed(2)),
     netPnlUsd: Number(netPnlUsd.toFixed(2)),
