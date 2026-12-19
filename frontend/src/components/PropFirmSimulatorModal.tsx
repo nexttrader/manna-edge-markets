@@ -75,6 +75,17 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'taken' | 'skipped' | 'news' | 'flat410' | 'audit'>('all');
   const [runNonce, setRunNonce] = useState<number>(0);
 
+  const hasRawAuditData = useMemo(
+    () =>
+      outcomes.some((o) => {
+        if (!o.metadata) return false;
+        if (typeof o.metadata === 'object') return Boolean((o.metadata as Record<string, any>).raw_pre_audit);
+        return typeof o.metadata === 'string' && o.metadata.includes('raw_pre_audit');
+      }),
+    [outcomes]
+  );
+  const effectiveDataSource: DataSourceMode = hasRawAuditData ? dataSourceMode : 'verified';
+
   const applyPreset = (p: PropFirmRuleSet, nextStage: StageMode = stage) => {
     setSelectedPresetId(p.id);
     setAccountSize(p.defaultAccountSize);
@@ -133,7 +144,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
       unaffordableMode,
       includeFeesAndSlippage,
       includeNewsSlippage,
-      dataSourceMode,
+      dataSourceMode: effectiveDataSource,
       dateWindowMode,
       customStartDate,
       customEndDate,
@@ -159,7 +170,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
     unaffordableMode,
     includeFeesAndSlippage,
     includeNewsSlippage,
-    dataSourceMode,
+    effectiveDataSource,
     dateWindowMode,
     customStartDate,
     customEndDate,
@@ -326,24 +337,26 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                 </button>
               </div>
 
-              <div className="pfs-seg" role="group" aria-label="Dataset version">
-                <button
-                  type="button"
-                  className={`pfs-seg-btn ${dataSourceMode === 'verified' ? 'is-active' : ''}`}
-                  onClick={() => setDataSourceMode('verified')}
-                  title="Uses chronologically re-audited candle data with spread and SL-first tie-breaking"
-                >
-                  Verified Data
-                </button>
-                <button
-                  type="button"
-                  className={`pfs-seg-btn ${dataSourceMode === 'raw_pre_audit' ? 'is-active' : ''}`}
-                  onClick={() => setDataSourceMode('raw_pre_audit')}
-                  title="Compare against the original pre-audit outcomes before fixes"
-                >
-                  Original Raw
-                </button>
-              </div>
+              {hasRawAuditData && (
+                <div className="pfs-seg" role="group" aria-label="Dataset version">
+                  <button
+                    type="button"
+                    className={`pfs-seg-btn ${dataSourceMode === 'verified' ? 'is-active' : ''}`}
+                    onClick={() => setDataSourceMode('verified')}
+                    title="Uses chronologically re-audited candle data with spread and SL-first tie-breaking"
+                  >
+                    Verified Data
+                  </button>
+                  <button
+                    type="button"
+                    className={`pfs-seg-btn ${dataSourceMode === 'raw_pre_audit' ? 'is-active' : ''}`}
+                    onClick={() => setDataSourceMode('raw_pre_audit')}
+                    title="Compare against the original pre-audit outcomes before fixes"
+                  >
+                    Original Raw
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -425,7 +438,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                   value={dateWindowMode}
                   onChange={(e) => setDateWindowMode(e.target.value as DateWindowMode)}
                 >
-                  <option value="all">All Verified History</option>
+                  <option value="all">{hasRawAuditData ? 'All Verified History' : 'All Trade History'}</option>
                   <option value="visible_nov_dec">Nov – Dec 2026</option>
                   <option value="last_60d">Last 60 Days</option>
                   <option value="last_30d">Last 30 Days</option>
@@ -651,9 +664,11 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                 4:10 PM ET Flattened: <strong>{result.flattened410Count}</strong>
               </span>
             )}
-            <span className="pfs-stat-pill is-vault">
-              Audit-Corrected Trades: <strong>{result.auditCorrectedCount}</strong>
-            </span>
+            {hasRawAuditData && (
+              <span className="pfs-stat-pill is-vault">
+                Audit-Corrected Trades: <strong>{result.auditCorrectedCount}</strong>
+              </span>
+            )}
             <span className="pfs-stat-pill">
               Trading Days: <strong>{result.tradingDaysCount}</strong>
             </span>
@@ -662,7 +677,9 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
           {/* Equity Curve vs Floor Chart */}
           <div className="pfs-chart-card">
             <div className="pfs-chart-header">
-              <span className="pfs-chart-title">Equity Curve vs. Prop Firm Drawdown Floor ({dataSourceMode === 'verified' ? 'Verified Audit Data' : 'Original Raw Pre-Audit'})</span>
+              <span className="pfs-chart-title">
+                Equity Curve vs. Prop Firm Drawdown Floor ({hasRawAuditData ? (effectiveDataSource === 'verified' ? 'Verified Audit Data' : 'Original Raw Pre-Audit') : 'Historical Trade Data'})
+              </span>
               <div className="pfs-legend">
                 <span className="pfs-legend-item"><span className="pfs-legend-dot" style={{ background: '#d4af37' }} /> Balance</span>
                 <span className="pfs-legend-item"><span className="pfs-legend-dot" style={{ background: '#f87171' }} /> Drawdown Floor</span>
@@ -689,7 +706,7 @@ export const PropFirmSimulatorModal: React.FC<PropFirmSimulatorModalProps> = ({
                   { id: 'skipped', label: `Skipped (${result.tradesSkipped})` },
                   { id: 'news', label: 'News' },
                   ...(market === 'futures' ? [{ id: 'flat410', label: '4:10 Flat' }] : []),
-                  { id: 'audit', label: `Corrected (${result.auditCorrectedCount})` },
+                  ...(hasRawAuditData ? [{ id: 'audit', label: `Corrected (${result.auditCorrectedCount})` }] : []),
                 ].map((f) => (
                   <button
                     key={f.id}

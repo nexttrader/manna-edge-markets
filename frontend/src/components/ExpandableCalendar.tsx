@@ -742,6 +742,13 @@ export function ExpandableCalendar({
     });
   }, [combinedOutcomes, strategyFilter, activeStyleFilter, currentMarketFilter, selectedDegrees, applyNewScalpRules, confluenceLookup, confluenceLoaded, hasAnyConfluenceData]);
 
+  // Outcomes for Prop Firm Simulator: respect active strategy & trading style filters
+  // while keeping BOTH Futures and Forex trades available inside the simulator.
+  const propSimStrategyOutcomes = useMemo(() => {
+    if (propSimulatorOutcomes && propSimulatorOutcomes.length > 0) return propSimulatorOutcomes;
+    return combinedOutcomes.filter(o => matchesActiveStyleAndStrategy(o));
+  }, [propSimulatorOutcomes, combinedOutcomes, strategyFilter, activeStyleFilter]);
+
   // Base outcomes for AssetPerformanceModal: preserves strategy, scalp v2 rules, and market filter
   // while keeping all trading styles and EdgeFinder confluence degrees available to filter inside the modal
   const assetPerfBaseOutcomes = useMemo(() => {
@@ -3254,10 +3261,10 @@ export function ExpandableCalendar({
         />
       )}
 
-      {/* Prop Firm Simulator Modal (enabled on Elite Fractal first) */}
+      {/* Prop Firm Simulator Modal (Super Admin: Elite Fractal & Manna SnD) */}
       {enablePropSimulator && showPropSimModal && (
         <PropFirmSimulatorModal
-          outcomes={propSimulatorOutcomes && propSimulatorOutcomes.length > 0 ? propSimulatorOutcomes : combinedOutcomes}
+          outcomes={propSimStrategyOutcomes}
           initialMarket={currentMarketFilter === 'forex' ? 'forex' : 'futures'}
           strategyLabel={propSimulatorLabel}
           onClose={() => setShowPropSimModal(false)}

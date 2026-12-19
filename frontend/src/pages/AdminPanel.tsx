@@ -1368,6 +1368,14 @@ export const AdminPanel: React.FC = () => {
                     viewerMode={isSuperAdmin ? 'super_admin' : 'compact'}
                     consoleTheme={true}
                     defaultExpanded={true}
+                    enablePropSimulator={isSuperAdmin}
+                    propSimulatorLabel={
+                      strategyFilter === 'manna_snd'
+                        ? 'Manna SnD'
+                        : strategyFilter === 'sentinel_v2'
+                        ? 'Manna Elite v1.2'
+                        : 'All Strategies'
+                    }
                   />
                 )}
 

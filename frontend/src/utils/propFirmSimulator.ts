@@ -575,8 +575,15 @@ export function runPropFirmSimulation(rawOutcomes: SimTradeInput[], config: Prop
 
       if (includeFeesAndSlippage) {
         feesUsd = units * (spec.forexFeePerLotRT || 7.0);
-        // Add spread drag only if this is a raw pre-audit record (verified records already replay with Ask/Bid spread!)
-        const spreadCostPrice = isUsingRaw ? spec.typicalSpread || 0 : (spec.typicalSpread || 0) * 0.25;
+        // Charge full typical spread unless this trade was already replayed with Ask/Bid spread during audit/live grading
+        const wasSpreadReplayed =
+          !isUsingRaw &&
+          (trade.audit_status === 'verified_1m' ||
+            trade.audit_status === 'verified_5m' ||
+            trade.audit_status === 'live_chronological');
+        const spreadCostPrice = wasSpreadReplayed
+          ? (spec.typicalSpread || 0) * 0.25
+          : spec.typicalSpread || 0;
         const stopSlip = baseR < 0 ? spec.normalStopSlippagePrice || 0 : 0;
         const newsSlip = includeNewsSlippage && isNewsTrade ? spec.newsSlippagePrice || 0 : 0;
         slippageUsd = (spreadCostPrice + stopSlip + newsSlip) * usdPerUnitPerLot * units;
