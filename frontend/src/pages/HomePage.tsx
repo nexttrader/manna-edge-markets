@@ -768,15 +768,13 @@ export const HomePage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="hp-tel-grid font-mono">
-                    <div className="hp-tel-item">
-                      <span className="hp-tel-k">LIVE FEED</span>
-                      <span className="hp-tel-v">{activePreviewData.livePrice} ▲</span>
-                    </div>
-                    <div className="hp-tel-item">
-                      <span className="hp-tel-k">TIMEFRAMES</span>
-                      <span className="hp-tel-v is-green">{activePreviewData.tfs}</span>
-                    </div>
+                  <div className="hp-v2-foot font-mono">
+                    <span className="hp-v2-foot-meta">
+                      LIVE FEED: <strong>{activePreviewData.livePrice}</strong> · {activePreviewData.tfs}
+                    </span>
+                    <Link to={user ? '/dashboard' : '/login'} className="hp-v2-cta">
+                      Chart &amp; Timeline
+                    </Link>
                   </div>
                 </div>
 
