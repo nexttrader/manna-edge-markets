@@ -68,7 +68,7 @@ async function runTests() {
   }
   console.log('✅ TEST 1 PASSED: Qualified DBD that broke opposing demand was chosen as nearest supply!');
 
-  // Case B: The DBD did NOT break opposing demand (e.g. departure only went to 1.3395, while demand is at 1.3378)
+  // Case B: Symmetric HTF curve rule (BOTH_OFF) — fresh DBD is accepted equally even without breaking opposing demand
   const candlesCaseB = candlesCaseA.map(c => ({ ...c }));
   // Modify the departure of the DBD so it doesn't break demand (low 1.3385, close 1.3390)
   candlesCaseB[9] = makeCandle(1.3442, 1.3445, 1.3385, 1.3390, '2026-09-12T03:00:00Z');
@@ -76,17 +76,14 @@ async function runTests() {
   candlesCaseB[11] = makeCandle(1.3388, 1.3392, 1.3385, 1.3390, '2026-09-12T05:00:00Z');
 
   const resultCaseB = getCurveLocation(currentPrice, candlesCaseB, atr);
-  console.log('Result Case B (DBD did NOT break demand):');
+  console.log('Result Case B (fresh DBD without opposing demand break — symmetric BOTH_OFF):');
   console.log('  Selected Supply formation:', resultCaseB.htfSupply.formation);
   console.log('  Selected Supply proximal:', resultCaseB.htfSupply.proximal);
 
-  if (resultCaseB.htfSupply.formation === 'Drop-Base-Drop') {
-    throw new Error('Expected Case B to REJECT Drop-Base-Drop because it did NOT break opposing demand!');
+  if (resultCaseB.htfSupply.formation !== 'Drop-Base-Drop') {
+    throw new Error(`Expected Case B (symmetric BOTH_OFF) to accept nearest fresh Drop-Base-Drop, got ${resultCaseB.htfSupply.formation}`);
   }
-  if (resultCaseB.htfSupply.formation !== 'Rally-Base-Drop') {
-    throw new Error(`Expected Case B to select Rally-Base-Drop, got ${resultCaseB.htfSupply.formation}`);
-  }
-  console.log('✅ TEST 2 PASSED: Unqualified DBD was rejected, and RBD was chosen!');
+  console.log('✅ TEST 2 PASSED: Nearest fresh DBD accepted symmetrically with RBR!');
 
   console.log('🎉 ALL TESTS PASSED SUCCESSFULLY!');
 }

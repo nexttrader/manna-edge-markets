@@ -232,12 +232,12 @@ async function runTests() {
     'Unprotected active short facing true opposite Buy (+2.0) MUST trigger bias-flip warning'
   );
 
-  // 7. RBR calibrated lower than DBD so -31.27R formation does not rank nearly equal to +183.66R DBD
-  const rbrScore = computeMannaSndConvictionScore({
+  // 7. RBR and DBD receive equal formation weight (verified identical in Real+Mirror 4H/1H symmetry backtest)
+  const rbrSymScore = computeMannaSndConvictionScore({
     curveLocation: 'low',
     trend15m: 'up',
     bias: 'long',
-    instrument: 'EUR/USD',
+    instrument: 'AUD/USD',
     market: 'forex',
     hourET: 14,
     formation: 'Rally-Base-Rally',
@@ -248,9 +248,10 @@ async function runTests() {
     edgeStyleScore: 5.5,
     assetPerfState: 'strong'
   });
-  assert(
-    primeScore - rbrScore >= 4.5,
-    `Expected DBD (${primeScore}) to outrank RBR (${rbrScore}) by >= 4.5 pts`
+  assert.strictEqual(
+    rbrSymScore,
+    primeScore,
+    `Expected RBR (${rbrSymScore}) and DBD (${primeScore}) to score equally for equivalent inputs`
   );
 
   console.log('✅ All empirical-edge-upgrades tests passed!');

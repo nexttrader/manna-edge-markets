@@ -288,15 +288,11 @@ export function computeMannaSndConvictionScore(params: MannaSndConvictionParams)
         edgeScore = 0.60;
     }
 
-    // 2. Zone Formation — Calibrated to verified historical outcomes (20% weight)
+    // 2. Zone Formation — Symmetric continuation scoring (verified identical Long/Short in Real+Mirror 4H/1H backtest)
     let formationScore = 0.80;
-    if (formation === 'Drop-Base-Drop') {
+    if (formation === 'Drop-Base-Drop' || formation === 'Rally-Base-Rally') {
         formationScore = 0.97;
-    } else if (formation === 'Rally-Base-Rally') {
-        // RBR lost -31.27R combined across Intraday/Scalp/Swing (and HTF DBD enforces opposing-demand break while RBR does not)
-        formationScore = 0.72;
     } else if (isReversalFormation(formation)) {
-        // Reversal zones scored below DBD until HTF symmetry & regime calibration complete
         formationScore = tradingStyle === 'SCALP' ? 0.64 : 0.70;
     }
 
