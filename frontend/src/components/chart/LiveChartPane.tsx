@@ -172,6 +172,7 @@ export interface LiveChartPaneProps {
   onMaximizePane?: () => void;
   liveSignalDraft?: LiveSignalDraft | null;
   onLiveSignalDraftChange?: (next: LiveSignalDraft) => void;
+  initialTimeframe?: ChartTimeframe;
   containerId?: string;
 }
 
@@ -226,6 +227,7 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
     onMaximizePane,
     liveSignalDraft = null,
     onLiveSignalDraftChange,
+    initialTimeframe,
     containerId,
   },
   ref
@@ -243,7 +245,7 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
       ? syncedTimeframe
       : tfOverride?.setupId === setup.id
         ? tfOverride.tf
-        : defaultEntryTf;
+        : (initialTimeframe || defaultEntryTf);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const chartContainerRef = useRef<HTMLDivElement>(null);
@@ -384,12 +386,13 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
     : undefined;
   const currentPrice = parseNum(setup.current_price);
 
-  const isPending = setup.signal_state === 'awaiting_entry';
-  const isRunner = setup.signal_state === 'runner';
+  const stateRaw = String(setup.signal_state || setup.state || 'awaiting_entry').toLowerCase();
+  const isPending = stateRaw === 'awaiting_entry';
+  const isRunner = stateRaw === 'runner';
   const isResolved =
-    setup.signal_state === 'resolved' ||
-    setup.signal_state === 'invalidated' ||
-    setup.signal_state === 'superseded';
+    stateRaw === 'resolved' ||
+    stateRaw === 'invalidated' ||
+    stateRaw === 'superseded';
 
   const actualEntryTimestamp =
     setup.entry_triggered_at || setup.entryAt || extSetup.time_entered || null;
@@ -1125,9 +1128,29 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
             chartRef.current?.timeScale().setVisibleLogicalRange(resolvedRange);
           } else {
             const total = displayCandles.length;
-            const visibleBars = Math.min(total, isSplitMode ? 80 : 105);
+            let fromIdx = Math.max(0, total - Math.min(total, isSplitMode ? 80 : 120));
+            // Ensure the Sent / Entry candle is framed inside the initial full-screen view
+            const focusIso = actualEntryTimestamp || signalCreatedTimestamp;
+            if (focusIso && total > 0) {
+              try {
+                const focusUnix = Math.floor(new Date(focusIso).getTime() / 1000);
+                if (Number.isFinite(focusUnix)) {
+                  const foundBar = findContainingCandle(displayCandles, focusUnix, timeframe);
+                  if (foundBar) {
+                    const foundIdx = displayCandles.indexOf(foundBar);
+                    if (foundIdx >= 0 && foundIdx < fromIdx + 8) {
+                      fromIdx = Math.max(0, foundIdx - 14);
+                    }
+                  } else if (focusUnix < (displayCandles[0].time as number)) {
+                    fromIdx = 0;
+                  }
+                }
+              } catch {
+                // Keep default logical range
+              }
+            }
             chartRef.current?.timeScale().setVisibleLogicalRange({
-              from: Math.max(0, total - visibleBars),
+              from: fromIdx,
               to: total - 1 + rightOffsetRef.current,
             });
           }
@@ -1216,15 +1239,34 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
         axisLabelVisible: true,
         title: isBeStopAtEntry ? 'ENTRY / BE' : 'ENTRY',
       }));
-    } else if (isPending && entryMid > 0) {
-      lines.push(series.createPriceLine({
-        price: entryMid,
-        color: '#f59e0b',
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
-        title: 'PENDING',
-      }));
+    } else if (isPending) {
+      if (entryHigh > 0 && entryLow > 0 && Math.abs(entryHigh - entryLow) > priceEps) {
+        lines.push(series.createPriceLine({
+          price: entryHigh,
+          color: '#f2d16b',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'ENTRY HIGH',
+        }));
+        lines.push(series.createPriceLine({
+          price: entryLow,
+          color: '#f2d16b',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'ENTRY LOW',
+        }));
+      } else if (entryMid > 0) {
+        lines.push(series.createPriceLine({
+          price: entryMid,
+          color: '#f59e0b',
+          lineWidth: 2,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'PENDING ENTRY',
+        }));
+      }
     }
 
     const effectiveInitialStop = initialStopVal > 0 ? initialStopVal : stopVal;
@@ -1295,9 +1337,65 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
 
     priceLinesRef.current = lines;
 
-    // Exit candlestick markers
+    // Candlestick markers: Sent, Entered (point of entry), and Exit (matching SetupDetailLiveChart)
     const displayCandles = displayCandlesRef.current;
     const markers: SeriesMarker<Time>[] = [];
+    if (displayCandles.length > 0) {
+      const resolveMarkerBar = (iso?: string | null): { bar: CandlestickData<Time>; isBeforeRange: boolean } | null => {
+        if (!iso) return null;
+        try {
+          const unix = Math.floor(new Date(iso).getTime() / 1000);
+          if (!Number.isFinite(unix)) return null;
+          const found = findContainingCandle(displayCandles, unix, timeframe);
+          if (found) return { bar: found, isBeforeRange: false };
+          if (unix < (displayCandles[0].time as number)) {
+            return { bar: displayCandles[0], isBeforeRange: true };
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      };
+
+      const sentMatch = resolveMarkerBar(signalCreatedTimestamp);
+      const isEnteredState = Boolean(actualEntryTimestamp) && !isPending;
+      const enteredMatch = isEnteredState ? resolveMarkerBar(actualEntryTimestamp) : null;
+
+      if (sentMatch && enteredMatch && sentMatch.bar.time === enteredMatch.bar.time) {
+        const entryLabel = primaryEntry > 0 ? ` · ${formatPrice(primaryEntry, decimals)}` : '';
+        markers.push({
+          time: enteredMatch.bar.time,
+          position: isLong ? 'belowBar' : 'aboveBar',
+          color: '#10b981',
+          shape: isLong ? 'arrowUp' : 'arrowDown',
+          text: `${enteredMatch.isBeforeRange ? '← ' : ''}SENT & ENTERED${entryLabel}`,
+          size: 2,
+        });
+      } else {
+        if (sentMatch) {
+          markers.push({
+            time: sentMatch.bar.time,
+            position: isLong ? 'belowBar' : 'aboveBar',
+            color: '#f2d16b',
+            shape: isLong ? 'arrowUp' : 'arrowDown',
+            text: `${sentMatch.isBeforeRange ? '← ' : ''}Sent`,
+            size: 1,
+          });
+        }
+        if (enteredMatch) {
+          const entryLabel = primaryEntry > 0 ? ` · ${formatPrice(primaryEntry, decimals)}` : '';
+          markers.push({
+            time: enteredMatch.bar.time,
+            position: isLong ? 'belowBar' : 'aboveBar',
+            color: '#10b981',
+            shape: isLong ? 'arrowUp' : 'arrowDown',
+            text: `${enteredMatch.isBeforeRange ? '← ' : ''}ENTERED${entryLabel}`,
+            size: 2,
+          });
+        }
+      }
+    }
+
     if (resolvedTimestamp && isResolved && displayCandles.length > 0) {
       try {
         const resUnix = Math.floor(new Date(resolvedTimestamp).getTime() / 1000);
@@ -1353,7 +1451,7 @@ export const LiveChartPane = forwardRef<LiveChartPaneHandle, LiveChartPaneProps>
     candlesVersion, setup.instrument, setup.r_multiple_1, setup.r_multiple_2,
     setup.outcome_type, setup.invalidation_reason, entryLow, entryHigh, entryMid,
     execPrice, stopVal, initialStopVal, exitPriceVal, tp1Val, tp2Val,
-    isPending, isRunner, isResolved, isLong, resolvedTimestamp, timeframe,
+    isPending, isRunner, isResolved, isLong, signalCreatedTimestamp, actualEntryTimestamp, resolvedTimestamp, timeframe,
     decimals, priceEps, showBidAsk, serverQuote,
   ]);
 

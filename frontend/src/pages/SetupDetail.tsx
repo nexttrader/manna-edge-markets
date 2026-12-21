@@ -5,7 +5,7 @@ import { useSetups } from '../hooks/useSetups';
 import { useSetupHistory } from '../hooks/useHawkeye';
 import { DashboardHeader } from '../components/DashboardHeader';
 import { SetupDetailLiveChart } from '../components/SetupDetailLiveChart';
-import { SetupChartModal } from '../components/SetupChartModal';
+import { SetupChartModal, type ChartTimeframe } from '../components/SetupChartModal';
 import { useAuth } from '../context/AuthContext';
 import { useEdgeFinderBridgeAccess } from '../hooks/useEdgeFinderBridge';
 import { formatCleanTradeTicket, formatSetupLevel } from '../utils/tradeTicketFormatter';
@@ -325,6 +325,7 @@ export const SetupDetail: React.FC = () => {
       {showFullChart && (
         <SetupChartModal
           setup={setup}
+          initialTimeframe={chartTf as ChartTimeframe}
           availableSetups={navState.availableSetups || setups}
           onClose={() => setShowFullChart(false)}
         />

@@ -480,8 +480,31 @@ class ChartOverlayForegroundRenderer implements IPrimitivePaneRenderer {
         drawZonePill(ctx, z.pillText, z.pillX, z.pillY, z.pillFg, z.pillBorder, width, height, isLight);
       }
 
-      // 2. Entry / Signal Sent Marker
-      const markerTimestampStr = state.actualEntryTimestamp || (state.isPending ? state.signalCreatedTimestamp : null);
+      // 2. Entry / Signal Sent Marker (always show Sent timeline line when entered on a later bar)
+      if (state.signalCreatedTimestamp && state.actualEntryTimestamp) {
+        try {
+          const sentUnix = Math.floor(new Date(state.signalCreatedTimestamp).getTime() / 1000);
+          const entryUnixCheck = Math.floor(new Date(state.actualEntryTimestamp).getTime() / 1000);
+          if (Number.isFinite(sentUnix) && Number.isFinite(entryUnixCheck) && Math.abs(entryUnixCheck - sentUnix) >= 60) {
+            const sentX = getTimeX(chart, candles, sentUnix, timeframe);
+            if (sentX !== null && sentX >= 0 && sentX <= width) {
+              ctx.save();
+              ctx.strokeStyle = isLight ? 'rgba(180, 134, 11, 0.28)' : 'rgba(242, 209, 107, 0.28)';
+              ctx.lineWidth = 1;
+              ctx.setLineDash([3, 4]);
+              ctx.beginPath();
+              ctx.moveTo(sentX, 0);
+              ctx.lineTo(sentX, height);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+        } catch {
+          // Ignore unparseable signal timestamp
+        }
+      }
+
+      const markerTimestampStr = state.actualEntryTimestamp || state.signalCreatedTimestamp || null;
       const targetEntryTime = markerTimestampStr ? new Date(markerTimestampStr).getTime() : null;
       if (targetEntryTime && Number.isFinite(targetEntryTime)) {
         try {
@@ -493,7 +516,7 @@ class ChartOverlayForegroundRenderer implements IPrimitivePaneRenderer {
               : (state.entryMid > 0 ? state.entryMid : (state.entryLow + state.entryHigh) / 2);
           const entryY = entryPriceVal > 0 ? getSafeY(series, entryPriceVal) : null;
 
-          if (entryX !== null && entryX > 0 && entryX < width) {
+          if (entryX !== null && entryX >= 0 && entryX <= width) {
             let line1Text: string;
             let line2Text: string | null = null;
             const timeSuffix = formatTzTime(entryUnix, selectedTz, false);
@@ -523,7 +546,7 @@ class ChartOverlayForegroundRenderer implements IPrimitivePaneRenderer {
             }
 
             ctx.save();
-            ctx.strokeStyle = isLight ? 'rgba(3, 105, 161, 0.22)' : 'rgba(56, 189, 248, 0.22)';
+            ctx.strokeStyle = isLight ? 'rgba(3, 105, 161, 0.28)' : 'rgba(56, 189, 248, 0.28)';
             ctx.lineWidth = 1;
             ctx.setLineDash([3, 4]);
             ctx.beginPath();
@@ -532,26 +555,34 @@ class ChartOverlayForegroundRenderer implements IPrimitivePaneRenderer {
             ctx.stroke();
             ctx.restore();
 
-            if (entryY !== null && entryY >= 0 && entryY <= height) {
+            const clampedDotY = entryY !== null ? Math.max(8, Math.min(height - 8, entryY)) : null;
+            if (clampedDotY !== null) {
+              const isInViewY = entryY !== null && entryY >= 0 && entryY <= height;
               ctx.save();
-              const accentColor = state.isLong
-                ? (isLight ? '#0284c7' : '#38bdf8')
-                : (isLight ? '#c2410c' : '#fb923c');
+              const accentColor = !state.actualEntryTimestamp
+                ? (isLight ? '#b45309' : '#f2d16b')
+                : state.isLong
+                  ? (isLight ? '#059669' : '#10b981')
+                  : (isLight ? '#c2410c' : '#fb923c');
 
-              ctx.beginPath();
-              ctx.arc(entryX, entryY, 9, 0, Math.PI * 2);
-              ctx.fillStyle = state.isLong
-                ? (isLight ? 'rgba(2, 132, 199, 0.22)' : 'rgba(56, 189, 248, 0.26)')
-                : (isLight ? 'rgba(194, 65, 12, 0.22)' : 'rgba(251, 146, 60, 0.26)');
-              ctx.fill();
+              if (isInViewY) {
+                ctx.beginPath();
+                ctx.arc(entryX, clampedDotY, 9, 0, Math.PI * 2);
+                ctx.fillStyle = !state.actualEntryTimestamp
+                  ? (isLight ? 'rgba(180, 83, 9, 0.2)' : 'rgba(242, 209, 107, 0.24)')
+                  : state.isLong
+                    ? (isLight ? 'rgba(5, 150, 105, 0.22)' : 'rgba(16, 185, 129, 0.26)')
+                    : (isLight ? 'rgba(194, 65, 12, 0.22)' : 'rgba(251, 146, 60, 0.26)');
+                ctx.fill();
 
-              ctx.beginPath();
-              ctx.arc(entryX, entryY, 4.5, 0, Math.PI * 2);
-              ctx.fillStyle = accentColor;
-              ctx.fill();
-              ctx.strokeStyle = '#ffffff';
-              ctx.lineWidth = 1.5;
-              ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(entryX, clampedDotY, 4.5, 0, Math.PI * 2);
+                ctx.fillStyle = accentColor;
+                ctx.fill();
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+              }
 
               ctx.font = '700 10.5px "JetBrains Mono", monospace';
               const padX = 8;
@@ -563,9 +594,9 @@ class ChartOverlayForegroundRenderer implements IPrimitivePaneRenderer {
 
               let pillX = entryX + 12;
               if (pillX + badgeW > width - 8) pillX = Math.max(8, entryX - badgeW - 12);
-              let pillY = state.isLong ? entryY - badgeH - 10 : entryY + 10;
-              if (pillY < 10) pillY = entryY + 10;
-              if (pillY + badgeH > height - 8) pillY = Math.max(10, entryY - badgeH - 10);
+              let pillY = state.isLong ? clampedDotY - badgeH - 10 : clampedDotY + 10;
+              if (pillY < 10) pillY = clampedDotY + 10;
+              if (pillY + badgeH > height - 8) pillY = Math.max(10, clampedDotY - badgeH - 10);
 
               ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.94)';
               ctx.strokeStyle = accentColor;

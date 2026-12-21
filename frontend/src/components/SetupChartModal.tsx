@@ -39,6 +39,7 @@ interface SetupChartModalProps {
   secondarySetup?: EdgeSetup | null;
   availableSetups?: EdgeSetup[];
   initialLiveSignalMode?: boolean;
+  initialTimeframe?: ChartTimeframe;
   supportedInstruments?: { futures: string[]; forex: string[] };
   onSignalPublished?: (setup?: EdgeSetup) => void;
   onClose: () => void;
@@ -223,6 +224,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
   secondarySetup = null,
   availableSetups,
   initialLiveSignalMode = false,
+  initialTimeframe,
   supportedInstruments,
   onSignalPublished,
   onClose,
@@ -400,10 +402,10 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
     () => getSetupTimeframeConfig(leftSetup, leftMetadata),
     [leftSetup, leftMetadata]
   );
-  const [leftDisplayTf, setLeftDisplayTf] = useState<ChartTimeframe>(defaultEntryTf);
+  const [leftDisplayTf, setLeftDisplayTf] = useState<ChartTimeframe>(initialTimeframe || defaultEntryTf);
   useEffect(() => {
-    setLeftDisplayTf(defaultEntryTf);
-  }, [leftSetup.id, defaultEntryTf]);
+    setLeftDisplayTf(initialTimeframe || defaultEntryTf);
+  }, [leftSetup.id, defaultEntryTf, initialTimeframe]);
 
   useEffect(() => {
     safeStorageSet('manna_chart_theme', theme);
@@ -1533,6 +1535,7 @@ export const SetupChartModal: React.FC<SetupChartModalProps> = ({
                 announce(`Chart A switched to ${next.instrument}`);
               }}
               onMaximizePane={isSplitMode ? () => handleExitSplitMode('left') : undefined}
+              initialTimeframe={initialTimeframe}
               liveSignalDraft={liveSignalMode ? liveSignalDraft : null}
               onLiveSignalDraftChange={setLiveSignalDraft}
               theme={theme}
