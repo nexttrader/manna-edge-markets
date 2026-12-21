@@ -347,11 +347,267 @@ html[data-design="v2"] .dashboard.style-theme-swing {
     #060b19;
 }
 
+/* =====================================================================
+   Internal Pages Full Brand V2 Visual System
+   (Dashboard, Matrix, Runners, Coach Picks, SetupCard, SetupDetail,
+    EdgeFinder Pro, Login, Admin, Super Vault, Record Wall, TradingView)
+   ===================================================================== */
+
+/* Dashboard Canvas + Faint Architectural Grid */
+html[data-design="v2"] .dashboard {
+  min-height: 100dvh;
+  position: relative;
+}
+html[data-design="v2"] .dashboard.style-theme-scalp {
+  background:
+    linear-gradient(rgba(52, 211, 153, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(52, 211, 153, 0.03) 1px, transparent 1px),
+    radial-gradient(circle at 18% 8%, rgba(16, 185, 129, 0.16) 0%, transparent 46%),
+    radial-gradient(circle at 84% 72%, rgba(6, 182, 212, 0.11) 0%, transparent 50%),
+    #051110;
+  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100%, 100% 100%;
+}
+html[data-design="v2"] .dashboard.style-theme-intraday {
+  background:
+    linear-gradient(rgba(212, 175, 55, 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(212, 175, 55, 0.028) 1px, transparent 1px),
+    radial-gradient(circle at 18% 8%, rgba(124, 58, 237, 0.14) 0%, transparent 46%),
+    radial-gradient(circle at 84% 72%, rgba(212, 175, 55, 0.1) 0%, transparent 50%),
+    #090512;
+  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100%, 100% 100%;
+}
+html[data-design="v2"] .dashboard.style-theme-swing {
+  background:
+    linear-gradient(rgba(96, 165, 250, 0.032) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(96, 165, 250, 0.032) 1px, transparent 1px),
+    radial-gradient(circle at 18% 8%, rgba(59, 130, 246, 0.17) 0%, transparent 48%),
+    radial-gradient(circle at 84% 72%, rgba(212, 175, 55, 0.09) 0%, transparent 50%),
+    #060b19;
+  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100%, 100% 100%;
+}
+
+/* Dashboard Tool Tiles, EdgeFinder CTA, Matrix, Runners & Coach Picks */
+html[data-design="v2"] .dashboard-tool-tile,
+html[data-design="v2"] .dashboard-edgefinder-cta,
+html[data-design="v2"] .asset-decision-matrix-container,
+html[data-design="v2"] .asset-decision-matrix-collapsed,
+html[data-design="v2"] .coaches-picks-panel,
+html[data-design="v2"] .runners-panel,
+html[data-design="v2"] .style-desk-bar,
+html[data-design="v2"] .filter-bar {
+  background: linear-gradient(180deg, rgba(22, 14, 38, 0.94) 0%, rgba(12, 7, 22, 0.96) 100%) !important;
+  border: 1px solid rgba(180, 145, 255, 0.16) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+html[data-design="v2"] .dashboard-edgefinder-cta {
+  border-color: rgba(212, 175, 55, 0.38) !important;
+  background: linear-gradient(100deg, rgba(212, 175, 55, 0.11) 0%, rgba(17, 10, 30, 0.95) 55%) !important;
+}
+html[data-design="v2"] .coaches-picks-panel {
+  border-color: rgba(212, 175, 55, 0.34) !important;
+}
+html[data-design="v2"] .matrix-card,
+html[data-design="v2"] .cp-card {
+  background: rgba(9, 5, 18, 0.78) !important;
+  border: 1px solid rgba(180, 145, 255, 0.14) !important;
+  border-radius: 12px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+html[data-design="v2"] .matrix-card:hover,
+html[data-design="v2"] .cp-card:hover,
+html[data-design="v2"] .dashboard-tool-tile:hover {
+  border-color: rgba(212, 175, 55, 0.42) !important;
+}
+html[data-design="v2"] .dashboard-ef-cta-title,
+html[data-design="v2"] .style-desk-name,
+html[data-design="v2"] .collapsed-title,
+html[data-design="v2"] .cp-title {
+  font-family: var(--font-headline) !important;
+  letter-spacing: 0.03em;
+}
+html[data-design="v2"] .style-desk-tab {
+  border-radius: 12px !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+}
+html[data-design="v2"] .style-desk-tab.style-tab-scalp.active {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(16, 185, 129, 0.56) !important;
+}
+html[data-design="v2"] .style-desk-tab.style-tab-intraday.active {
+  background: rgba(212, 175, 55, 0.16) !important;
+  border-color: rgba(212, 175, 55, 0.56) !important;
+}
+html[data-design="v2"] .style-desk-tab.style-tab-swing.active {
+  background: rgba(59, 130, 246, 0.18) !important;
+  border-color: rgba(59, 130, 246, 0.58) !important;
+}
+html[data-design="v2"] .tabs .tab {
+  border-radius: 999px !important;
+  border: 1px solid transparent !important;
+  padding: 6px 12px !important;
+}
+html[data-design="v2"] .tabs .tab.active {
+  background: rgba(212, 175, 55, 0.18) !important;
+  border-color: rgba(212, 175, 55, 0.45) !important;
+  color: #f2d16b !important;
+}
+
+/* SetupCard Luxury Brand V2 Polish */
+html[data-design="v2"] .setup-card .sc-instrument {
+  font-family: var(--font-headline) !important;
+  font-size: 1.75rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.015em;
+}
+html[data-design="v2"] .setup-card .btn-action {
+  border-radius: 8px !important;
+  font-weight: 700 !important;
+}
+html[data-design="v2"] .setup-card .btn-action.btn-copy {
+  background: rgba(212, 175, 55, 0.14) !important;
+  border: 1px solid rgba(212, 175, 55, 0.42) !important;
+  color: #f2d16b !important;
+}
+html[data-design="v2"] .setup-card .sc-telemetry-grid > *,
+html[data-design="v2"] .setup-card .sc-levels-grid > * {
+  border-radius: 9px !important;
+}
+
+/* SetupDetail (Chart & Timeline) */
+html[data-design="v2"] .setup-detail-page {
+  background:
+    linear-gradient(rgba(212, 175, 55, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(212, 175, 55, 0.025) 1px, transparent 1px),
+    radial-gradient(circle at 20% 0%, rgba(124, 58, 237, 0.12) 0%, transparent 45%),
+    #090512;
+  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100%;
+  min-height: 100dvh;
+}
+html[data-design="v2"] .sd-header.glass-card,
+html[data-design="v2"] .history-card.glass-card,
+html[data-design="v2"] .outcome-section.glass-card {
+  background: linear-gradient(180deg, rgba(22, 14, 38, 0.95) 0%, rgba(12, 7, 22, 0.97) 100%) !important;
+  border: 1px solid rgba(180, 145, 255, 0.16) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+html[data-design="v2"] .sd-title {
+  font-family: var(--font-headline) !important;
+  font-size: 2rem !important;
+  font-weight: 800 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: #f8f7fc;
+}
+
+/* EdgeFinder Pro Full Obsidian & Gold Redesign */
+html[data-design="v2"] .ef-page {
+  background:
+    linear-gradient(rgba(212, 175, 55, 0.024) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(212, 175, 55, 0.024) 1px, transparent 1px),
+    radial-gradient(circle at 18% 0%, rgba(124, 58, 237, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 86% 18%, rgba(212, 175, 55, 0.07) 0%, transparent 42%),
+    #090512 !important;
+  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100%, 100% 100% !important;
+}
+html[data-design="v2"] .ef-card,
+html[data-design="v2"] .ef-pinned-inspector,
+html[data-design="v2"] .ef-kb-details,
+html[data-design="v2"] .ef-table-wrapper,
+html[data-design="v2"] .ef-governance-bar {
+  background: linear-gradient(180deg, rgba(22, 14, 38, 0.94) 0%, rgba(11, 6, 20, 0.96) 100%) !important;
+  border: 1px solid rgba(180, 145, 255, 0.16) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+html[data-design="v2"] .ef-card-title {
+  font-family: var(--font-headline) !important;
+  font-size: 1.25rem !important;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #f2d16b !important;
+}
+html[data-design="v2"] .ef-horizon-btn {
+  border-radius: 14px !important;
+  border: 1px solid rgba(180, 145, 255, 0.16) !important;
+  background: linear-gradient(180deg, rgba(22, 14, 38, 0.9) 0%, rgba(12, 7, 22, 0.94) 100%) !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+html[data-design="v2"] .ef-horizon-btn.is-active,
+html[data-design="v2"] .ef-horizon-btn[aria-pressed="true"] {
+  border-color: rgba(242, 209, 107, 0.65) !important;
+  background: linear-gradient(180deg, rgba(212, 175, 55, 0.16) 0%, rgba(15, 9, 26, 0.96) 100%) !important;
+}
+html[data-design="v2"] .ef-tab {
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  padding: 7px 14px !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.74rem !important;
+  font-weight: 700 !important;
+}
+html[data-design="v2"] .ef-tab[aria-selected="true"] {
+  background: rgba(212, 175, 55, 0.18) !important;
+  border-color: rgba(242, 209, 107, 0.56) !important;
+  color: #f2d16b !important;
+}
+html[data-design="v2"] .ef-btn-gold {
+  background: var(--v2-gold-grad) !important;
+  color: #120b03 !important;
+  border: 1px solid var(--v2-gold-bright) !important;
+  font-weight: 800 !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+}
+html[data-design="v2"] .ef-filter-btn {
+  border-radius: 999px !important;
+}
+html[data-design="v2"] .ef-filter-btn.is-active {
+  background: rgba(212, 175, 55, 0.18) !important;
+  border-color: rgba(242, 209, 107, 0.52) !important;
+  color: #f2d16b !important;
+}
+html[data-design="v2"] .ef-table tbody tr.is-selected {
+  background: rgba(212, 175, 55, 0.12) !important;
+}
+
+/* Login, Admin Panel, Super Admin Vault, Record Wall & TradingView Setup */
+html[data-design="v2"] .login-page,
+html[data-design="v2"] .admin-page,
+html[data-design="v2"] .super-admin-page,
+html[data-design="v2"] .record-wall-page,
+html[data-design="v2"] .tv-setup-page {
+  background:
+    linear-gradient(rgba(212, 175, 55, 0.024) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(212, 175, 55, 0.024) 1px, transparent 1px),
+    radial-gradient(circle at 20% 0%, rgba(124, 58, 237, 0.14) 0%, transparent 45%),
+    #090512 !important;
+  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100% !important;
+}
+html[data-design="v2"] .admin-card,
+html[data-design="v2"] .login-card,
+html[data-design="v2"] .rw-card,
+html[data-design="v2"] .tv-card {
+  background: linear-gradient(180deg, rgba(22, 14, 38, 0.95) 0%, rgba(12, 7, 22, 0.97) 100%) !important;
+  border: 1px solid rgba(180, 145, 255, 0.16) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+html[data-design="v2"] .login-card {
+  border-color: rgba(212, 175, 55, 0.36) !important;
+}
+
 /* Respect light mode cleanly if user toggles ThemeToggle */
-html[data-theme="light"][data-design="v2"] .dashboard-header {
+html[data-theme="light"][data-design="v2"] .dashboard-header,
+html[data-theme="light"][data-design="v2"] .home-nav {
   background: rgba(248, 246, 252, 0.96);
 }
-html[data-theme="light"][data-design="v2"] .setup-card.glass-card {
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 8px 24px rgba(17, 10, 30, 0.08);
+html[data-theme="light"][data-design="v2"] .setup-card.glass-card,
+html[data-theme="light"][data-design="v2"] .dashboard-tool-tile,
+html[data-theme="light"][data-design="v2"] .ef-card {
+  background: rgba(255, 255, 255, 0.96) !important;
+  box-shadow: 0 8px 24px rgba(17, 10, 30, 0.08) !important;
 }
+

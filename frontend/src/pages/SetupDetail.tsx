@@ -4,6 +4,7 @@ import './SetupDetail.css';
 import { useSetups } from '../hooks/useSetups';
 import { useSetupHistory } from '../hooks/useHawkeye';
 import { SetupCard } from '../components/SetupCard';
+import { HomePreviewChart } from '../components/HomePreviewChart';
 import { useAuth } from '../context/AuthContext';
 
 export const SetupDetail: React.FC = () => {
@@ -47,7 +48,19 @@ export const SetupDetail: React.FC = () => {
 
       <main className="container sd-main">
         <div className="sd-grid">
-          <div className="sd-primary">
+          <div className="sd-primary" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="history-card glass-card" style={{ padding: 14 }}>
+              <HomePreviewChart
+                symbol={setup.instrument}
+                timeframe={(setup.timeframe || '15m').toLowerCase()}
+                market={setup.market}
+                entryLow={Number(setup.entry_zone_low) || undefined}
+                entryHigh={Number(setup.entry_zone_high) || undefined}
+                stop={Number(setup.stop) || undefined}
+                tp1={Number(setup.tp1) || undefined}
+                tp2={Number(setup.tp2) || undefined}
+              />
+            </div>
             <SetupCard setup={setup} />
             
             {isResolved && (

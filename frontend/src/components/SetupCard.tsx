@@ -309,7 +309,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
           ? 'SCALP'
           : strategyId === 'manna_swing'
             ? 'SWING'
-            : 'MANNA ELITE V1.2';
+            : 'MANNA SD';
 
   // Visual Trade Progress Ladder Calculation (0% Stop -> 33% Entry -> 70% TP1 -> 98% TP2)
   const entryMid = setup.entry_zone_mid ?? ((entryLow + entryHigh) / 2);
