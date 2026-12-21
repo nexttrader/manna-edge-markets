@@ -2333,6 +2333,58 @@ router.get('/exclusive-signals', verifySuperAdmin, async (req: Request, res: Res
       `SELECT * FROM superadmin_edge_setups WHERE superseded = 0 AND signal_state IN ('active','runner','awaiting_entry') ORDER BY created_at DESC LIMIT 50`
     );
 
+    // Fetch latest Telegram dispatch audit status for each live signal (Signal Center audit trail)
+    const tgStatusBySetupId = new Map<string, { status: 'SENT' | 'SUPPRESSED' | 'FAILED'; reason: string | null; at: string | null }>();
+    if (rows.length > 0) {
+      try {
+        const ids = rows.map((r: any) => String(r.id)).filter(Boolean);
+        if (ids.length > 0) {
+          const placeholders = ids.map(() => '?').join(',');
+          const auditRows = await queryDb<{
+            setup_id: string;
+            decision: string;
+            reason: string;
+            created_at: string;
+          }>(
+            `SELECT setup_id, decision, reason, created_at
+             FROM telegram_dispatch_audit
+             WHERE event_key = 'notify_new_signal'
+               AND setup_id IN (${placeholders})
+             ORDER BY created_at DESC`,
+            ids
+          );
+          for (const a of auditRows) {
+            if (!a.setup_id || tgStatusBySetupId.has(a.setup_id)) continue;
+            const dec = a.decision === 'SENT' || a.decision === 'SUPPRESSED' || a.decision === 'FAILED'
+              ? a.decision
+              : 'FAILED';
+            tgStatusBySetupId.set(a.setup_id, {
+              status: dec,
+              reason: a.reason || null,
+              at: a.created_at || null
+            });
+          }
+
+          // Fallback: if dispatched record exists without an audit row, treat as SENT
+          const dispatchedRows = await queryDb<{ setup_id: string; dispatched_at: string }>(
+            `SELECT setup_id, dispatched_at
+             FROM telegram_dispatched_signals
+             WHERE setup_id IN (${placeholders})`,
+            ids
+          );
+          for (const d of dispatchedRows) {
+            if (d.setup_id && !tgStatusBySetupId.has(d.setup_id)) {
+              tgStatusBySetupId.set(d.setup_id, {
+                status: 'SENT',
+                reason: 'Broadcast to Telegram',
+                at: d.dispatched_at || null
+              });
+            }
+          }
+        }
+      } catch {}
+    }
+
     const { getLiveCurrentPrice, getLiveQuoteDetails, prefetchLiveQuotes } = await import('../discovery/yahoo-provider');
     await prefetchLiveQuotes(rows.map((s: any) => s.instrument)).catch(() => {});
 
@@ -2398,6 +2450,7 @@ router.get('/exclusive-signals', verifySuperAdmin, async (req: Request, res: Res
         unrealizedPL = Number(diff.toFixed(s.market === 'forex' ? 5 : 2));
       }
 
+      const tgInfo = tgStatusBySetupId.get(String(s.id));
       return {
         ...s,
         current_price: currentPrice,
@@ -2410,7 +2463,10 @@ router.get('/exclusive-signals', verifySuperAdmin, async (req: Request, res: Res
         tp1_booked_r: s.r_multiple_1 || 2.0,
         mfe_r: s.mfe ? Number(s.mfe) : Math.max(s.r_multiple_1 || 2.0, unrealizedR),
         total_runner_r: Number(((s.r_multiple_1 || 2.0) + Math.max(0, unrealizedR)).toFixed(2)),
-        entry_triggered_at: s.entry_triggered_at || s.created_at
+        entry_triggered_at: s.entry_triggered_at || s.created_at,
+        telegram_status: tgInfo ? tgInfo.status : 'NOT_SENT',
+        telegram_reason: tgInfo ? tgInfo.reason : null,
+        telegram_at: tgInfo ? tgInfo.at : null
       };
     }));
 
@@ -2942,12 +2998,32 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
 
 router.post('/exclusive-signals/scan', verifySuperAdmin, async (req: Request, res: Response) => {
   try {
+    const rawMarket = String(req.body?.market || 'both').toLowerCase();
+    const marketFilter: 'both' | 'forex' | 'futures' =
+      rawMarket === 'forex' ? 'forex' : rawMarket === 'futures' ? 'futures' : 'both';
+    const marketLabel =
+      marketFilter === 'forex' ? 'Forex Only' : marketFilter === 'futures' ? 'Futures Only' : 'All Markets';
+
     const { runEliteFractalScanCycle } = await import('../scheduler/elite-fractal-scanner');
-    const result = await runEliteFractalScanCycle();
+    const result = await runEliteFractalScanCycle(marketFilter);
+
+    let message: string;
+    if (result.alreadyInProgress) {
+      message = 'An Elite Fractal scan is already in progress — please wait a moment and refresh.';
+    } else if (result.skipReason) {
+      message = `Elite Fractal scan (${marketLabel}) skipped: ${result.skipReason}.`;
+    } else {
+      const notes: string[] = [];
+      if (result.alreadyActive > 0) notes.push(`${result.alreadyActive} already active`);
+      if (result.skippedCooldown > 0) notes.push(`${result.skippedCooldown} in post-stop cooldown`);
+      const notesSuffix = notes.length > 0 ? ` (${notes.join(', ')})` : '';
+      message = `Elite Fractal scan (${marketLabel}) complete: ${result.created} new signal(s) created from ${result.scanned} instruments scanned${notesSuffix}. Check each card's TG badge or Signal Center Audit Log for Telegram delivery status.`;
+    }
+
     return res.json({
       success: true,
-      result: { ...result, runId: `ef_manual_${Date.now()}` },
-      message: `Elite Fractal scan complete. ${result.created} signal(s) published from ${result.scanned} instruments scanned.`
+      result: { ...result, marketFilter, runId: `ef_manual_${Date.now()}` },
+      message
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message, details: err.stack?.slice(0, 300) });

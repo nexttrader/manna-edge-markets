@@ -638,21 +638,51 @@ export async function evaluateEliteFractalOutcomes(force = true): Promise<{ eval
  * Writes results to superadmin_edge_setups table with INSTANT MARKET EXECUTION.
  * Skips if a scan is already in progress to prevent overlapping runs.
  */
-export async function runEliteFractalScanCycle(): Promise<{ scanned: number; created: number }> {
+export interface EliteFractalScanResult {
+  scanned: number;
+  created: number;
+  alreadyActive: number;
+  skippedCooldown: number;
+  alreadyInProgress?: boolean;
+  marketsScanned: Array<'futures' | 'forex'>;
+  skipReason?: string;
+}
+
+export async function runEliteFractalScanCycle(
+  marketFilter: 'both' | 'forex' | 'futures' = 'both'
+): Promise<EliteFractalScanResult> {
   if (isRunning) {
     logger.info('EliteFractal: Scan cycle already in progress — skipping overlap.');
-    return { scanned: 0, created: 0 };
+    return {
+      scanned: 0,
+      created: 0,
+      alreadyActive: 0,
+      skippedCooldown: 0,
+      alreadyInProgress: true,
+      marketsScanned: [],
+      skipReason: 'Scan already in progress'
+    };
   }
 
   isRunning = true;
   let scanned = 0;
   let created = 0;
+  let alreadyActive = 0;
+  let skippedCooldown = 0;
+  const marketsToScan: Array<'futures' | 'forex'> = [];
 
   try {
     const strategy = strategyRegistry.getSuperAdminExclusiveStrategies()[0];
     if (!strategy) {
       logger.warn('EliteFractal: No exclusive strategy registered — skipping cycle.');
-      return { scanned: 0, created: 0 };
+      return {
+        scanned: 0,
+        created: 0,
+        alreadyActive: 0,
+        skippedCooldown: 0,
+        marketsScanned: [],
+        skipReason: 'No exclusive strategy registered'
+      };
     }
 
     const now = new Date();
@@ -666,7 +696,14 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
         { eventName: newsCheck.eventName, windowMin: propGuards.newsWindowMinutes },
         '🛡️ EliteFractal: News Blackout Guard active — skipping new entries during Tier-1 release window'
       );
-      return { scanned: 0, created: 0 };
+      return {
+        scanned: 0,
+        created: 0,
+        alreadyActive: 0,
+        skippedCooldown: 0,
+        marketsScanned: [],
+        skipReason: `News Blackout Guard active (${newsCheck.eventName || 'Tier-1 release'})`
+      };
     }
 
     // Use a fallback killzone if we're between sessions (edge case)
@@ -679,17 +716,29 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
 
     const runId = `ef_auto_${Date.now()}`;
 
-    // Compute biases once for all instruments
-    const allInstruments = [...FUTURES_INSTRUMENTS, ...FOREX_INSTRUMENTS];
+    // Compute biases once for requested instruments
+    const includeFutures = marketFilter === 'both' || marketFilter === 'futures';
+    const includeForex = marketFilter === 'both' || marketFilter === 'forex';
+    const allInstruments = [
+      ...(includeFutures ? FUTURES_INSTRUMENTS : []),
+      ...(includeForex ? FOREX_INSTRUMENTS : [])
+    ];
     const allBiases = await getUnifiedMarketBiases(allInstruments);
 
-    const marketsToScan: Array<'futures' | 'forex'> = [];
-    if (isTradingSessionActive('futures', now)) marketsToScan.push('futures');
-    if (isTradingSessionActive('forex', now)) marketsToScan.push('forex');
+    if (includeFutures && isTradingSessionActive('futures', now)) marketsToScan.push('futures');
+    if (includeForex && isTradingSessionActive('forex', now)) marketsToScan.push('forex');
 
     if (marketsToScan.length === 0) {
-      logger.info('EliteFractal: Markets closed or in Sunday pre-Asia rollover window — skipping scan cycle.');
-      return { scanned: 0, created: 0 };
+      const closedLabel = marketFilter === 'forex' ? 'Forex' : marketFilter === 'futures' ? 'Futures' : 'Markets';
+      logger.info({ marketFilter }, 'EliteFractal: Markets closed or in Sunday pre-Asia rollover window — skipping scan cycle.');
+      return {
+        scanned: 0,
+        created: 0,
+        alreadyActive: 0,
+        skippedCooldown: 0,
+        marketsScanned: [],
+        skipReason: `${closedLabel} session is currently closed or in rollover window`
+      };
     }
 
     for (const market of marketsToScan) {
@@ -706,7 +755,10 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
           `SELECT id FROM superadmin_edge_setups WHERE instrument = ? AND signal_state IN ('awaiting_entry','active') AND superseded = 0`,
           [candidate.instrument]
         );
-        if (existing.length > 0) continue;
+        if (existing.length > 0) {
+          alreadyActive++;
+          continue;
+        }
 
         // POST-STOP COOLDOWN: skip if this instrument took a stop loss within the last 60 minutes
         // Prevents entering repeatedly into adverse momentum
@@ -719,6 +771,7 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
           [candidate.instrument, new Date(Date.now() - 60 * 60 * 1000).toISOString()]
         );
         if (recentLoss.length > 0) {
+          skippedCooldown++;
           logger.info({ instrument: candidate.instrument }, 'EliteFractal: Skipping setup — instrument in 60-minute post-stop cooldown');
           continue;
         }
@@ -953,7 +1006,7 @@ export async function runEliteFractalScanCycle(): Promise<{ scanned: number; cre
     isRunning = false;
   }
 
-  return { scanned, created };
+  return { scanned, created, alreadyActive, skippedCooldown, marketsScanned: marketsToScan };
 }
 
 /**

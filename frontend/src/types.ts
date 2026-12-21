@@ -118,6 +118,9 @@ export interface EdgeSetup {
   duration_min?: number;
   mae?: number;
   mfe?: number;
+  telegram_status?: 'SENT' | 'SUPPRESSED' | 'FAILED' | 'NOT_SENT';
+  telegram_reason?: string | null;
+  telegram_at?: string | null;
 }
 
 export interface InvalidationAudit {

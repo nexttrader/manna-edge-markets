@@ -381,6 +381,48 @@ const ExclusiveSignalCard: React.FC<{ signal: EdgeSetup; onDismiss: (id: string)
               </span>
             )}
 
+            {signal.telegram_status === 'SENT' ? (
+              <span
+                className="console-badge is-success"
+                title={
+                  signal.telegram_reason
+                    ? `Telegram SENT${signal.telegram_at ? ` · ${formatETTime(signal.telegram_at)}` : ''} — ${signal.telegram_reason}`
+                    : 'Sent to Telegram'
+                }
+              >
+                TG SENT
+              </span>
+            ) : signal.telegram_status === 'SUPPRESSED' ? (
+              <span
+                className="console-badge is-warning"
+                title={
+                  signal.telegram_reason
+                    ? `Telegram SUPPRESSED — ${signal.telegram_reason}`
+                    : 'Suppressed by Signal Center rule'
+                }
+              >
+                TG SUPPRESSED
+              </span>
+            ) : signal.telegram_status === 'FAILED' ? (
+              <span
+                className="console-badge is-danger"
+                title={
+                  signal.telegram_reason
+                    ? `Telegram FAILED — ${signal.telegram_reason}`
+                    : 'Telegram delivery failed or bot disabled'
+                }
+              >
+                TG FAILED
+              </span>
+            ) : signal.telegram_status === 'NOT_SENT' ? (
+              <span
+                className="console-badge"
+                title="No Telegram dispatch audit entry recorded for this setup"
+              >
+                TG NOT SENT
+              </span>
+            ) : null}
+
             <span className="ef-trade-id ef-mono">{formatTradeId(signal.id)}</span>
           </div>
 
