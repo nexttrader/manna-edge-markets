@@ -5,6 +5,8 @@ import { KillzoneClock } from '../components/KillzoneClock';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { type DashboardStyleTab, useMtfPreview } from '../hooks/useMtfSignals';
 import { useRecordWall } from '../hooks/useRecordWall';
+import { HomePreviewChart } from '../components/HomePreviewChart';
+import { BrandTickerRibbon } from '../components/BrandTickerRibbon';
 import { BOOK_DEMO_URL } from '../config';
 import './HomePage.css';
 
@@ -245,7 +247,13 @@ export const HomePage: React.FC = () => {
         kicker: 'SCALPING DESK · 15M / 5M',
         symbol: s?.instrument || 'NQ',
         market: (s?.market || 'futures').toUpperCase(),
-        strategy: 'SCALPING (15M · 5M)',
+        strategy: 'MANNA SD · SCALP',
+        tf: '5m',
+        entryLowNum: Number(s?.entry_zone_low) || undefined,
+        entryHighNum: Number(s?.entry_zone_high) || undefined,
+        stopNum: Number(s?.stop) || undefined,
+        tp1Num: Number(s?.tp1) || undefined,
+        tp2Num: Number(s?.tp2) || undefined,
         biasText: isLong ? '▲ LONG' : '▼ SHORT',
         isLong,
         orderType: isLong ? 'BUY LIMIT' : 'SELL LIMIT',
@@ -263,10 +271,16 @@ export const HomePage: React.FC = () => {
       const s = mtfPreview.swing;
       const isLong = (s?.bias || 'long').toLowerCase() === 'long';
       return {
-        kicker: 'SWING DESK · D1 / 4H · 4H / 1H',
+        kicker: 'SWING DESK · D1 / 4H',
         symbol: s?.instrument || 'GC',
         market: (s?.market || 'futures').toUpperCase(),
-        strategy: 'SWING (D1 · 4H)',
+        strategy: 'MANNA SD · SWING',
+        tf: '4h',
+        entryLowNum: Number(s?.entry_zone_low) || undefined,
+        entryHighNum: Number(s?.entry_zone_high) || undefined,
+        stopNum: Number(s?.stop) || undefined,
+        tp1Num: Number(s?.tp1) || undefined,
+        tp2Num: Number(s?.tp2) || undefined,
         biasText: isLong ? '▲ LONG' : '▼ SHORT',
         isLong,
         orderType: isLong ? 'BUY LIMIT' : 'SELL LIMIT',
@@ -280,22 +294,30 @@ export const HomePage: React.FC = () => {
         statusPill: s?.signal_state === 'active' ? '● IN ENTRY ZONE' : '● SWING SETUP'
       };
     }
+    const si = (mtfPreview as { scalp: typeof mtfPreview.scalp; swing: typeof mtfPreview.swing; intraday?: typeof mtfPreview.scalp }).intraday ?? null;
+    const isLongI = (si?.bias || 'short').toLowerCase() === 'long';
     return {
       kicker: 'INTRADAY DESK · 1H / 15M',
-      symbol: 'EUR/USD',
-      market: 'FOREX',
-      strategy: 'MANNA ELITE V1.2',
-      biasText: '▼ SHORT',
-      isLong: false,
-      orderType: 'SELL LIMIT',
+      symbol: si?.instrument || 'EUR/USD',
+      market: (si?.market || 'forex').toUpperCase(),
+      strategy: 'MANNA SD',
+      tf: '15m',
+      entryLowNum: Number(si?.entry_zone_low) || undefined,
+      entryHighNum: Number(si?.entry_zone_high) || undefined,
+      stopNum: Number(si?.stop) || undefined,
+      tp1Num: Number(si?.tp1) || undefined,
+      tp2Num: Number(si?.tp2) || undefined,
+      biasText: isLongI ? '▲ LONG' : '▼ SHORT',
+      isLong: isLongI,
+      orderType: isLongI ? 'BUY LIMIT' : 'SELL LIMIT',
       tfs: '1H · 15M',
-      conviction: 92,
-      stop: '1.08950',
-      entry: '1.0840 – 1.0855',
-      tp1: '1.07600',
-      tp2: '1.07150',
-      livePrice: '1.08480',
-      statusPill: '● IN ENTRY ZONE'
+      conviction: Math.round(si?.conviction_score || 92),
+      stop: si?.stop ?? '1.08950',
+      entry: si ? `${si.entry_zone_low} – ${si.entry_zone_high}` : '1.0840 – 1.0855',
+      tp1: si?.tp1 ?? '1.07600',
+      tp2: si?.tp2 ?? '1.07150',
+      livePrice: si?.current_price ?? '1.08480',
+      statusPill: si?.signal_state === 'active' ? '● IN ENTRY ZONE' : '● INTRADAY SETUP'
     };
   })();
 
@@ -303,6 +325,7 @@ export const HomePage: React.FC = () => {
     <div className="home-page-container">
       <div className="home-grid-overlay" aria-hidden="true" />
       <div className="home-backdrop-glow" aria-hidden="true" />
+      <BrandTickerRibbon />
 
       {/* Sticky Glassmorphic Header */}
       <header ref={headerRef} className={`home-nav ${user ? 'is-authenticated' : ''}`}>
@@ -526,7 +549,7 @@ export const HomePage: React.FC = () => {
               </div>
 
               <h1 className="hero-title">
-                Clear Futures, Forex &amp; Crypto Setups.{' '}
+                Clear Setups.{' '}
                 <span className="hero-title-gold">Without Staring at Charts All Day.</span>
               </h1>
 
@@ -691,6 +714,18 @@ export const HomePage: React.FC = () => {
                     </div>
                     <div className="hp-conv-badge font-mono">{activePreviewData.conviction}% Conviction</div>
                   </div>
+
+                  {/* Real Live TradingView Lightweight Chart Snapshot inside Hero Preview Card */}
+                  <HomePreviewChart
+                    symbol={activePreviewData.symbol}
+                    timeframe={activePreviewData.tf}
+                    market={activePreviewData.market}
+                    entryLow={activePreviewData.entryLowNum}
+                    entryHigh={activePreviewData.entryHighNum}
+                    stop={activePreviewData.stopNum}
+                    tp1={activePreviewData.tp1Num}
+                    tp2={activePreviewData.tp2Num}
+                  />
 
                   {/* Visual Progress Ladder Preview */}
                   <div className="hp-ladder-box font-mono">

@@ -153,13 +153,122 @@ html[data-design="v2"] .setup-card .btn-action.btn-chart:hover {
   filter: brightness(1.06);
 }
 
-/* High-impact metallic gold nav CTA on HomePage */
+/* High-impact metallic gold nav CTA on HomePage (clean neutral elevation) */
 html[data-design="v2"] .btn-nav-primary,
+html[data-design="v2"] .btn-hero-main,
 html[data-design="v2"] .btn-hero-primary {
-  background: var(--v2-gold-grad);
-  color: #120b03;
-  border: 1px solid var(--v2-gold-bright);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background: var(--v2-gold-grad) !important;
+  color: #120b03 !important;
+  border: 1px solid var(--v2-gold-bright) !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.34) !important;
+  font-weight: 800;
+}
+
+/* Brand V2 Top 24/7 Monitored Markets Ribbon */
+.v2-ticker-ribbon {
+  display: none;
+}
+html[data-design="v2"] .v2-ticker-ribbon {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: #06030b;
+  border-bottom: 1px solid rgba(180, 145, 255, 0.14);
+}
+html[data-design="v2"] .v2-ticker-ribbon::-webkit-scrollbar { display: none; }
+html[data-design="v2"] .v2-ticker-track {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  min-width: max-content;
+  margin: 0 auto;
+  padding: 7px 20px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+html[data-design="v2"] .v2-tick-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+html[data-design="v2"] .v2-tick-sym {
+  font-weight: 700;
+  color: var(--v2-ink);
+  letter-spacing: 0.03em;
+}
+html[data-design="v2"] .v2-tick-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(212, 175, 55, 0.14);
+  color: #f2d16b;
+  border: 1px solid rgba(212, 175, 55, 0.28);
+}
+html[data-design="v2"] .v2-tick-tag.is-fx {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.3);
+}
+html[data-design="v2"] .v2-tick-tag.is-crypto {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+/* Home Hero Real TradingView Lightweight Chart Panel */
+.hp-live-chart-shell {
+  margin: 12px 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(180, 145, 255, 0.16);
+  background: #0a0513;
+  overflow: hidden;
+}
+.hp-live-chart-box {
+  position: relative;
+  width: 100%;
+  height: 184px;
+}
+.hp-live-chart-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #9c90b5;
+  background: #0a0513;
+  z-index: 2;
+}
+.hp-live-chart-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  font-size: 10px;
+  color: #9c90b5;
+  background: rgba(255, 255, 255, 0.025);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Tighter Brand V2 Home Hero Card & Header Depth */
+html[data-design="v2"] .home-nav {
+  background: rgba(9, 5, 18, 0.94);
+  border-bottom: 1px solid rgba(212, 175, 55, 0.18);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+}
+html[data-design="v2"] .hero-preview-card {
+  background: linear-gradient(180deg, rgba(22, 14, 38, 0.98) 0%, rgba(11, 6, 20, 0.99) 100%) !important;
+  border: 1px solid rgba(212, 175, 55, 0.36) !important;
+  border-radius: 18px !important;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+}
+html[data-design="v2"] .hero-title {
+  letter-spacing: -0.02em;
+  line-height: 0.98;
 }
 
 /* EdgeFinder Pro Scrollable Tabs Shell with Arrow Buttons */

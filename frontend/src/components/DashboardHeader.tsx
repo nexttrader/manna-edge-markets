@@ -19,6 +19,7 @@ import { type EdgeSetup } from '../types';
 import { useEdgeFinderAccess } from '../hooks/useEdgeFinder';
 import { useRecordWall } from '../hooks/useRecordWall';
 import { RoleViewSwitcher } from './RoleViewSwitcher';
+import { BrandTickerRibbon } from './BrandTickerRibbon';
 
 export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [] }) => {
   const navigate = useNavigate();
@@ -153,6 +154,7 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
 
   return (
     <>
+      <BrandTickerRibbon />
       <header className="dashboard-header">
         <div className="container header-container">
           <div className="header-brand-left">
