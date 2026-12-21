@@ -1037,6 +1037,126 @@
   padding-inline: 2px;
 }
 
+/* Compact clickable 4-stage strip inside Live Signals tab */
+.ef-stage-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--console-surface-1);
+  border: 1px solid var(--console-border);
+  border-radius: 10px;
+}
+
+.ef-stage-strip-phases {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ef-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--console-surface-2);
+  border: 1px solid var(--console-border);
+  color: var(--console-text-secondary);
+  font-family: var(--font-body, 'Barlow', system-ui, sans-serif);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ef-stage-pill:hover {
+  border-color: var(--vault-purple-border);
+  color: var(--console-text-primary);
+}
+
+.ef-stage-pill-step {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--console-text-muted);
+}
+
+.ef-stage-pill-label {
+  color: inherit;
+}
+
+.ef-stage-pill-count {
+  min-inline-size: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-align: center;
+  color: var(--console-text-muted);
+}
+
+.ef-stage-pill.is-active.is-scanning {
+  border-color: rgba(152, 142, 181, 0.4);
+}
+
+.ef-stage-pill.is-active.is-scanning .ef-stage-pill-count {
+  color: var(--console-text-primary);
+}
+
+.ef-stage-pill.is-active.is-candidate {
+  background: var(--op-amber-bg);
+  border-color: var(--op-amber-border);
+  color: var(--op-amber-soft);
+}
+
+.ef-stage-pill.is-active.is-candidate .ef-stage-pill-count {
+  color: var(--op-amber-soft);
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.ef-stage-pill.is-active.is-validated {
+  background: var(--vault-purple-soft);
+  border-color: var(--vault-purple-border);
+  color: var(--ef-forex-text);
+}
+
+.ef-stage-pill.is-active.is-validated .ef-stage-pill-count {
+  color: var(--ef-forex-text);
+  background: rgba(179, 136, 255, 0.2);
+}
+
+.ef-stage-pill.is-active.is-entry-ready {
+  background: var(--op-green-bg);
+  border-color: var(--op-green-border);
+  color: var(--op-green-bright);
+}
+
+.ef-stage-pill.is-active.is-entry-ready .ef-stage-pill-count {
+  color: var(--op-green-bright);
+  background: rgba(16, 185, 129, 0.2);
+}
+
+.ef-stage-pill.is-rejected {
+  background: var(--op-red-bg);
+  border-color: var(--op-red-border);
+  color: var(--op-red-soft);
+}
+
+.ef-stage-pill.is-rejected .ef-stage-pill-count {
+  color: var(--op-red-soft);
+}
+
+.ef-stage-strip-cta {
+  flex: none;
+}
+
 .ef-section-heading {
   display: flex;
   align-items: center;

@@ -543,11 +543,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Highlighted Top-Nav Quick Shortcut (e.g., Performance Calendar) */
-.console-nav-shortcut {
+/* Highlighted Top-Nav Quick Shortcut(s) (e.g., Elite Fractal, Performance Calendar) */
+.console-nav-shortcuts {
   margin-inline-start: auto;
   flex: none;
   scroll-snap-align: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-nav-shortcut {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -576,6 +583,19 @@
   background: rgba(16, 185, 129, 0.26);
   border-color: var(--op-green-bright);
   color: #ecfdf5;
+}
+
+.console-nav-shortcut.is-tone-vault {
+  border-color: var(--vault-purple-border);
+  background: var(--vault-purple-soft);
+  color: #e4d4ff;
+}
+
+.console-nav-shortcut.is-tone-vault:hover,
+.console-nav-shortcut.is-tone-vault.is-active {
+  background: rgba(179, 136, 255, 0.26);
+  border-color: var(--vault-purple);
+  color: #f6f1ff;
 }
 
 .console-nav-shortcut.is-tone-cyan {

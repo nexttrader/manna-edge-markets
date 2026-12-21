@@ -906,13 +906,13 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
       {/* SECTION TABS */}
       <div className="ef-tabs-bar" role="tablist" aria-label="Classified intel sections">
         {[
-          { id: 'live',      label: 'Live Signals', count: liveCount,             icon: <IconBolt size={14} /> },
-          { id: 'runners',   label: 'Runners',      count: runnerCount,           icon: <IconRunner size={14} />, isRunnerTab: true },
-          { id: 'calendar',  label: 'Calendar',     count: outcomes.length,       icon: <IconCalendar size={14} /> },
-          { id: 'telemetry', label: 'Telemetry',    count: telemetry.length,      icon: <IconActivity size={14} /> },
-          { id: 'analytics', label: 'Analytics',    count: null,                  icon: <IconBarChart size={14} /> },
-          { id: 'history',   label: 'History',      count: historySignals.length, icon: <IconHistory size={14} /> },
-          { id: 'export',    label: 'Export (CSV)', count: null,                  icon: <IconDownload size={14} /> }
+          { id: 'live',      label: 'Live Signals',       count: liveCount,             icon: <IconBolt size={14} /> },
+          { id: 'runners',   label: 'Runners',            count: runnerCount,           icon: <IconRunner size={14} />, isRunnerTab: true },
+          { id: 'telemetry', label: 'Criteria & Stages',  count: telemetry.length,      icon: <IconActivity size={14} /> },
+          { id: 'calendar',  label: 'Calendar',           count: outcomes.length,       icon: <IconCalendar size={14} /> },
+          { id: 'analytics', label: 'Analytics',          count: null,                  icon: <IconBarChart size={14} /> },
+          { id: 'history',   label: 'History',            count: historySignals.length, icon: <IconHistory size={14} /> },
+          { id: 'export',    label: 'Export (CSV)',       count: null,                  icon: <IconDownload size={14} /> }
         ].map(tab => (
           <button
             key={tab.id}
@@ -937,7 +937,60 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
         const fxSignals  = activeSignals.filter(s => s.market === 'forex');
         const futSignals = activeSignals.filter(s => s.market === 'futures');
         return (
-          <div role="tabpanel" aria-label="Live Signals">
+          <div className="ef-signals-stack" role="tabpanel" aria-label="Live Signals">
+            {/* Compact clickable 4-Stage Setup Criteria strip */}
+            <div className="ef-stage-strip">
+              <div className="ef-stage-strip-phases">
+                {PHASE_PIPELINE.map((p, idx, arr) => {
+                  const count =
+                    p.phase === 'SCANNING' ? phaseCount.scanning :
+                    p.phase === 'CANDIDATE' ? phaseCount.candidate :
+                    p.phase === 'VALIDATED' ? phaseCount.validated :
+                    phaseCount.entryReady;
+                  const mod = getPhaseModifier(p.phase);
+                  return (
+                    <React.Fragment key={p.phase}>
+                      <button
+                        type="button"
+                        className={`ef-stage-pill ${mod}${count > 0 ? ' is-active' : ''}`}
+                        onClick={() => handleSelectSection('telemetry')}
+                        title={`View ${p.label} instruments and POI criteria`}
+                      >
+                        <span className="ef-stage-pill-step">{p.step}</span>
+                        <span className="ef-stage-pill-label">{p.label}</span>
+                        <span className="ef-stage-pill-count ef-mono">{count}</span>
+                      </button>
+                      {idx < arr.length - 1 && (
+                        <span className="ef-pipeline-arrow" aria-hidden="true">
+                          <IconChevronRight size={13} />
+                        </span>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+                {phaseCount.rejected > 0 && (
+                  <button
+                    type="button"
+                    className="ef-stage-pill is-rejected is-active"
+                    onClick={() => handleSelectSection('telemetry')}
+                    title="View filtered/rejected instruments"
+                  >
+                    <span className="ef-stage-pill-label">Rejected</span>
+                    <span className="ef-stage-pill-count ef-mono">{phaseCount.rejected}</span>
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="console-btn console-btn-sm ef-stage-strip-cta"
+                onClick={() => handleSelectSection('telemetry')}
+              >
+                <IconActivity size={13} />
+                <span>Inspect Criteria &amp; Charts</span>
+                <IconChevronRight size={13} />
+              </button>
+            </div>
+
             {loading ? (
               <div className="ef-empty-state">
                 <div className="ef-empty-title">Loading exclusive signals...</div>
@@ -947,8 +1000,17 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
                 <span className="ef-empty-icon"><IconShield size={20} /></span>
                 <div className="ef-empty-title">No active exclusive signals</div>
                 <div className="ef-empty-desc">
-                  Run an Elite Fractal scan to generate signals, or wait for the next scheduled continuous scan.
+                  Run an Elite Fractal scan to generate signals, or inspect which pairs are building H1 POI, M15, M5, or M1 setup criteria right now.
                 </div>
+                <button
+                  type="button"
+                  className="console-btn console-btn-vault console-btn-sm"
+                  style={{ marginTop: '6px' }}
+                  onClick={() => handleSelectSection('telemetry')}
+                >
+                  <IconActivity size={13} />
+                  <span>View Live Setup Criteria &amp; Charts</span>
+                </button>
               </div>
             ) : (
               <div className="ef-signals-stack">

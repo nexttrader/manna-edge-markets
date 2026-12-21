@@ -19,7 +19,7 @@ export interface AdminQuickShortcut {
   active?: boolean;
   onClick: () => void;
   title?: string;
-  tone?: 'emerald' | 'gold' | 'cyan';
+  tone?: 'emerald' | 'gold' | 'cyan' | 'vault';
 }
 
 export interface AdminHeaderProps {
@@ -33,6 +33,7 @@ export interface AdminHeaderProps {
   onOpenCommandCenter: () => void;
   onLogout: () => void;
   quickShortcut?: AdminQuickShortcut;
+  quickShortcuts?: AdminQuickShortcut[];
   twelveDataUsage?: {
     credits_left_today: number;
     plan_daily_limit: number;
@@ -65,6 +66,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   onOpenCommandCenter,
   onLogout,
   quickShortcut,
+  quickShortcuts,
   twelveDataUsage,
   onRefreshTwelveData,
   ctraderStatus,
@@ -249,38 +251,51 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             );
           })}
 
-          {quickShortcut && (
-            <button
-              type="button"
-              className={`console-nav-shortcut is-tone-${quickShortcut.tone || 'emerald'} ${quickShortcut.active ? 'is-active' : ''}`.trim()}
-              aria-current={quickShortcut.active ? 'page' : undefined}
-              title={quickShortcut.title || quickShortcut.label}
-              onClick={quickShortcut.onClick}
-            >
-              {quickShortcut.icon === 'calendar' || !quickShortcut.icon ? (
-                <svg
-                  className="console-svg-icon"
-                  width={14}
-                  height={14}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect x="3" y="4" width="18" height="18" rx="2" />
-                  <line x1="16" y1="2" x2="16" y2="6" />
-                  <line x1="8" y1="2" x2="8" y2="6" />
-                  <line x1="3" y1="10" x2="21" y2="10" />
-                </svg>
-              ) : (
-                <ConsoleIcon name={quickShortcut.icon} size={14} />
-              )}
-              <span>{quickShortcut.label}</span>
-            </button>
-          )}
+          {(() => {
+            const shortcuts = quickShortcuts && quickShortcuts.length > 0
+              ? quickShortcuts
+              : quickShortcut
+              ? [quickShortcut]
+              : [];
+            if (shortcuts.length === 0) return null;
+            return (
+              <div className="console-nav-shortcuts">
+                {shortcuts.map((sc) => (
+                  <button
+                    key={sc.label}
+                    type="button"
+                    className={`console-nav-shortcut is-tone-${sc.tone || 'emerald'} ${sc.active ? 'is-active' : ''}`.trim()}
+                    aria-current={sc.active ? 'page' : undefined}
+                    title={sc.title || sc.label}
+                    onClick={sc.onClick}
+                  >
+                    {sc.icon === 'calendar' || !sc.icon ? (
+                      <svg
+                        className="console-svg-icon"
+                        width={14}
+                        height={14}
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.9"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="4" width="18" height="18" rx="2" />
+                        <line x1="16" y1="2" x2="16" y2="6" />
+                        <line x1="8" y1="2" x2="8" y2="6" />
+                        <line x1="3" y1="10" x2="21" y2="10" />
+                      </svg>
+                    ) : (
+                      <ConsoleIcon name={sc.icon} size={14} />
+                    )}
+                    <span>{sc.label}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       </nav>
     </header>

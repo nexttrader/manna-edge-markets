@@ -353,7 +353,8 @@ export const AdminLandingTiles: React.FC<AdminLandingTilesProps> = ({
           statLabel: `${strategiesCount} modules`,
           quickLinks: [
             { label: 'Elite Tuning', targetTab: 'sentinel' },
-            { label: 'Elite Fractal', targetTab: 'exclusive_signals' },
+            { label: 'Elite Fractal Live', targetTab: 'exclusive_signals' },
+            { label: 'Setup Criteria', targetTab: 'elite_fractal_telemetry' },
             { label: 'Elite Fractal Calendar', targetTab: 'elite_fractal_calendar' },
           ],
         },

@@ -59,6 +59,7 @@ function normalizeVaultTab(raw: string | null): VaultLeafTab {
     case 'exclusive_signals':
     case 'elite_fractal':
     case 'elite_fractal_calendar':
+    case 'elite_fractal_telemetry':
       return 'exclusive_signals';
     case 'strategy_comparison':
     case 'confluence_tracker':
@@ -102,6 +103,8 @@ export const SuperAdminPanel: React.FC = () => {
   const initialExclusiveSection: ExclusiveSection =
     rawInitialTab === 'elite_fractal_calendar'
       ? 'calendar'
+      : rawInitialTab === 'elite_fractal_telemetry'
+      ? 'telemetry'
       : rawInitialSection && validExclusiveSections.includes(rawInitialSection)
       ? rawInitialSection
       : 'live';
@@ -120,6 +123,10 @@ export const SuperAdminPanel: React.FC = () => {
       setExclusiveSection('calendar');
       setExclusiveSectionNonce((n) => n + 1);
       setSearchParams({ tab: 'exclusive_signals', section: 'calendar' }, { replace: true });
+    } else if (tab === 'elite_fractal_telemetry') {
+      setExclusiveSection('telemetry');
+      setExclusiveSectionNonce((n) => n + 1);
+      setSearchParams({ tab: 'exclusive_signals', section: 'telemetry' }, { replace: true });
     } else if (tab === 'exclusive_signals' || tab === 'elite_fractal') {
       setExclusiveSection('live');
       setExclusiveSectionNonce((n) => n + 1);
@@ -735,14 +742,24 @@ export const SuperAdminPanel: React.FC = () => {
         onSelectTab={handleSelectPrimaryTab}
         onOpenCommandCenter={() => setIsCommandCenterOpen(true)}
         onLogout={() => { logout(); navigate('/login'); }}
-        quickShortcut={{
-          label: 'Elite Fractal Calendar',
-          icon: 'calendar',
-          tone: 'emerald',
-          active: activeTab === 'exclusive_signals' && exclusiveSection === 'calendar',
-          title: 'Jump straight to the Super Admin Elite Fractal Performance Calendar',
-          onClick: () => handleSelectTab('elite_fractal_calendar'),
-        }}
+        quickShortcuts={[
+          {
+            label: 'Elite Fractal Live',
+            icon: 'intel',
+            tone: 'vault',
+            active: activeTab === 'exclusive_signals' && exclusiveSection !== 'calendar',
+            title: 'Jump straight to Elite Fractal live signal cards, setup criteria & telemetry',
+            onClick: () => handleSelectTab('exclusive_signals'),
+          },
+          {
+            label: 'Elite Fractal Calendar',
+            icon: 'calendar',
+            tone: 'emerald',
+            active: activeTab === 'exclusive_signals' && exclusiveSection === 'calendar',
+            title: 'Jump straight to the Super Admin Elite Fractal Performance Calendar',
+            onClick: () => handleSelectTab('elite_fractal_calendar'),
+          },
+        ]}
         twelveDataUsage={twelveDataUsage}
         onRefreshTwelveData={() => fetchTwelveDataUsage(true)}
         ctraderStatus={ctraderStatus}
