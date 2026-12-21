@@ -15,7 +15,7 @@ import {
   findEdgeFinderScorecard,
   type AssetEdgeScorecard
 } from '../edge-finder/edge-finder-service';
-import { computeSignalCardConfluence, evaluateSignalCardConfluenceGate } from '../edge-finder/confluence-analytics';
+import { evaluateSignalCardConfluenceGate } from '../edge-finder/confluence-analytics';
 import { refreshDynamicPerformanceTracker } from '../analytics/dynamic-performance-tracker';
 import { getCurrentKillzone, isTradingSessionActive } from '../scheduler/killzone-mapper';
 import { newsEngine } from '../news/news-engine';
@@ -450,14 +450,10 @@ export async function getMtfStyleSignals(
       didDiscover
     );
 
-    // Never serve COUNTER_MACRO_BIAS setups on live Signal Cards (they stay tracked in mtf_style_setups / outcomes)
-    const displaySetups = hasEdgeData
-      ? board.setups.filter((setup) => {
-          const sc = findEdgeFinderScorecard(setup.instrument, edgeScorecards);
-          if (!sc) return true;
-          return computeSignalCardConfluence(setup.bias, sc).categoryKey !== 'COUNTER_MACRO_BIAS';
-        })
-      : board.setups;
+    // Keep already-posted/open setups visible on live Signal Cards even if EdgeFinder bias later shifts,
+    // so students who entered the trade never lose sight of it. Brand-new non-aligned setups remain blocked
+    // at discovery time by evaluateSignalCardConfluenceGate above.
+    const displaySetups = board.setups;
 
     return {
       style,

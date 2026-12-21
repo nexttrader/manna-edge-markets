@@ -10,6 +10,7 @@ import {
 } from '../analytics/dynamic-performance-tracker';
 import { evaluateSignalCenterGate } from '../notifications/signal-center-filter';
 import { getDefaultSignalCenterConfig } from '../notifications/signal-center-store';
+import { shouldTriggerBiasFlipWarning } from '../analytics/in-app-bias-flip-monitor';
 
 async function runTests() {
   console.log('Running empirical-edge-upgrades.test.ts...');
@@ -168,6 +169,89 @@ async function runTests() {
     } as any
   });
   assert.strictEqual(tgGate.allowed, false, 'High-Risk Scalp must NEVER broadcast to Telegram');
+
+  // 6. Bias-Flip warning: ONLY fires on true opposite bias (|score| >= 2.0) on unprotected trades
+  assert.strictEqual(
+    shouldTriggerBiasFlipWarning({
+      bias: 'long',
+      intradayScore: -1.5,
+      biasLabel: 'Neutral',
+      categoryKey: 'COUNTER_MACRO_BIAS',
+      isBreakeven: 0,
+      signalState: 'active'
+    }),
+    false,
+    'Neutral drift (-1.5) must NOT trigger red bias-flip warning'
+  );
+  assert.strictEqual(
+    shouldTriggerBiasFlipWarning({
+      bias: 'long',
+      intradayScore: -2.5,
+      biasLabel: 'Sell',
+      categoryKey: 'COUNTER_MACRO_BIAS',
+      isBreakeven: 1,
+      signalState: 'active'
+    }),
+    false,
+    'Protected breakeven trade must NOT trigger red bias-flip warning'
+  );
+  assert.strictEqual(
+    shouldTriggerBiasFlipWarning({
+      bias: 'long',
+      intradayScore: -2.5,
+      biasLabel: 'Sell',
+      categoryKey: 'COUNTER_MACRO_BIAS',
+      isBreakeven: 0,
+      signalState: 'runner'
+    }),
+    false,
+    'Runner trade (TP1 locked in) must NOT trigger red bias-flip warning'
+  );
+  assert.strictEqual(
+    shouldTriggerBiasFlipWarning({
+      bias: 'long',
+      intradayScore: -2.5,
+      biasLabel: 'Sell',
+      categoryKey: 'COUNTER_MACRO_BIAS',
+      isBreakeven: 0,
+      signalState: 'active'
+    }),
+    true,
+    'Unprotected active long facing true opposite Sell (-2.5) MUST trigger bias-flip warning'
+  );
+  assert.strictEqual(
+    shouldTriggerBiasFlipWarning({
+      bias: 'short',
+      intradayScore: 2.0,
+      biasLabel: 'Buy',
+      categoryKey: 'COUNTER_MACRO_BIAS',
+      isBreakeven: 0,
+      signalState: 'active'
+    }),
+    true,
+    'Unprotected active short facing true opposite Buy (+2.0) MUST trigger bias-flip warning'
+  );
+
+  // 7. RBR calibrated lower than DBD so -31.27R formation does not rank nearly equal to +183.66R DBD
+  const rbrScore = computeMannaSndConvictionScore({
+    curveLocation: 'low',
+    trend15m: 'up',
+    bias: 'long',
+    instrument: 'EUR/USD',
+    market: 'forex',
+    hourET: 14,
+    formation: 'Rally-Base-Rally',
+    tradingStyle: 'INTRADAY',
+    trendStepMargin: 5,
+    edgeAdrPct: 80,
+    edgeTrendAligned: true,
+    edgeStyleScore: 5.5,
+    assetPerfState: 'strong'
+  });
+  assert(
+    primeScore - rbrScore >= 4.5,
+    `Expected DBD (${primeScore}) to outrank RBR (${rbrScore}) by >= 4.5 pts`
+  );
 
   console.log('✅ All empirical-edge-upgrades tests passed!');
   process.exit(0);

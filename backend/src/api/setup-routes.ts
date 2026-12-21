@@ -14,8 +14,6 @@ import {
   getDynamicSessionStatusSync,
   refreshDynamicPerformanceTracker
 } from '../analytics/dynamic-performance-tracker';
-import { getCachedEdgeFinderSnapshotSync, findEdgeFinderScorecard } from '../edge-finder/edge-finder-service';
-import { computeSignalCardConfluence } from '../edge-finder/confluence-analytics';
 
 const router = express.Router();
 
@@ -270,24 +268,10 @@ async function assembleActiveSetups(
       };
     });
 
-  const edgeSnapshot =
-    process.env.NODE_ENV !== 'test'
-      ? getCachedEdgeFinderSnapshotSync()
-      : null;
-  const edgeScorecards = edgeSnapshot?.scorecards || [];
-
   const filteredActiveSetups = finalSetups.filter((setup: any) => {
-    // Never serve COUNTER_MACRO_BIAS trades on live Signal Cards (they remain tracked in DB & analytics)
-    if (edgeScorecards.length > 0 && setup.instrument && setup.bias) {
-      const sc = findEdgeFinderScorecard(setup.instrument, edgeScorecards);
-      if (sc) {
-        const conf = computeSignalCardConfluence(setup.bias, sc);
-        if (conf.categoryKey === 'COUNTER_MACRO_BIAS') {
-          return false;
-        }
-      }
-    }
-
+    // Already-posted setups stay visible on the live Signal Cards even if EdgeFinder bias later shifts,
+    // so students who entered the trade never lose sight of it. Brand-new non-aligned setups remain blocked
+    // at discovery time by evaluateSignalCardConfluenceGate in unified-discovery.ts.
     if (setup.signal_state !== 'active' || !setup.current_price || !setup.stop) return true;
     const isLong = (setup.bias || 'long').toLowerCase() === 'long';
     const entryPrice = setup.entry_price_recorded || setup.entry_zone_mid;

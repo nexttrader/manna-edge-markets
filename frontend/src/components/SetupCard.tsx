@@ -850,7 +850,10 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         </div>
       )}
 
-      {metaObj?.macro_bias_flipped && (
+      {metaObj?.macro_bias_flipped &&
+        !setup.is_breakeven &&
+        setup.signal_state !== 'runner' &&
+        !String(metaObj?.macro_bias_flip_label || '').toLowerCase().includes('neutral') && (
         <div
           className="sc-inline-alert is-gold font-mono animate-fade-in"
           style={{

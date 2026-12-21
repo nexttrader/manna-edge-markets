@@ -130,6 +130,8 @@ export class OutcomeDetector {
             bias: setup.bias,
             tradingStyle: 'INTRADAY',
             metadataStr: typeof setup.metadata === 'string' ? setup.metadata : JSON.stringify(setup.metadata || {}),
+            isBreakeven: setup.is_breakeven,
+            signalState: setup.signal_state,
             nowIso: now.toISOString()
           }).catch(() => null);
           if (flip?.flippedNow && flip.updatedMetadata) {

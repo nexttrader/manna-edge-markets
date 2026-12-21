@@ -1715,6 +1715,8 @@ export async function syncMtfSetupsAndGetLiveBoard(
         tradingStyle: r.trading_style,
         metadataStr: r.metadata,
         scorecard: sc,
+        isBreakeven: r.is_breakeven,
+        signalState: r.signal_state,
         nowIso
       }).catch(() => null);
       if (flipCheck?.flippedNow && flipCheck.updatedMetadata) {
