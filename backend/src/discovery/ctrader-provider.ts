@@ -781,6 +781,29 @@ export async function startCtraderProvider(force = false): Promise<void> {
                 }
             });
             logger.info({ watchedSymbols: watchSymbolNames.length }, '📡 Subscribed to real-time spot stream from IC Markets.');
+
+            // Auto-warm all discovered futures basis offsets gently so restarts come up synthesized immediately
+            if (resolvedFuturesProxyMap.size > 0 && getFuturesSynthMode() !== 'off') {
+                const discoveredFutures = Array.from(resolvedFuturesProxyMap.keys());
+                const firstWarm = setTimeout(async () => {
+                    if (!isConnected || ctClient !== ct) return;
+                    try {
+                        const { warmFuturesBasisOffsets } = await import('./yahoo-provider');
+                        const res = await warmFuturesBasisOffsets(discoveredFutures);
+                        if (res.pending.length > 0 && isConnected && ctClient === ct) {
+                            const retryWaitMs = Math.max(20_000, Math.min(110_000, (trendbarRateLimitedUntilMs - Date.now()) + 3_000));
+                            const retryTimer = setTimeout(() => {
+                                if (!isConnected || ctClient !== ct) return;
+                                warmFuturesBasisOffsets(res.pending).catch(() => {});
+                            }, retryWaitMs);
+                            if (retryTimer.unref) retryTimer.unref();
+                        }
+                    } catch (warmErr: any) {
+                        logger.debug({ err: warmErr?.message }, 'Startup futures basis auto-warm skipped');
+                    }
+                }, 4_000);
+                if (firstWarm.unref) firstWarm.unref();
+            }
         } catch (subErr: any) {
             logger.error({ err: subErr.message }, 'Failed to subscribe to cTrader spot stream.');
         }

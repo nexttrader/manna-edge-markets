@@ -13,6 +13,8 @@ import {
 import {
     getFuturesSynthMode,
     isSupportedSynthFuture,
+    FUTURES_PROXY_SPECS,
+    getFreshBasis,
     updateBasisFromAlignedBars,
     synthesizeFuturesQuote,
     synthesizeFuturesCandles,
@@ -171,26 +173,78 @@ export function aggregateToFourHourCandles(candles: Candle[]): Candle[] {
 }
 
 const BASIS_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const BASIS_RETRY_INTERVAL_MS = 30 * 1000;
 const lastBasisRefreshByInst = new Map<string, number>();
 
-async function maybeRefreshFuturesBasis(instrument: string, yahooCandles?: Candle[]): Promise<void> {
+async function maybeRefreshFuturesBasis(instrument: string, yahooCandles?: Candle[], force = false): Promise<boolean> {
     const upper = instrument.toUpperCase();
     const mode = getFuturesSynthMode();
-    if (mode === 'off' || !isSupportedSynthFuture(upper)) return;
+    if (mode === 'off' || !isSupportedSynthFuture(upper)) return false;
 
     const now = Date.now();
     const last = lastBasisRefreshByInst.get(upper) ?? 0;
-    if (now - last < BASIS_REFRESH_INTERVAL_MS) return;
-    lastBasisRefreshByInst.set(upper, now);
+    if (!force && now - last < BASIS_REFRESH_INTERVAL_MS) return Boolean(getFreshBasis(upper, now));
+    // Short provisional lock so failed attempts retry in 30s instead of locking out for 5m
+    lastBasisRefreshByInst.set(upper, now - BASIS_REFRESH_INTERVAL_MS + BASIS_RETRY_INTERVAL_MS);
 
     try {
         const cfdBars = await getCtraderFuturesProxyCandles(upper, '1m', 240);
-        if (!cfdBars || cfdBars.length === 0) return;
-        const futBars = yahooCandles && yahooCandles.length > 0 ? yahooCandles : candleCache.get(`${upper}_1m`)?.data || [];
-        if (futBars.length === 0) return;
+        if (!cfdBars || cfdBars.length === 0) return false;
+
+        let futBars = yahooCandles && yahooCandles.length > 0 ? yahooCandles : candleCache.get(`${upper}_1m`)?.data || [];
+        const futCacheEntry = candleCache.get(`${upper}_1m`);
+        const futStale = !futCacheEntry || (now - futCacheEntry.timestamp > BASIS_REFRESH_INTERVAL_MS);
+        if (futBars.length === 0 || (futStale && !yahooCandles)) {
+            const yahooSym = SYMBOL_MAP[upper];
+            if (yahooSym) {
+                const url = `https://query2.finance.yahoo.com/v8/finance/chart/${yahooSym}?interval=1m&range=1d`;
+                const res = await runYahooLimited(() =>
+                    fetch(url, {
+                        signal: AbortSignal.timeout(YAHOO_TIMEOUT_MS),
+                        headers: {
+                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                            'Accept': 'application/json',
+                        },
+                    })
+                ).catch(() => null);
+                if (res?.ok) {
+                    const chartResult: any = await res.json().catch(() => null);
+                    const result = chartResult?.chart?.result?.[0];
+                    const quoteObj = result?.indicators?.quote?.[0];
+                    const timestamps = result?.timestamp || [];
+                    const parsed: Candle[] = [];
+                    if (quoteObj) {
+                        for (let i = 0; i < timestamps.length; i++) {
+                            if (quoteObj.open[i] !== null && quoteObj.close[i] !== null) {
+                                const openVal = Number(quoteObj.open[i].toFixed(5));
+                                const closeVal = Number(quoteObj.close[i].toFixed(5));
+                                const highRaw = quoteObj.high?.[i] ?? Math.max(openVal, closeVal);
+                                const lowRaw = quoteObj.low?.[i] ?? Math.min(openVal, closeVal);
+                                parsed.push({
+                                    open: openVal,
+                                    high: Number(Number(highRaw).toFixed(5)),
+                                    low: Number(Number(lowRaw).toFixed(5)),
+                                    close: closeVal,
+                                    volume: Number(quoteObj.volume?.[i] || 10000),
+                                    timestamp: new Date(timestamps[i] * 1000).toISOString(),
+                                });
+                            }
+                        }
+                    }
+                    if (parsed.length > 0) {
+                        setBoundedCandleCache(`${upper}_1m`, parsed);
+                        futBars = parsed;
+                    }
+                }
+            }
+        }
+        if (futBars.length === 0) return false;
 
         const updated = updateBasisFromAlignedBars(upper, futBars, cfdBars, now);
-        if (updated && mode === 'shadow') {
+        if (!updated) return false;
+
+        lastBasisRefreshByInst.set(upper, now);
+        if (mode === 'shadow') {
             const cfdQuote = getCtraderFuturesProxyQuote(upper);
             const synth = cfdQuote ? synthesizeFuturesQuote(upper, cfdQuote, now) : null;
             const lastYahoo = futBars[futBars.length - 1]?.close ?? null;
@@ -207,8 +261,43 @@ async function maybeRefreshFuturesBasis(instrument: string, yahooCandles?: Candl
                 'Futures basis-offset shadow sample updated'
             );
         }
+        return true;
     } catch (err: any) {
         logger.debug({ instrument: upper, err: err?.message }, 'Basis refresh skipped');
+        return false;
+    }
+}
+
+let isWarmingBasis = false;
+/**
+ * Gently pre-warms basis offsets for all mapped futures instruments (sequential,
+ * 600ms spaced) so live synthesized prices/candles are ready immediately after
+ * startup/redeploy with zero wait for the first chart click.
+ */
+export async function warmFuturesBasisOffsets(instruments?: string[]): Promise<{ warmed: string[]; pending: string[] }> {
+    const mode = getFuturesSynthMode();
+    if (mode === 'off' || isWarmingBasis) return { warmed: [], pending: [] };
+    isWarmingBasis = true;
+    const targets = (instruments && instruments.length > 0 ? instruments : Object.keys(FUTURES_PROXY_SPECS))
+        .map((i) => i.toUpperCase())
+        .filter((i) => isSupportedSynthFuture(i));
+    const warmed: string[] = [];
+    const pending: string[] = [];
+    try {
+        for (const inst of targets) {
+            if (getFreshBasis(inst)) {
+                warmed.push(inst);
+                continue;
+            }
+            const ok = await maybeRefreshFuturesBasis(inst, undefined, true);
+            if (ok) warmed.push(inst);
+            else pending.push(inst);
+            await new Promise((r) => setTimeout(r, 600));
+        }
+        logger.info({ mode, warmed, pending }, 'Futures basis auto-warm pass complete');
+        return { warmed, pending };
+    } finally {
+        isWarmingBasis = false;
     }
 }
 
