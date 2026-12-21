@@ -4,6 +4,7 @@ import { Candle } from './types';
 import { createLogger } from '../telemetry/logger';
 import { queryDb } from '../db/database';
 import { isTradingSessionActive } from '../scheduler/killzone-mapper';
+import { FUTURES_PROXY_SPECS, getFuturesSynthMode } from './basis-synthesizer';
 
 const logger = createLogger('cTraderProvider');
 
@@ -123,12 +124,84 @@ const NETWORK_FAILURE_COOLDOWN_MS = 30 * 1000;  // 30s backoff after transient n
 
 const spotCache = new Map<string, CTraderLiveQuote>();
 const symbolDigits = new Map<string, number>(Object.entries(DEFAULT_DIGITS));
+// Maps futures symbol (e.g. 'NQ') -> discovered IC Markets cTrader symbol name (e.g. 'USTEC')
+const resolvedFuturesProxyMap = new Map<string, string>();
+const CANDLE_CACHE_MAX_ENTRIES = 64; // Keep memory bounded on Render Free (512 MB RAM)
 
 // Global in-memory candle cache to protect against rapid burst calls (with Stale-While-Revalidate)
 const candleCache = new Map<string, { data: Candle[]; timestamp: number }>();
 const inFlightCandles = new Map<string, Promise<Candle[]>>();
-const CANDLE_CACHE_TTL_MS = 30 * 1000;        // 30s fresh window
-const CANDLE_CACHE_STALE_MS = 5 * 60 * 1000;  // Serve stale up to 5 min instantly while refreshing in background
+const CANDLE_CACHE_TTL_BY_TF_MS: Record<string, number> = {
+    '1m': 3 * 60 * 1000,   // Live 1m bar updated continuously from WebSocket spot ticks
+    '5m': 2 * 60 * 1000,
+    '15m': 5 * 60 * 1000,
+    '1h': 10 * 60 * 1000,
+    '4h': 15 * 60 * 1000,
+    '1d': 30 * 60 * 1000,
+};
+const TIMEFRAME_MS_MAP: Record<string, number> = {
+    '1m': 60 * 1000,
+    '5m': 5 * 60 * 1000,
+    '15m': 15 * 60 * 1000,
+    '1h': 60 * 60 * 1000,
+    '4h': 4 * 60 * 60 * 1000,
+    '1d': 24 * 60 * 60 * 1000,
+};
+const CANDLE_CACHE_STALE_MS = 10 * 60 * 1000; // Serve warm/tick-updated bars instantly while refreshing in background
+const TRENDBAR_RATE_LIMIT_BASE_MS = 90 * 1000;
+const TRENDBAR_RATE_LIMIT_MAX_MS = 5 * 60 * 1000;
+const MAX_CACHED_BARS = 360;
+let trendbarRateLimitedUntilMs = 0;
+let trendbarRateLimitHits = 0;
+let lastTrendbarDispatchMs = 0;
+const TRENDBAR_MIN_SPACING_MS = 200;
+
+function isTrendbarRateLimitError(errMsg: string): boolean {
+    const upper = errMsg.toUpperCase();
+    return upper.includes('BLOCKED_PAYLOAD_TYPE') || upper.includes('RATE LIMIT');
+}
+
+/**
+ * Updates already-cached OHLC trendbars in real time from the live cTrader
+ * WebSocket spot stream (using Bid, matching cTrader trendbar pricing).
+ * This keeps 1m/5m/15m+ candles live down to the tick with zero extra RPC calls.
+ */
+function updateCachedBarsFromSpotTick(sym: string, bidPrice: number, tickMs: number): void {
+    if (!Number.isFinite(bidPrice) || bidPrice <= 0) return;
+    const digits = symbolDigits.get(sym) ?? 5;
+    const price = Number(bidPrice.toFixed(digits));
+
+    for (const [tf, tfMs] of Object.entries(TIMEFRAME_MS_MAP)) {
+        const cacheKey = `${sym}_${tf}`;
+        const entry = candleCache.get(cacheKey);
+        if (!entry || entry.data.length === 0) continue;
+
+        const bars = entry.data;
+        const bucketMs = Math.floor(tickMs / tfMs) * tfMs;
+        const lastBar = bars[bars.length - 1];
+        const lastBarMs = new Date(lastBar.timestamp).getTime();
+
+        if (bucketMs === lastBarMs) {
+            if (price > lastBar.high) lastBar.high = price;
+            if (price < lastBar.low) lastBar.low = price;
+            lastBar.close = price;
+            lastBar.volume = (lastBar.volume || 0) + 1;
+        } else if (bucketMs > lastBarMs) {
+            const open = lastBar.close > 0 ? lastBar.close : price;
+            bars.push({
+                timestamp: new Date(bucketMs).toISOString(),
+                open,
+                high: Math.max(open, price),
+                low: Math.min(open, price),
+                close: price,
+                volume: 1,
+            });
+            if (bars.length > MAX_CACHED_BARS) {
+                bars.splice(0, bars.length - MAX_CACHED_BARS);
+            }
+        }
+    }
+}
 
 async function getCtraderLib(): Promise<any> {
     return Function('return import("ctrader-ts")')();
@@ -563,8 +636,41 @@ export async function startCtraderProvider(force = false): Promise<void> {
         ensureWatchdogTimer();
         logger.info({ daysRemaining: getDaysRemaining() }, '🟢 Successfully connected and authorized with cTrader Open API (IC Markets)!');
 
-        // Query symbol details to ensure accurate digits
-        const watchSymbolNames = Object.keys(DEFAULT_DIGITS);
+        // Auto-discover available IC Markets CFD proxy symbols for futures basis synthesis
+        const watchSymbolNames = [...Object.keys(DEFAULT_DIGITS)];
+        if (getFuturesSynthMode() !== 'off') {
+            try {
+                const listRes = await ct.getSymbols().catch(() => null);
+                const availSymbols: Array<{ symbolName?: string }> = listRes?.symbols || [];
+                const availByUpper = new Map<string, string>();
+                for (const s of availSymbols) {
+                    if (s?.symbolName) availByUpper.set(s.symbolName.toUpperCase(), s.symbolName);
+                }
+                for (const [futInst, spec] of Object.entries(FUTURES_PROXY_SPECS)) {
+                    for (const candidate of spec.cfdCandidates) {
+                        const matched = availByUpper.get(candidate.toUpperCase());
+                        if (matched) {
+                            resolvedFuturesProxyMap.set(futInst, matched);
+                            if (!symbolDigits.has(matched)) {
+                                symbolDigits.set(matched, spec.digits);
+                            }
+                            if (!watchSymbolNames.includes(matched)) {
+                                watchSymbolNames.push(matched);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (resolvedFuturesProxyMap.size > 0) {
+                    logger.info(
+                        { proxies: Object.fromEntries(resolvedFuturesProxyMap.entries()) },
+                        'Discovered IC Markets CFD proxy symbols for futures basis synthesis'
+                    );
+                }
+            } catch (symErr: any) {
+                logger.warn({ err: symErr?.message }, 'Could not auto-discover futures CFD proxy symbols on cTrader');
+            }
+        }
 
         try {
             for (const sym of watchSymbolNames) {
@@ -577,27 +683,45 @@ export async function startCtraderProvider(force = false): Promise<void> {
             logger.warn({ err: err.message }, 'Failed to query dynamic symbol info, using default digits.');
         }
 
-        // Seed initial prices from latest M1 trendbar so prices are immediately available
-        for (const sym of watchSymbolNames) {
-            ct.getTrendbars(sym, { period: 1, count: 1 }).then((res: any) => {
-                if (res?.trendbars?.length > 0) {
-                    const b = res.trendbars[0];
-                    const digits = symbolDigits.get(sym) ?? 5;
-                    const close = Number(((b.low + (b.deltaClose || 0)) / 100000).toFixed(digits));
-                    const defaultSpread = sym.includes('JPY') ? 0.012 : (sym.includes('XAU') ? 0.15 : 0.00010);
+        // Seed initial prices from latest M1 trendbar (paced to avoid tripping cTrader rate limits)
+        if (Date.now() >= trendbarRateLimitedUntilMs) {
+            watchSymbolNames.forEach((sym, idx) => {
+                setTimeout(() => {
+                    if (!isConnected || ctClient !== ct || Date.now() < trendbarRateLimitedUntilMs) return;
                     const existing = spotCache.get(sym);
-                    if (!existing || existing.price === 0) {
-                        spotCache.set(sym, {
-                            symbol: sym,
-                            bid: Number((close - defaultSpread / 2).toFixed(digits)),
-                            ask: Number((close + defaultSpread / 2).toFixed(digits)),
-                            price: close,
-                            spread: defaultSpread,
-                            timestamp: Date.now(),
-                        });
-                    }
-                }
-            }).catch(() => {});
+                    if (existing && existing.price > 0) return;
+                    ct.getTrendbars(sym, { period: 1, count: 1 }).then((res: any) => {
+                        if (res?.trendbars?.length > 0) {
+                            const b = res.trendbars[0];
+                            const digits = symbolDigits.get(sym) ?? 5;
+                            const close = Number(((b.low + (b.deltaClose || 0)) / 100000).toFixed(digits));
+                            const defaultSpread = sym.includes('JPY') ? 0.012 : (sym.includes('XAU') ? 0.15 : 0.00010);
+                            const current = spotCache.get(sym);
+                            if (!current || current.price === 0) {
+                                spotCache.set(sym, {
+                                    symbol: sym,
+                                    bid: Number((close - defaultSpread / 2).toFixed(digits)),
+                                    ask: Number((close + defaultSpread / 2).toFixed(digits)),
+                                    price: close,
+                                    spread: defaultSpread,
+                                    timestamp: Date.now(),
+                                });
+                            }
+                        }
+                    }).catch((seedErr: any) => {
+                        const msg = seedErr?.message || String(seedErr);
+                        if (isTrendbarRateLimitError(msg)) {
+                            trendbarRateLimitHits = Math.min(trendbarRateLimitHits + 1, 5);
+                            const backoffMs = Math.min(
+                                TRENDBAR_RATE_LIMIT_BASE_MS * Math.pow(2, trendbarRateLimitHits - 1),
+                                TRENDBAR_RATE_LIMIT_MAX_MS
+                            );
+                            trendbarRateLimitedUntilMs = Date.now() + backoffMs;
+                            logger.warn({ sym, backoffSec: Math.round(backoffMs / 1000) }, 'cTrader trendbar seed hit rate limit — pausing trendbar RPCs.');
+                        }
+                    });
+                }, idx * TRENDBAR_MIN_SPACING_MS);
+            });
         }
 
         // Subscribe to live spot prices over persistent WebSocket
@@ -633,6 +757,12 @@ export async function startCtraderProvider(force = false): Promise<void> {
                 existing.timestamp = nowMs;
                 lastSpotTickAtMs = nowMs;
                 spotCache.set(sym, existing);
+
+                // Keep cached OHLC bars (especially 1m) live from WebSocket ticks with zero RPC polling
+                const barPrice = existing.bid > 0 ? existing.bid : existing.price;
+                if (barPrice > 0) {
+                    updateCachedBarsFromSpotTick(sym, barPrice, nowMs);
+                }
             });
             logger.info({ watchedSymbols: watchSymbolNames.length }, '📡 Subscribed to real-time spot stream from IC Markets.');
         } catch (subErr: any) {
@@ -940,9 +1070,16 @@ export async function getCtraderCandles(
     const cached = candleCache.get(cacheKey);
     const cacheAge = cached ? Date.now() - cached.timestamp : Infinity;
     const hasEnoughCached = Boolean(cached && cached.data.length >= count);
+    const ttlMs = CANDLE_CACHE_TTL_BY_TF_MS[timeframe] ?? 2 * 60 * 1000;
 
-    if (hasEnoughCached && cacheAge < CANDLE_CACHE_TTL_MS) {
+    // Serve immediately while fresh — or while live WebSocket ticks keep 1m bars updated
+    if (hasEnoughCached && cacheAge < ttlMs) {
         return cached!.data.slice(-count);
+    }
+
+    // If cTrader temporarily rate-limited trendbars, serve warm tick-updated cache without hammering RPC
+    if (Date.now() < trendbarRateLimitedUntilMs) {
+        return cached ? cached.data.slice(-count) : [];
     }
 
     const startFetch = () => {
@@ -952,6 +1089,17 @@ export async function getCtraderCandles(
         const fetchPromise = (async () => {
             let timeoutId: NodeJS.Timeout | undefined;
             try {
+                // Light dispatch spacing across symbols so burst scans never trip cTrader rate limits
+                const now = Date.now();
+                const waitMs = Math.max(0, lastTrendbarDispatchMs + TRENDBAR_MIN_SPACING_MS - now);
+                lastTrendbarDispatchMs = now + waitMs;
+                if (waitMs > 0) {
+                    await new Promise((r) => setTimeout(r, waitMs));
+                }
+                if (Date.now() < trendbarRateLimitedUntilMs) {
+                    return cached ? cached.data : [];
+                }
+
                 const digits = symbolDigits.get(sym) ?? 5;
                 // cTrader Open API standardizes all trendbars to 1e5 (100,000)
                 const factor = 100000;
@@ -979,6 +1127,8 @@ export async function getCtraderCandles(
                 }
 
                 consecutiveCandleErrors = 0;
+                trendbarRateLimitHits = 0;
+                trendbarRateLimitedUntilMs = 0;
 
                 const candles: Candle[] = res.trendbars.map((b: any) => {
                     const low = Number((b.low / factor).toFixed(digits));
@@ -999,11 +1149,40 @@ export async function getCtraderCandles(
                 // Sort ascending by time
                 candles.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-                candleCache.set(cacheKey, { data: candles, timestamp: Date.now() });
+    if (cacheKey) {
+        if (candleCache.size >= CANDLE_CACHE_MAX_ENTRIES) {
+            const oldestKey = candleCache.keys().next().value;
+            if (oldestKey) candleCache.delete(oldestKey);
+        }
+        candleCache.set(cacheKey, { data: candles, timestamp: Date.now() });
+    }
+
+                // Re-apply latest live spot tick so the newest bar never steps backward behind the WebSocket stream
+                const liveSpot = spotCache.get(sym);
+                if (liveSpot && (liveSpot.bid > 0 || liveSpot.price > 0) && isSpotTimestampFresh(liveSpot.timestamp)) {
+                    updateCachedBarsFromSpotTick(sym, liveSpot.bid > 0 ? liveSpot.bid : liveSpot.price, liveSpot.timestamp);
+                }
+
                 return candles;
             } catch (err: any) {
-                consecutiveCandleErrors += 1;
                 const errMsg = err?.message || String(err);
+
+                // Never reconnect/tear down the healthy WebSocket on a rate-limit error — back off instead!
+                if (isTrendbarRateLimitError(errMsg)) {
+                    trendbarRateLimitHits = Math.min(trendbarRateLimitHits + 1, 5);
+                    const backoffMs = Math.min(
+                        TRENDBAR_RATE_LIMIT_BASE_MS * Math.pow(2, trendbarRateLimitHits - 1),
+                        TRENDBAR_RATE_LIMIT_MAX_MS
+                    );
+                    trendbarRateLimitedUntilMs = Date.now() + backoffMs;
+                    logger.warn(
+                        { instrument, sym, timeframe, backoffSec: Math.round(backoffMs / 1000), hits: trendbarRateLimitHits },
+                        'cTrader trendbar RPC rate-limited — pausing trendbar polling & serving live WebSocket-updated cache'
+                    );
+                    return cached ? cached.data : [];
+                }
+
+                consecutiveCandleErrors += 1;
                 logger.warn({ instrument, sym, timeframe, consecutiveCandleErrors, err: errMsg }, 'Failed to fetch trendbars from cTrader');
                 const isFatalSocketErr =
                     consecutiveCandleErrors >= 2 ||
@@ -1016,7 +1195,7 @@ export async function getCtraderCandles(
                 if (isFatalSocketErr && isTradingSessionActive('forex')) {
                     triggerZombieReconnect(`trendbar_failure:${errMsg.slice(0, 60)}`);
                 }
-                if (cached && cached.data.length > 0 && Date.now() - cached.timestamp < 5 * 60 * 1000) {
+                if (cached && cached.data.length > 0 && Date.now() - cached.timestamp < CANDLE_CACHE_STALE_MS) {
                     return cached.data;
                 }
                 return [];
@@ -1030,7 +1209,7 @@ export async function getCtraderCandles(
         return fetchPromise;
     };
 
-    // Stale-While-Revalidate: return warm candles instantly (<1ms) and refresh silently in background
+    // Stale-While-Revalidate: return warm tick-updated candles instantly (<1ms) and refresh silently in background
     if (hasEnoughCached && cacheAge < CANDLE_CACHE_STALE_MS) {
         startFetch().catch(() => {});
         return cached!.data.slice(-count);
@@ -1038,4 +1217,54 @@ export async function getCtraderCandles(
 
     const result = await startFetch();
     return result.slice(-count);
+}
+
+/**
+ * Returns the resolved IC Markets cTrader CFD proxy symbol names discovered at connect time
+ * (e.g. `{ ES: 'US500', NQ: 'USTEC', GC: 'XAUUSD', ... }`).
+ */
+export function getResolvedFuturesProxySymbols(): Record<string, string> {
+    return Object.fromEntries(resolvedFuturesProxyMap.entries());
+}
+
+/**
+ * Instant live spot quote for a futures instrument's IC Markets CFD proxy (unshifted).
+ */
+export function getCtraderFuturesProxyQuote(instrument: string): { price: number; bid: number; ask: number; spread: number; timestamp: string } | null {
+    const sym = resolvedFuturesProxyMap.get(instrument.toUpperCase());
+    if (!sym || !isConnected || !ctClient) return null;
+
+    const cached = spotCache.get(sym);
+    if (!cached || !(cached.price > 0)) return null;
+    if (isTradingSessionActive('futures') && (Date.now() - cached.timestamp) > SPOT_STALE_MS) {
+        return null;
+    }
+
+    const digits = symbolDigits.get(sym) ?? 2;
+    const bid = cached.bid > 0 ? Number(cached.bid.toFixed(digits)) : Number(cached.price.toFixed(digits));
+    const ask = cached.ask > 0 ? Number(cached.ask.toFixed(digits)) : Number(cached.price.toFixed(digits));
+    return {
+        price: Number(((bid + ask) / 2).toFixed(digits)),
+        bid,
+        ask,
+        spread: Number(Math.abs(ask - bid).toFixed(digits)),
+        timestamp: new Date(cached.timestamp).toISOString(),
+    };
+}
+
+/**
+ * Returns historical/live OHLC bars for a futures instrument's IC Markets CFD proxy (unshifted).
+ * Uses the exact same WebSocket-updated cache & rate-limit backoff as forex candles.
+ */
+export async function getCtraderFuturesProxyCandles(
+    instrument: string,
+    timeframe: '1m' | '5m' | '15m' | '1h' | '4h' | '1d',
+    count: number
+): Promise<Candle[]> {
+    const sym = resolvedFuturesProxyMap.get(instrument.toUpperCase());
+    if (!sym) return [];
+    if (!CTRADER_SYMBOL_MAP[sym]) {
+        CTRADER_SYMBOL_MAP[sym] = sym;
+    }
+    return getCtraderCandles(sym, timeframe, count);
 }

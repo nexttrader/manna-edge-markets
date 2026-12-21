@@ -4680,10 +4680,25 @@ export function clearEdgeFinderCaches(): void {
   historicalCandleCache.clear();
 }
 
+const HISTORICAL_CACHE_MAX_ENTRIES = 16;
+const HISTORICAL_CACHE_TTL_MS = 10 * 60_000;
 const historicalCandleCache = new Map<
   string,
   { fetchedAt: number; daily: Candle[]; intraday15m: Candle[]; intraday1h: Candle[]; monthlyReturns10Y: number[]; monthlyWinRate10Y: number[] }
 >();
+
+function pruneHistoricalCandleCache(nowMs = Date.now()): void {
+  for (const [k, v] of historicalCandleCache.entries()) {
+    if (nowMs - v.fetchedAt > HISTORICAL_CACHE_TTL_MS) {
+      historicalCandleCache.delete(k);
+    }
+  }
+  while (historicalCandleCache.size >= HISTORICAL_CACHE_MAX_ENTRIES) {
+    const oldestKey = historicalCandleCache.keys().next().value;
+    if (!oldestKey) break;
+    historicalCandleCache.delete(oldestKey);
+  }
+}
 
 export interface HistoricalScorecardRequest {
   key: string;
@@ -4758,6 +4773,7 @@ async function fetchHistoricalAssetCandles(asset: AssetDefinition, earliestSigna
     monthlyReturns10Y: seasonal.monthlyReturns10Y,
     monthlyWinRate10Y: seasonal.monthlyWinRate10Y
   };
+  pruneHistoricalCandleCache(entry.fetchedAt);
   historicalCandleCache.set(asset.instrument, entry);
   return entry;
 }

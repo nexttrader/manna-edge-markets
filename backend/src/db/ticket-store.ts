@@ -266,7 +266,7 @@ export async function getAllTickets(): Promise<SupportTicket[]> {
 }
 
 export async function getTicketsByAdmin(adminEmail: string): Promise<SupportTicket[]> {
-  const rows = await queryDb('SELECT id FROM support_tickets WHERE claimed_by = ? AND status NOT IN ("resolved", "closed")', [adminEmail]);
+  const rows = await queryDb("SELECT id FROM support_tickets WHERE claimed_by = ? AND status NOT IN ('resolved', 'closed')", [adminEmail]);
   const tickets: SupportTicket[] = [];
   for (const row of rows) {
     const t = await getFullTicket(row.id);
@@ -276,7 +276,7 @@ export async function getTicketsByAdmin(adminEmail: string): Promise<SupportTick
 }
 
 export async function getPendingTransfersForAdmin(adminEmail: string): Promise<SupportTicket[]> {
-  const rows = await queryDb('SELECT id FROM support_tickets WHERE status = "pending_transfer" AND transfer_to_email = ?', [adminEmail]);
+  const rows = await queryDb("SELECT id FROM support_tickets WHERE status = 'pending_transfer' AND transfer_to_email = ?", [adminEmail]);
   const tickets: SupportTicket[] = [];
   for (const row of rows) {
     const t = await getFullTicket(row.id);

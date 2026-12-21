@@ -153,26 +153,42 @@ router.post('/tickets/:id/read-by-user', async (req: Request, res: Response) => 
 
 // Get all tickets (centralised inbox)
 router.get('/tickets', async (_req: Request, res: Response) => {
-  res.json({ success: true, tickets: await getAllTickets() });
+  try {
+    res.json({ success: true, tickets: await getAllTickets() });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch tickets', details: err.message });
+  }
 });
 
 // Get tickets claimed by a specific admin (personal box)
 router.get('/tickets/admin/:adminEmail', async (req: Request, res: Response) => {
-  const tickets = await getTicketsByAdmin(decodeURIComponent(p(req.params.adminEmail)));
-  res.json({ success: true, tickets });
+  try {
+    const tickets = await getTicketsByAdmin(decodeURIComponent(p(req.params.adminEmail)));
+    res.json({ success: true, tickets });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch admin tickets', details: err.message });
+  }
 });
 
 // Get pending transfers for a specific admin
 router.get('/tickets/pending-transfer/:adminEmail', async (req: Request, res: Response) => {
-  const tickets = await getPendingTransfersForAdmin(decodeURIComponent(p(req.params.adminEmail)));
-  res.json({ success: true, tickets });
+  try {
+    const tickets = await getPendingTransfersForAdmin(decodeURIComponent(p(req.params.adminEmail)));
+    res.json({ success: true, tickets });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch pending transfers', details: err.message });
+  }
 });
 
 // Get a single ticket
 router.get('/tickets/:id', async (req: Request, res: Response) => {
-  const ticket = await getTicketById(p(req.params.id));
-  if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
-  res.json({ success: true, ticket });
+  try {
+    const ticket = await getTicketById(p(req.params.id));
+    if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+    res.json({ success: true, ticket });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Failed to fetch ticket', details: err.message });
+  }
 });
 
 // Claim a ticket

@@ -3,7 +3,20 @@ import { Candle } from './types';
 import { createLogger } from '../telemetry/logger';
 import { queryDb } from '../db/database';
 import { getTwelveDataCandles, getTwelveDataPrice } from './twelvedata-provider';
-import { getCtraderCandles, getCtraderLivePrice, getCtraderQuoteDetails } from './ctrader-provider';
+import {
+    getCtraderCandles,
+    getCtraderLivePrice,
+    getCtraderQuoteDetails,
+    getCtraderFuturesProxyQuote,
+    getCtraderFuturesProxyCandles,
+} from './ctrader-provider';
+import {
+    getFuturesSynthMode,
+    isSupportedSynthFuture,
+    updateBasisFromAlignedBars,
+    synthesizeFuturesQuote,
+    synthesizeFuturesCandles,
+} from './basis-synthesizer';
 import { getInMemoryIbkrPriceInfo } from './ib-provider';
 import { deriveBidAsk, QuoteDetails } from './spread-helper';
 
@@ -40,6 +53,8 @@ interface CacheEntry<T> {
 
 const CANDLE_CACHE_TTL_MS = 90 * 1000;        // 90s fresh window for Yahoo candles
 const CANDLE_CACHE_STALE_MS = 10 * 60 * 1000; // Serve stale up to 10 min instantly while refreshing in background
+const CANDLE_CACHE_MAX_ENTRIES = 64;          // Keep memory bounded on Render Free (512 MB RAM)
+const CANDLE_CACHE_MAX_BARS = 600;
 const PRICE_CACHE_TTL_MS = 15 * 1000;         // 15s cache for fast live price updates
 const QUOTE_FAST_STALE_MS = 60 * 1000;        // Max age for instant non-blocking quote return
 const QUOTE_SWR_MAX_AGE_MS = 5 * 60 * 1000;   // 5m stale-while-revalidate window for non-blocking signal card quotes
@@ -47,6 +62,26 @@ const QUOTE_SWR_MAX_AGE_MS = 5 * 60 * 1000;   // 5m stale-while-revalidate windo
 const candleCache = new Map<string, CacheEntry<Candle[]>>();
 const priceCache = new Map<string, CacheEntry<number>>();
 const quoteCache = new Map<string, CacheEntry<LiveQuoteDetails>>();
+
+function setBoundedCandleCache(key: string, candles: Candle[]): void {
+    const now = Date.now();
+    const trimmed = candles.length > CANDLE_CACHE_MAX_BARS ? candles.slice(-CANDLE_CACHE_MAX_BARS) : candles;
+    // Evict stale entries first
+    if (candleCache.size >= CANDLE_CACHE_MAX_ENTRIES) {
+        for (const [k, v] of candleCache.entries()) {
+            if (now - v.timestamp > CANDLE_CACHE_STALE_MS) {
+                candleCache.delete(k);
+            }
+        }
+    }
+    while (candleCache.size >= CANDLE_CACHE_MAX_ENTRIES) {
+        const oldestKey = candleCache.keys().next().value;
+        if (!oldestKey) break;
+        candleCache.delete(oldestKey);
+    }
+    candleCache.delete(key);
+    candleCache.set(key, { data: trimmed, timestamp: now });
+}
 
 // In-flight deduplication to prevent cache stampedes
 const inFlightCandles = new Map<string, Promise<Candle[]>>();
@@ -135,12 +170,69 @@ export function aggregateToFourHourCandles(candles: Candle[]): Candle[] {
         .map(([, bar]) => bar);
 }
 
+const BASIS_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const lastBasisRefreshByInst = new Map<string, number>();
+
+async function maybeRefreshFuturesBasis(instrument: string, yahooCandles?: Candle[]): Promise<void> {
+    const upper = instrument.toUpperCase();
+    const mode = getFuturesSynthMode();
+    if (mode === 'off' || !isSupportedSynthFuture(upper)) return;
+
+    const now = Date.now();
+    const last = lastBasisRefreshByInst.get(upper) ?? 0;
+    if (now - last < BASIS_REFRESH_INTERVAL_MS) return;
+    lastBasisRefreshByInst.set(upper, now);
+
+    try {
+        const cfdBars = await getCtraderFuturesProxyCandles(upper, '1m', 240);
+        if (!cfdBars || cfdBars.length === 0) return;
+        const futBars = yahooCandles && yahooCandles.length > 0 ? yahooCandles : candleCache.get(`${upper}_1m`)?.data || [];
+        if (futBars.length === 0) return;
+
+        const updated = updateBasisFromAlignedBars(upper, futBars, cfdBars, now);
+        if (updated && mode === 'shadow') {
+            const cfdQuote = getCtraderFuturesProxyQuote(upper);
+            const synth = cfdQuote ? synthesizeFuturesQuote(upper, cfdQuote, now) : null;
+            const lastYahoo = futBars[futBars.length - 1]?.close ?? null;
+            logger.info(
+                {
+                    instrument: upper,
+                    mode,
+                    basis: updated.basis,
+                    samples: updated.sampleCount,
+                    lastShadowErrorPts: updated.lastShadowErrorPts,
+                    synthLivePrice: synth?.price ?? null,
+                    delayedYahooPrice: lastYahoo,
+                },
+                'Futures basis-offset shadow sample updated'
+            );
+        }
+    } catch (err: any) {
+        logger.debug({ instrument: upper, err: err?.message }, 'Basis refresh skipped');
+    }
+}
+
 export async function getLiveCandles(
     instrument: string,
     timeframe: '1m' | '5m' | '15m' | '1h' | '4h' | '1d',
     count: number
 ): Promise<Candle[]> {
     const isForex = instrument.includes('/');
+    const synthMode = getFuturesSynthMode();
+
+    // 0. Optional live basis-adjusted CFD synthesis for futures (when FUTURES_SYNTH_MODE='live')
+    if (!isForex && synthMode === 'live' && isSupportedSynthFuture(instrument)) {
+        try {
+            const cfdCandles = await getCtraderFuturesProxyCandles(instrument, timeframe, count);
+            const synth = cfdCandles.length > 0 ? synthesizeFuturesCandles(instrument, cfdCandles) : null;
+            if (synth && synth.length > 0) {
+                void maybeRefreshFuturesBasis(instrument).catch(() => {});
+                return synth.slice(-count);
+            }
+        } catch {
+            // Fall through to Yahoo delayed futures bars
+        }
+    }
 
     // 1. Primary Forex Feed: IC Markets (cTrader Open API)
     // Unlimited, real-time broker-grade candles across all timeframes.
@@ -242,7 +334,10 @@ export async function getLiveCandles(
                     const normalizedCandles = timeframe === '4h' ? aggregateToFourHourCandles(candles) : candles;
 
                     if (normalizedCandles.length > 0) {
-                        candleCache.set(cacheKey, { data: normalizedCandles, timestamp: Date.now() });
+                        setBoundedCandleCache(cacheKey, normalizedCandles);
+                        if (!isForex && timeframe === '1m' && isSupportedSynthFuture(instrument)) {
+                            void maybeRefreshFuturesBasis(instrument, normalizedCandles).catch(() => {});
+                        }
                         
                         const lastCandle = normalizedCandles[normalizedCandles.length - 1];
                         if (lastCandle && lastCandle.close > 0) {
@@ -558,6 +653,15 @@ export function getLiveCurrentPriceSWR(instrument: string, fallbackPrice = 0): n
         }
     }
 
+    // 1b. Optional live basis-adjusted CFD synthesis for futures (when FUTURES_SYNTH_MODE='live')
+    if (!isForex && getFuturesSynthMode() === 'live' && isSupportedSynthFuture(instrument)) {
+        const cfdQuote = getCtraderFuturesProxyQuote(instrument);
+        const synth = cfdQuote ? synthesizeFuturesQuote(instrument, cfdQuote) : null;
+        if (synth && synth.price > 0) {
+            return synth.price;
+        }
+    }
+
     // 2. Fresh in-memory IBKR tick (futures)
     if (process.env.MARKET_DATA_PROVIDER === 'ibkr' && !isForex) {
         const mem = getInMemoryIbkrPriceInfo(instrument);
@@ -667,6 +771,15 @@ export async function getLiveQuoteDetails(instrument: string, bypassCache = fals
         const ctQuote = getCtraderQuoteDetails(instrument);
         if (ctQuote && ctQuote.price > 0) {
             return ctQuote;
+        }
+    }
+
+    // 1b. Optional live basis-adjusted CFD synthesis for futures (when FUTURES_SYNTH_MODE='live')
+    if (!isForex && getFuturesSynthMode() === 'live' && isSupportedSynthFuture(instrument)) {
+        const cfdQuote = getCtraderFuturesProxyQuote(instrument);
+        const synth = cfdQuote ? synthesizeFuturesQuote(instrument, cfdQuote) : null;
+        if (synth && synth.price > 0) {
+            return synth;
         }
     }
 

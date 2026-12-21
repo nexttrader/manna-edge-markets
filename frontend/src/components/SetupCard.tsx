@@ -628,10 +628,10 @@ export const SetupCard: React.FC<SetupCardProps> = ({
           ) : (
             <div>
               <div className="sc-feed-note-warn">
-                Showing 15-minute delayed Y-Feed market data while I-Feed syncs.
+                Showing 15-minute delayed futures data (Y-Feed).
               </div>
               <div className="sc-feed-note-sub">
-                Discovery, entry detection, and invalidation remain real-time and unaffected.
+                Futures signals, fills, and stops follow this delayed feed when synthesized CFD pricing is unavailable.
                 {setup.ibkr_price ? ` Last I-Feed print: ${setup.ibkr_price}` : ''}
               </div>
             </div>
