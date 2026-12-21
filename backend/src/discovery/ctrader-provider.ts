@@ -640,13 +640,19 @@ export async function startCtraderProvider(force = false): Promise<void> {
         const watchSymbolNames = [...Object.keys(DEFAULT_DIGITS)];
         if (getFuturesSynthMode() !== 'off') {
             try {
-                const listRes = await ct.getSymbols().catch(() => null);
-                const availSymbols: Array<{ symbolName?: string }> = listRes?.symbols || [];
+                const listRes: any = await ct.getSymbols();
+                const availSymbols: Array<{ symbolName?: string; enabled?: boolean }> = Array.isArray(listRes)
+                    ? listRes
+                    : (Array.isArray(listRes?.symbols) ? listRes.symbols : []);
                 const availByUpper = new Map<string, string>();
                 for (const s of availSymbols) {
-                    if (s?.symbolName) availByUpper.set(s.symbolName.toUpperCase(), s.symbolName);
+                    if (s?.symbolName && s.enabled !== false) {
+                        availByUpper.set(s.symbolName.toUpperCase(), s.symbolName);
+                    }
                 }
+                const unmatched: string[] = [];
                 for (const [futInst, spec] of Object.entries(FUTURES_PROXY_SPECS)) {
+                    let found = false;
                     for (const candidate of spec.cfdCandidates) {
                         const matched = availByUpper.get(candidate.toUpperCase());
                         if (matched) {
@@ -657,16 +663,26 @@ export async function startCtraderProvider(force = false): Promise<void> {
                             if (!watchSymbolNames.includes(matched)) {
                                 watchSymbolNames.push(matched);
                             }
+                            found = true;
                             break;
                         }
                     }
+                    if (!found) unmatched.push(futInst);
                 }
-                if (resolvedFuturesProxyMap.size > 0) {
-                    logger.info(
-                        { proxies: Object.fromEntries(resolvedFuturesProxyMap.entries()) },
-                        'Discovered IC Markets CFD proxy symbols for futures basis synthesis'
-                    );
-                }
+                const nearby = unmatched.length > 0
+                    ? Array.from(availByUpper.values()).filter((n) =>
+                        /(US500|SPX|USTEC|NAS|US100|US30|DJ30|US2000|RUT|XTI|WTI|OIL|XAU|XAG)/i.test(n)
+                    ).slice(0, 30)
+                    : [];
+                logger.info(
+                    {
+                        totalAccountSymbols: availSymbols.length,
+                        proxies: Object.fromEntries(resolvedFuturesProxyMap.entries()),
+                        unmatched,
+                        ...(nearby.length > 0 ? { nearbyCandidates: nearby } : {}),
+                    },
+                    'Discovered IC Markets CFD proxy symbols for futures basis synthesis'
+                );
             } catch (symErr: any) {
                 logger.warn({ err: symErr?.message }, 'Could not auto-discover futures CFD proxy symbols on cTrader');
             }
