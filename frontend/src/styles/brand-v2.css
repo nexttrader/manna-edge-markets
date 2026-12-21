@@ -1033,6 +1033,45 @@ html[data-design="v2"] .hp-live-chart-box {
 .v2-sd-tel-box strong.is-ok { color: #34d399; }
 .v2-sd-tel-box strong.is-bad { color: #f87171; }
 .v2-sd-tel-box strong.is-gold { color: #f2d16b; }
+.v2-chart-inner-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 10px 10px 0 0;
+  background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(180, 145, 255, 0.14); border-bottom: 0;
+}
+.v2-chart-ohlc {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 7px 12px; font-size: 11px; color: #cfc5e4;
+  background: rgba(9, 5, 18, 0.9); border: 1px solid rgba(180, 145, 255, 0.14); border-bottom: 0;
+}
+.v2-chart-ohlc strong { color: #f8f7fc; }
+.v2-chart-ohlc strong.is-ok { color: #34d399; }
+.v2-chart-ohlc strong.is-bad { color: #f87171; }
+.v2-bar-cd-pill {
+  padding: 2px 8px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
+  background: rgba(212, 175, 55, 0.16); border: 1px solid rgba(242, 209, 107, 0.45); color: #f2d16b;
+}
+.v2-lwc-wrap {
+  position: relative; width: 100%; height: 420px;
+  border: 1px solid rgba(180, 145, 255, 0.14); background: #0a0513; overflow: hidden;
+}
+.v2-lwc-host { width: 100%; height: 100%; position: relative; }
+.v2-axis-cd-tag {
+  position: absolute; right: 2px; z-index: 6; pointer-events: none;
+  padding: 3px 6px; border-radius: 4px; background: #f2d16b; color: #120b03;
+  font-size: 10px; font-weight: 800; line-height: 1.15; text-align: center;
+}
+.v2-axis-cd-tag span { display: block; font-size: 9px; font-weight: 700; opacity: 0.85; }
+.v2-chart-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 7px 12px; font-size: 10.5px; color: #9c90b5;
+  border-radius: 0 0 10px 10px;
+  background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(180, 145, 255, 0.14); border-top: 0;
+}
+.v2-gated-box {
+  margin-top: 18px; padding: 13px 14px; border-radius: 10px;
+  border: 1px dashed rgba(242, 209, 107, 0.34); background: rgba(212, 175, 55, 0.06);
+  font-size: 11.5px; line-height: 1.55; color: #cfc5e4;
+}
 
 /* Respect light mode cleanly if user toggles ThemeToggle */
 html[data-theme="light"][data-design="v2"] .dashboard-header,

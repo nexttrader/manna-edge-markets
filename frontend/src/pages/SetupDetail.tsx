@@ -1,26 +1,31 @@
 import React, { useState } from 'react';
-import { useParams, Link, Navigate } from 'react-router-dom';
+import { useParams, useLocation, Link, Navigate } from 'react-router-dom';
 import './SetupDetail.css';
 import { useSetups } from '../hooks/useSetups';
 import { useSetupHistory } from '../hooks/useHawkeye';
 import { DashboardHeader } from '../components/DashboardHeader';
-import { HomePreviewChart } from '../components/HomePreviewChart';
+import { SetupDetailLiveChart } from '../components/SetupDetailLiveChart';
 import { SetupChartModal } from '../components/SetupChartModal';
 import { useAuth } from '../context/AuthContext';
+import { useEdgeFinderBridgeAccess } from '../hooks/useEdgeFinderBridge';
 import { formatCleanTradeTicket, formatSetupLevel } from '../utils/tradeTicketFormatter';
 import { formatTelegramTradeId } from '../utils/tradeId';
+import { formatDuration } from '../utils/time';
+import { type EdgeSetup } from '../types';
 
 function formatEtTime(iso?: string | null): string {
   if (!iso) return '—';
   try {
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/New_York',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(new Date(iso)) + ' ET';
+    return (
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date(iso)) + ' ET'
+    );
   } catch {
     return String(iso);
   }
@@ -28,16 +33,29 @@ function formatEtTime(iso?: string | null): string {
 
 export const SetupDetail: React.FC = () => {
   const { user } = useAuth();
+  const { canAccessBridge } = useEdgeFinderBridgeAccess();
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
+  const navState = (location.state || {}) as { setup?: EdgeSetup; availableSetups?: EdgeSetup[] };
   const { setups, loading: setupsLoading } = useSetups();
-  const [chartTf, setChartTf] = useState<string>('15m');
+
+  const setup = navState.setup && navState.setup.id === id
+    ? navState.setup
+    : setups.find((s) => s.id === id);
+
+  const meta = (() => {
+    try { return typeof setup?.metadata === 'string' ? JSON.parse(setup.metadata) : setup?.metadata; } catch { return null; }
+  })();
+  const htf = meta?.htf || meta?.context_tf || '1H';
+  const ltf = meta?.ltf || meta?.entry_tf || '15M';
+
+  const [chartTf, setChartTf] = useState<string>(String(ltf || '15m').toLowerCase());
   const [showLevelsText, setShowLevelsText] = useState(false);
   const [idRevealed, setIdRevealed] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [copiedLevels, setCopiedLevels] = useState(false);
   const [showFullChart, setShowFullChart] = useState(false);
 
-  const setup = setups.find((s) => s.id === id);
   const market = (setup?.market || 'futures') as any;
   const { history, loading: historyLoading } = useSetupHistory(id || '', market);
 
@@ -45,7 +63,7 @@ export const SetupDetail: React.FC = () => {
     return <Navigate to="/login" replace />;
   }
 
-  if (setupsLoading) {
+  if (!setup && setupsLoading) {
     return (
       <div className="setup-detail-page">
         <DashboardHeader setups={setups} />
@@ -68,20 +86,31 @@ export const SetupDetail: React.FC = () => {
   }
 
   const isLong = (setup.bias || 'long').toLowerCase() === 'long';
-  const stateLabel = String(setup.signal_state || setup.state || 'awaiting_entry')
-    .replace(/_/g, ' ')
-    .toUpperCase();
+  const stateRaw = String(setup.signal_state || setup.state || 'awaiting_entry').toLowerCase();
+  const stateLabel = stateRaw.replace(/_/g, ' ').toUpperCase();
+  const isEntered = Boolean(setup.entry_triggered_at) && ['active', 'runner', 'resolved'].includes(stateRaw);
+  const isRunner = stateRaw === 'runner';
   const conviction = Math.round(setup.conviction_score ?? setup.conviction ?? 75);
   const telegramId = formatTelegramTradeId(setup);
   const f = (v?: number | string | null) => formatSetupLevel(v, setup.instrument);
   const r1 = Number(setup.r_multiple_1 ?? 2.0) || 2.0;
   const r2 = Number(setup.r_multiple_2 ?? 3.0) || 3.0;
-  const meta = (() => {
-    try { return typeof setup.metadata === 'string' ? JSON.parse(setup.metadata) : setup.metadata; } catch { return null; }
-  })();
-  const htf = meta?.htf || meta?.context_tf || '1H';
-  const ltf = meta?.ltf || meta?.entry_tf || '15M';
-  const activeTf = (chartTf || ltf || '15m').toLowerCase();
+  const stratId = String(setup.strategy_id || 'manna_snd');
+  const stratLabel =
+    stratId === 'manna_scalper' ? 'MANNA SD · SCALP'
+      : stratId === 'manna_swing' ? 'MANNA SD · SWING'
+        : 'MANNA SD';
+  const timeToFill = setup.created_at && setup.entry_triggered_at
+    ? formatDuration(setup.created_at, setup.entry_triggered_at)
+    : 'Pending';
+  const durationStr = setup.entry_triggered_at
+    ? formatDuration(setup.entry_triggered_at)
+    : 'Awaiting trigger';
+  const proxOrRr = (stateRaw === 'active' || stateRaw === 'runner') && setup.unrealizedR !== undefined
+    ? `${setup.unrealizedR >= 0 ? '+' : ''}${setup.unrealizedR.toFixed(2)}R`
+    : setup.distance_to_entry_r !== undefined
+      ? (setup.distance_to_entry_r === 0 ? 'In Zone (Ready)' : `${setup.distance_to_entry_r.toFixed(2)}R away`)
+      : '—';
 
   const handleCopyLevels = () => {
     const plain = formatCleanTradeTicket(setup);
@@ -99,7 +128,7 @@ export const SetupDetail: React.FC = () => {
 
   return (
     <div className="setup-detail-page">
-      <DashboardHeader setups={setups} />
+      <DashboardHeader setups={navState.availableSetups || setups} />
 
       <main className="container v2-sd-wrap">
         <div className="v2-sd-head">
@@ -149,7 +178,7 @@ export const SetupDetail: React.FC = () => {
               {setup.instrument} <span>Chart &amp; Timeline</span>
             </h1>
             <p className="v2-sd-sub font-mono">
-              {(setup.market || 'futures').toUpperCase()} · {htf} Structure / {ltf} Entry · {String(setup.order_type || (isLong ? 'BUY LIMIT' : 'SELL LIMIT')).toUpperCase()}
+              {stratLabel} · {htf} Structure / {ltf} Entry · {String(setup.order_type || (isLong ? 'BUY LIMIT' : 'SELL LIMIT')).toUpperCase()}
             </p>
           </div>
           <div className="v2-sd-actions">
@@ -159,49 +188,31 @@ export const SetupDetail: React.FC = () => {
           </div>
         </div>
 
-        {/* 2-Column Side-by-Side Chart (Left) & Timeline (Right) */}
+        {/* 2-Column Side-by-Side Chart (Left) & Trade Timeline & Audit Log (Right) */}
         <div className="v2-sd-grid">
           <section className="v2-sd-card">
-            <div className="v2-sd-card-head font-mono">
-              <strong className="v2-sd-kicker">
-                LIVE CHART ({setup.instrument} · {activeTf.toUpperCase()})
-              </strong>
-              <div className="v2-sd-chart-tools">
-                <div className="v2-tf-seg" role="group" aria-label="Chart timeframe">
-                  {['5m', '15m', '1h', '4h', '1d'].map((tf) => (
-                    <button
-                      key={tf}
-                      type="button"
-                      aria-pressed={activeTf === tf}
-                      onClick={() => setChartTf(tf)}
-                    >
-                      {tf.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="v2-sd-mini-btn is-gold"
-                  onClick={() => setShowFullChart(true)}
-                >
-                  Expand Full Screen
-                </button>
-              </div>
-            </div>
-
-            <HomePreviewChart
+            <SetupDetailLiveChart
               symbol={setup.instrument}
-              timeframe={activeTf}
               market={setup.market}
+              bias={isLong ? 'long' : 'short'}
+              timeframe={chartTf}
+              onTimeframeChange={setChartTf}
+              onExpandFullScreen={() => setShowFullChart(true)}
               entryLow={Number(setup.entry_zone_low) || undefined}
               entryHigh={Number(setup.entry_zone_high) || undefined}
               stop={Number(setup.stop) || undefined}
               tp1={Number(setup.tp1) || undefined}
               tp2={Number(setup.tp2) || undefined}
+              r1={r1}
+              r2={r2}
+              isRunner={isRunner}
+              sentIso={setup.created_at}
+              enteredIso={setup.entry_triggered_at}
+              isEntered={isEntered}
             />
 
             <div className="v2-sd-levels-toggle font-mono">
-              <strong className="v2-sd-kicker">LEVEL DETAILS</strong>
+              <strong className="v2-sd-kicker">LEVEL DETAILS &amp; RATIONALE</strong>
               <button
                 type="button"
                 className="v2-sd-mini-btn"
@@ -244,20 +255,20 @@ export const SetupDetail: React.FC = () => {
                 </strong>
               </div>
               <div className="v2-sd-tel-box">
-                <span>ENTRY ZONE</span>
-                <strong className="is-gold">{f(setup.entry_zone_low)} – {f(setup.entry_zone_high)}</strong>
+                <span>TIME TO FILL</span>
+                <strong>{timeToFill}</strong>
               </div>
               <div className="v2-sd-tel-box">
-                <span>STOP LOSS</span>
-                <strong className="is-bad">{f(setup.stop)}</strong>
+                <span>TRADE DURATION</span>
+                <strong>{durationStr}</strong>
               </div>
               <div className="v2-sd-tel-box">
-                <span>TARGETS</span>
-                <strong className="is-ok">TP1 {f(setup.tp1)} · TP2 {f(setup.tp2)}</strong>
+                <span>PROXIMITY / LIVE RR</span>
+                <strong className={isEntered ? 'is-ok' : 'is-gold'}>{proxOrRr}</strong>
               </div>
               <div className="v2-sd-tel-box">
-                <span>LIVE PRICE</span>
-                <strong>{f(setup.current_price)}</strong>
+                <span>PRICE FEED</span>
+                <strong>Live Feed · {f(setup.current_price)}</strong>
               </div>
             </div>
 
@@ -265,20 +276,21 @@ export const SetupDetail: React.FC = () => {
               <div className="timeline-item">
                 <div className="timeline-dot"></div>
                 <div className="timeline-content">
-                  <div className="tl-time">{formatEtTime(setup.created_at)}</div>
+                  <div className="tl-time">{formatEtTime(setup.created_at)} · ENGINE</div>
                   <div className="tl-state">Setup published · {setup.instrument}</div>
-                  <div className="tl-detail">Entry {f(setup.entry_zone_low)} – {f(setup.entry_zone_high)}, Stop {f(setup.stop)}</div>
+                  <div className="tl-detail">Entry {f(setup.entry_zone_low)} – {f(setup.entry_zone_high)}, Stop {f(setup.stop)}.</div>
                 </div>
               </div>
-              {setup.entry_triggered_at && (
-                <div className="timeline-item">
-                  <div className="timeline-dot" style={{ background: '#10b981' }}></div>
-                  <div className="timeline-content">
-                    <div className="tl-time">{formatEtTime(setup.entry_triggered_at)}</div>
-                    <div className="tl-state" style={{ color: '#34d399' }}>Entry zone triggered</div>
+              <div className="timeline-item">
+                <div className="timeline-dot" style={{ background: isEntered ? '#10b981' : '#38bdf8' }}></div>
+                <div className="timeline-content">
+                  <div className="tl-time">{isEntered ? formatEtTime(setup.entry_triggered_at) : 'PENDING'} · MONITOR</div>
+                  <div className="tl-state" style={{ color: isEntered ? '#34d399' : '#f8f7fc' }}>
+                    {isEntered ? 'Entry zone triggered' : 'Monitoring proximity to entry'}
                   </div>
+                  <div className="tl-detail">{proxOrRr}</div>
                 </div>
-              )}
+              </div>
               {historyLoading ? (
                 <div className="history-loading">Loading audit events...</div>
               ) : (
@@ -298,6 +310,14 @@ export const SetupDetail: React.FC = () => {
                 ))
               )}
             </div>
+
+            {!canAccessBridge && (
+              <div className="v2-gated-box font-mono">
+                <strong style={{ color: '#f2d16b' }}>TradingView Auto-Plot is OFF for launch.</strong>
+                <br />
+                Use <strong>Copy Levels to Chart</strong> above whenever you need the levels. Enable it in Admin Desk when ready to launch Pine Script auto-plotting.
+              </div>
+            )}
           </section>
         </div>
       </main>
@@ -305,7 +325,7 @@ export const SetupDetail: React.FC = () => {
       {showFullChart && (
         <SetupChartModal
           setup={setup}
-          availableSetups={setups}
+          availableSetups={navState.availableSetups || setups}
           onClose={() => setShowFullChart(false)}
         />
       )}

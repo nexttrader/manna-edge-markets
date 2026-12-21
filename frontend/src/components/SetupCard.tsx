@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import './SetupCard.css';
 import { type EdgeSetup } from '../types';
 import { StatusBadge } from './StatusBadge';
@@ -74,6 +74,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
   onInvalidate,
 }) => {
   const { isImpersonating, effectiveRole } = useAuth();
+  const navigate = useNavigate();
   const isSuperAdmin = effectiveRole === 'super_admin' && !isImpersonating;
   const isAdmin = effectiveRole === 'admin' || effectiveRole === 'super_admin';
   const { canAccessBridge } = useEdgeFinderBridgeAccess();
@@ -930,7 +931,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
           className="btn-action btn-chart"
           onMouseEnter={() => prefetchSetupChart(setup)}
           onFocus={() => prefetchSetupChart(setup)}
-          onClick={() => setShowChart(true)}
+          onClick={() => navigate(`/setup/${encodeURIComponent(setup.id)}`, { state: { setup, availableSetups } })}
         >
           Chart &amp; Timeline
         </button>
