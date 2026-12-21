@@ -175,9 +175,11 @@ export function formatCleanTradeTicket(setup: EdgeSetup, deskLabelOverride?: str
     `Direction : ${dirLabel}  |  ${orderType}`,
     `Desk      : ${deskDisplay}`,
     `Status    : ${stateLabel}  |  ${conviction}% Conviction`,
-    `──────────────────────────────────────`,
+    ``,
     `Entry     : ${entryLine}`,
+    ``,
     `Stop Loss : ${f(stopVal)}`,
+    ``,
     `Target 1  : ${f(tp1Val)}  (+${Number(r1).toFixed(2)}R)`,
   ];
 
@@ -185,8 +187,8 @@ export function formatCleanTradeTicket(setup: EdgeSetup, deskLabelOverride?: str
     lines.push(`Target 2  : ${f(tp2Val)}  (+${Number(r2).toFixed(2)}R)`);
   }
 
-  lines.push(`──────────────────────────────────────`);
-  lines.push(`Trade ID  : ${tradeId}`);
+  lines.push(``);
+  lines.push(`Trade #: ${tradeId}`);
 
   return lines.join('\n');
 }

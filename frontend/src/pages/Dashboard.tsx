@@ -520,7 +520,7 @@ export const Dashboard: React.FC = () => {
                   </button>
                 )}
 
-                {hasRecordWall && (
+                {isSuperAdmin && hasRecordWall && (
                   <Link
                     to="/record-wall"
                     className="dashboard-tool-tile is-cyan"
@@ -844,7 +844,7 @@ export const Dashboard: React.FC = () => {
                     onChange={(e) => updateFilter(setStrategyFilter, 'strategyFilter', e.target.value as StrategyFilter)}
                   >
                     <option value="all">All Strategies</option>
-                    {(visibleStrategies.length === 0 || visibleStrategies.some(s => s.id === 'sentinel_v2')) && (
+                    {visibleStrategies.some(s => s.id === 'sentinel_v2') && (
                       <option value="sentinel_v2">{isSuperAdmin ? 'Manna Elite v1.2 (Trade Sentinel Elite Framework)' : 'Manna Elite v1.2'}</option>
                     )}
                     {(visibleStrategies.length === 0 || visibleStrategies.some(s => s.id === 'manna_snd')) && (

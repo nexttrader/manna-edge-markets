@@ -283,6 +283,28 @@ export const EdgeFinderPage: React.FC = () => {
   const [editingEcon, setEditingEcon] = useState<MacroEconomyData | null>(null);
   const [activeKbTopicId, setActiveKbTopicId] = useState<EdgeFinderKbTopicId | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollTabsLeft, setCanScrollTabsLeft] = useState(false);
+  const [canScrollTabsRight, setCanScrollTabsRight] = useState(true);
+
+  const updateTabScrollState = () => {
+    const el = tabListRef.current;
+    if (!el) return;
+    setCanScrollTabsLeft(el.scrollLeft > 4);
+    setCanScrollTabsRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+
+  useEffect(() => {
+    updateTabScrollState();
+    const el = tabListRef.current;
+    if (!el) return;
+    el.addEventListener('scroll', updateTabScrollState, { passive: true });
+    window.addEventListener('resize', updateTabScrollState);
+    return () => {
+      el.removeEventListener('scroll', updateTabScrollState);
+      window.removeEventListener('resize', updateTabScrollState);
+    };
+  }, [visibleTabs.length]);
 
   useEffect(() => {
     const assetParam = searchParams.get('asset');
@@ -988,9 +1010,18 @@ export const EdgeFinderPage: React.FC = () => {
               </div>
             </section>
 
-            {/* Primary Navigation Tabs (Single Row — modern-web-guidance) */}
-            <nav aria-label="EdgeFinder Analysis Views">
-              <div role="tablist" aria-label="EdgeFinder Modules" className="ef-tablist">
+            {/* Primary Navigation Tabs (Single Row with Scroll Arrows) */}
+            <nav aria-label="EdgeFinder Analysis Views" className="ef-tabs-shell">
+              <button
+                type="button"
+                className="ef-tabs-arrow-btn"
+                aria-label="Scroll EdgeFinder modules left"
+                disabled={!canScrollTabsLeft}
+                onClick={() => tabListRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+              >
+                ‹
+              </button>
+              <div ref={tabListRef} role="tablist" aria-label="EdgeFinder Modules" className="ef-tablist">
                 {visibleTabs.map((tab, idx) => {
                   const selected = activeTab === tab.id;
                   return (
@@ -1013,6 +1044,15 @@ export const EdgeFinderPage: React.FC = () => {
                   );
                 })}
               </div>
+              <button
+                type="button"
+                className="ef-tabs-arrow-btn"
+                aria-label="Scroll EdgeFinder modules right"
+                disabled={!canScrollTabsRight}
+                onClick={() => tabListRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+              >
+                ›
+              </button>
             </nav>
 
             {/* TAB 1: TOP SETUPS & SPLIT SCANNER + PINNED SCORECARD WORKSPACE */}
@@ -3114,7 +3154,8 @@ export const EdgeFinderPage: React.FC = () => {
                   );
                 })()}
 
-                {/* Live High-Impact Economic Calendar */}
+                {/* Live High-Impact Economic Calendar (Super Admin Only by Default) */}
+                {isSuperAdmin && (
                 <section className="ef-card ef-perf-section">
                   <div className="ef-card-header">
                     <div className="ef-title-help-wrap">
@@ -3148,6 +3189,7 @@ export const EdgeFinderPage: React.FC = () => {
                     </div>
                   )}
                 </section>
+                )}
               </div>
             )}
 

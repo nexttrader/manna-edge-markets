@@ -90,6 +90,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
   const [copied, setCopied] = useState(false);
   const [copiedTvPlot, setCopiedTvPlot] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [idRevealed, setIdRevealed] = useState(false);
   const [showChart, setShowChart] = useState(false);
   const [showTelegramResend, setShowTelegramResend] = useState(false);
   const [rescanning, setRescanning] = useState(false);
@@ -342,10 +343,17 @@ export const SetupCard: React.FC<SetupCardProps> = ({
 
   const isInProfitZone = liveLadderPct !== null && liveLadderPct >= entryPct;
 
+  const styleKey =
+    strategyId === 'manna_scalper'
+      ? 'scalp'
+      : strategyId === 'manna_swing'
+        ? 'swing'
+        : 'intraday';
+
   return (
     <article
       id={`setup-card-${setup.id}`}
-      className={`setup-card glass-card state-${stateStr.toLowerCase()} strat-border-${(strategyId).toLowerCase()}${compareMode ? ' is-compare-selectable' : ''}${compareSlot ? ' is-compare-picked' : ''}${isCoachPick ? ' is-coach-pick' : ''}${isHighlighted ? ' is-edgefinder-highlighted' : ''}`}
+      className={`setup-card glass-card is-style-${styleKey} state-${stateStr.toLowerCase()} strat-border-${(strategyId).toLowerCase()}${compareMode ? ' is-compare-selectable' : ''}${compareSlot ? ' is-compare-picked' : ''}${isCoachPick ? ' is-coach-pick' : ''}${isHighlighted ? ' is-edgefinder-highlighted' : ''}`}
     >
       {/* Tier 1: Symbol Header + Badges + Conviction */}
       <header className="sc-header">
@@ -362,19 +370,50 @@ export const SetupCard: React.FC<SetupCardProps> = ({
               </span>
             )}
             {setup.id && (
-              <button
-                type="button"
-                className="sc-trade-id-badge font-mono"
-                title={`Telegram Trade ID: ${telegramId}\nClick to copy`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigator.clipboard.writeText(telegramId);
-                  setCopiedId(true);
-                  setTimeout(() => setCopiedId(false), 2000);
-                }}
-              >
-                {copiedId ? '✓ COPIED' : telegramId}
-              </button>
+              idRevealed ? (
+                <span className="sc-trade-id-wrap">
+                  <button
+                    type="button"
+                    className="sc-trade-id-badge font-mono"
+                    title={`Telegram Trade ID: ${telegramId}\nClick to copy`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigator.clipboard.writeText(telegramId);
+                      setCopiedId(true);
+                      setTimeout(() => setCopiedId(false), 2000);
+                    }}
+                  >
+                    {copiedId ? '✓ COPIED' : telegramId}
+                  </button>
+                  <button
+                    type="button"
+                    className="sc-trade-id-hide font-mono"
+                    aria-label="Hide Trade ID"
+                    title="Hide Trade ID"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIdRevealed(false);
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="sc-trade-id-badge is-hidden-pill font-mono"
+                  title="Click to reveal & copy Trade ID"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIdRevealed(true);
+                    navigator.clipboard.writeText(telegramId).catch(() => {});
+                    setCopiedId(true);
+                    setTimeout(() => setCopiedId(false), 2000);
+                  }}
+                >
+                  {copiedId ? '✓ COPIED' : 'Trade ID'}
+                </button>
+              )
             )}
           </div>
 
@@ -902,7 +941,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
           onFocus={() => prefetchSetupChart(setup)}
           onClick={() => setShowChart(true)}
         >
-          Chart
+          Chart &amp; Timeline
         </button>
         {compareMode && onToggleCompare && (
           <button

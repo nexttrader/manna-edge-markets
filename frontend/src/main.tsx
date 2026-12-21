@@ -9,6 +9,7 @@ import { SignalNotificationProvider } from './context/SignalNotificationContext'
 import { SignalNotificationToastContainer } from './components/SignalNotificationToast';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
+import './styles/brand-v2.css';
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

@@ -36,6 +36,24 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showResourcesMenu, setShowResourcesMenu] = useState(false);
+  const [designVersion, setDesignVersion] = useState<'v2' | 'classic'>(() => {
+    try {
+      return document.documentElement.getAttribute('data-design') === 'classic' ? 'classic' : 'v2';
+    } catch { return 'v2'; }
+  });
+  useEffect(() => {
+    const onChange = (e: Event) => {
+      const v = (e as CustomEvent).detail;
+      setDesignVersion(v === 'classic' ? 'classic' : 'v2');
+    };
+    window.addEventListener('manna:design-change', onChange);
+    return () => window.removeEventListener('manna:design-change', onChange);
+  }, []);
+  const toggleDesignVersion = () => {
+    const next = designVersion === 'v2' ? 'classic' : 'v2';
+    (window as any).setMannaDesign?.(next);
+    setDesignVersion(next);
+  };
   const [inboxUnread, setInboxUnread] = useState(0);
   const [clickCount, setClickCount] = useState(0);
   const [lastClickTime, setLastClickTime] = useState(0);
@@ -159,8 +177,9 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
           </div>
 
           <nav className="header-nav font-mono desktop-only-nav" aria-label="Primary Navigation">
-            <Link to="/dashboard" className={`nav-link ${location.pathname === '/dashboard' ? 'active' : ''}`}>
-              Dashboard
+            <Link to="/dashboard" className={`nav-link is-primary-nav ${location.pathname === '/dashboard' ? 'active' : ''}`}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z"/></svg>
+              Live Signals
             </Link>
             <button
               type="button"
@@ -175,12 +194,13 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
             </button>
 
             {canAccessEdgeFinder && (
-              <Link to="/edge-finder" className={`nav-link nav-link-gold ${location.pathname === '/edge-finder' ? 'active' : ''}`}>
-                EdgeFinder
+              <Link to="/edge-finder" className={`nav-link is-primary-nav nav-link-gold ${location.pathname === '/edge-finder' ? 'active' : ''}`}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                EdgeFinder Pro
               </Link>
             )}
 
-            {(hasRecordWall || isSuperAdmin) && (
+            {isSuperAdmin && (hasRecordWall || true) && (
               <Link to="/record-wall" className={`nav-link ${location.pathname === '/record-wall' ? 'active' : ''}`} style={{ color: '#00e5ff' }}>
                 Record Wall
               </Link>
@@ -212,12 +232,22 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
                     <span>📬 Support Desk</span>
                     {inboxUnread > 0 && <span className="mobile-pill-badge red" style={{ marginLeft: 'auto' }}>{inboxUnread}</span>}
                   </button>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      onClick={() => { setShowCalendar(true); setShowResourcesMenu(false); }}
+                    >
+                      📅 Economic Calendar (SA)
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="dropdown-item"
-                    onClick={() => { setShowCalendar(true); setShowResourcesMenu(false); }}
+                    onClick={() => { toggleDesignVersion(); setShowResourcesMenu(false); }}
+                    title="Instantly switch between Brand V2 and Classic UI without redeploying"
                   >
-                    📅 Economic Calendar
+                    {designVersion === 'v2' ? '↩ Switch to Classic UI' : '✦ Switch to Brand V2 UI'}
                   </button>
                   <button
                     type="button"
@@ -383,12 +413,14 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
                 {activityLogs.length > 0 && <span className="mobile-pill-badge cyan">{activityLogs.length}</span>}
               </button>
 
-              <button 
-                className="mobile-nav-item"
-                onClick={() => { setShowCalendar(true); setMobileMenuOpen(false); }}
-              >
-                📅 Economic Calendar
-              </button>
+              {isSuperAdmin && (
+                <button 
+                  className="mobile-nav-item"
+                  onClick={() => { setShowCalendar(true); setMobileMenuOpen(false); }}
+                >
+                  📅 Economic Calendar (SA)
+                </button>
+              )}
 
 
               <button 
@@ -409,7 +441,7 @@ export const DashboardHeader: React.FC<{ setups?: EdgeSetup[] }> = ({ setups = [
                 </Link>
               )}
 
-              {(hasRecordWall || isSuperAdmin) && (
+              {isSuperAdmin && (
                 <Link 
                   to="/record-wall" 
                   className={`mobile-nav-item ${location.pathname === '/record-wall' ? 'active' : ''}`}

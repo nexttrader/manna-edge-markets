@@ -14,6 +14,28 @@
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,400;0,600;0,700;0,800;0,900;1,700&family=Barlow:wght@300;400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     
     <title>Manna Edge Markets — Killzone Discovery Engine</title>
+    <script>
+      (function () {
+        try {
+          var q = new URLSearchParams(window.location.search).get('design');
+          var key = 'manna_design_version';
+          if (q === 'classic' || q === 'v2') {
+            localStorage.setItem(key, q);
+          }
+          var saved = localStorage.getItem(key);
+          var mode = (saved === 'classic' || saved === 'v2') ? saved : 'v2';
+          document.documentElement.setAttribute('data-design', mode);
+          window.setMannaDesign = function (next) {
+            var v = next === 'classic' ? 'classic' : 'v2';
+            localStorage.setItem(key, v);
+            document.documentElement.setAttribute('data-design', v);
+            window.dispatchEvent(new CustomEvent('manna:design-change', { detail: v }));
+          };
+        } catch (e) {
+          document.documentElement.setAttribute('data-design', 'v2');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

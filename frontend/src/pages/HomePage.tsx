@@ -104,7 +104,8 @@ const LiveTickerWidget: React.FC<{
 };
 
 export const HomePage: React.FC = () => {
-  const { user, logout } = useAuth();
+  const { user, logout, effectiveRole, isImpersonating } = useAuth();
+  const isSuperAdmin = effectiveRole === 'super_admin' && !isImpersonating;
   const [previewTab, setPreviewTab] = useState<DashboardStyleTab>('scalp');
   const [isPreviewPaused, setIsPreviewPaused] = useState(false);
   const mtfPreview = useMtfPreview();
@@ -356,7 +357,7 @@ export const HomePage: React.FC = () => {
                   className={`home-site-menu auth-site-menu ${fallbackMenuOpen ? 'is-fallback-open' : ''}`}
                   {...(supportsNativePopover ? ({ popover: 'auto' } as Record<string, string>) : {})}
                 >
-                  {hasRecordWall && (
+                  {isSuperAdmin && hasRecordWall && (
                     <li>
                       <Link to="/record-wall" className="home-nav-link is-accent" onClick={closeMobileMenu}>
                         Record Wall
@@ -455,7 +456,7 @@ export const HomePage: React.FC = () => {
                       How It Works
                     </a>
                   </li>
-                  {hasRecordWall && (
+                  {isSuperAdmin && hasRecordWall && (
                     <li>
                       <Link to="/record-wall" className="home-nav-link is-accent" onClick={closeMobileMenu}>
                         Record Wall

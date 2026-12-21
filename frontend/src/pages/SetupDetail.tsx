@@ -41,7 +41,7 @@ export const SetupDetail: React.FC = () => {
       <header className="sd-header glass-card">
         <div className="container header-container">
           <Link to="/" className="back-link">← Back to Dashboard</Link>
-          <h1 className="sd-title">Setup Details: {setup.instrument}</h1>
+          <h1 className="sd-title">{setup.instrument} Chart &amp; Timeline</h1>
         </div>
       </header>
 
