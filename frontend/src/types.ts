@@ -78,6 +78,7 @@ export interface EdgeSetup {
   current_price?: number;
   ibkr_price?: number | null;
   is_ibkr_fresh?: boolean;
+  feed_source?: 'ctrader_forex' | 'synthesized_cfd' | 'ibkr_delayed' | 'yahoo_delayed';
   unrealized_pl?: number;
   unrealizedR?: number;
   distance_to_entry_r?: number;

@@ -375,6 +375,42 @@ export async function getLiveCandles(
     return candles.slice(-count);
 }
 
+/**
+ * Returns the live basis-adjusted IC Markets CFD quote for a supported futures
+ * instrument when FUTURES_SYNTH_MODE='live', keeping quoteCache/priceCache synced.
+ */
+function getLiveSynthesizedFuturesQuote(instrument: string): LiveQuoteDetails | null {
+    if (instrument.includes('/')) return null;
+    if (getFuturesSynthMode() !== 'live' || !isSupportedSynthFuture(instrument)) return null;
+    const cfdQuote = getCtraderFuturesProxyQuote(instrument);
+    const synth = cfdQuote ? synthesizeFuturesQuote(instrument, cfdQuote) : null;
+    if (synth && synth.price > 0) {
+        cacheQuoteDetails(instrument, synth);
+        return synth;
+    }
+    return null;
+}
+
+export type LiveFeedSource = 'ctrader_forex' | 'synthesized_cfd' | 'ibkr_delayed' | 'yahoo_delayed';
+
+export function getLiveFeedSource(instrument: string): LiveFeedSource {
+    const isForex = instrument.includes('/');
+    if (isForex) {
+        const ctQuote = getCtraderQuoteDetails(instrument);
+        if (ctQuote && ctQuote.price > 0) return 'ctrader_forex';
+        return 'yahoo_delayed';
+    }
+    if (getFuturesSynthMode() === 'live' && isSupportedSynthFuture(instrument)) {
+        const synth = getLiveSynthesizedFuturesQuote(instrument);
+        if (synth && synth.price > 0) return 'synthesized_cfd';
+    }
+    if (process.env.MARKET_DATA_PROVIDER === 'ibkr') {
+        const mem = getInMemoryIbkrPriceInfo(instrument);
+        if (mem && mem.isIbkrFresh && mem.ibkrPrice && mem.ibkrPrice > 0) return 'ibkr_delayed';
+    }
+    return 'yahoo_delayed';
+}
+
 function cacheQuoteDetails(instrument: string, details: LiveQuoteDetails): void {
     const now = Date.now();
     priceCache.set(instrument, { data: details.price, timestamp: now });
@@ -409,6 +445,10 @@ export async function prefetchLiveQuotes(instruments: string[]): Promise<void> {
         if (isForex) {
             const ctQuote = getCtraderQuoteDetails(inst);
             if (ctQuote && ctQuote.price > 0) continue;
+        } else {
+            // Live synthesized CFD futures must never be overwritten by stale IBKR/Yahoo quotes
+            const synthQuote = getLiveSynthesizedFuturesQuote(inst);
+            if (synthQuote && synthQuote.price > 0) continue;
         }
 
         const cachedQuote = quoteCache.get(inst);
@@ -577,6 +617,9 @@ export async function prefetchLiveQuotesSWR(
         if (isForex) {
             const ctQuote = getCtraderQuoteDetails(inst);
             if (ctQuote && ctQuote.price > 0) continue;
+        } else {
+            const synthQuote = getLiveSynthesizedFuturesQuote(inst);
+            if (synthQuote && synthQuote.price > 0) continue;
         }
 
         if (process.env.MARKET_DATA_PROVIDER === 'ibkr' && !isForex) {
@@ -718,6 +761,12 @@ export function getFastCachedQuoteDetails(instrument: string): LiveQuoteDetails 
         const ctQuote = getCtraderQuoteDetails(instrument);
         if (ctQuote && ctQuote.price > 0) {
             return ctQuote;
+        }
+    } else {
+        // Always serve live synthesized CFD+basis quote so chart initial load matches candle closes
+        const synthQuote = getLiveSynthesizedFuturesQuote(instrument);
+        if (synthQuote && synthQuote.price > 0) {
+            return synthQuote;
         }
     }
 

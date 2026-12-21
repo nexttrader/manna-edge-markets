@@ -3,7 +3,7 @@ import * as queries from '../db/queries';
 import { queryDb } from '../db/database';
 import { getCurrentKillzone, getNextKillzoneBoundary, isTradingSessionActive } from '../scheduler/killzone-mapper';
 import { earlyScanService } from '../scheduler/early-scan-service';
-import { getLiveCurrentPriceSWR, getLiveCandles, getLiveQuoteDetails, getFastCachedQuoteDetails, prefetchLiveQuotes, prefetchLiveQuotesSWR, warmChartCandles } from '../discovery/yahoo-provider';
+import { getLiveCurrentPriceSWR, getLiveCandles, getLiveQuoteDetails, getFastCachedQuoteDetails, prefetchLiveQuotes, prefetchLiveQuotesSWR, warmChartCandles, getLiveFeedSource } from '../discovery/yahoo-provider';
 import { calculateAssetMatrix } from '../analytics/decision-matrix';
 import { outcomeDetector } from '../outcomes/outcome-detector';
 import { getIBKRGatewayStatus, getInMemoryIbkrPriceInfo } from '../discovery/ib-provider';
@@ -188,6 +188,7 @@ async function assembleActiveSetups(
       current_price: currentPrice,
       ibkr_price: ibkrPrice,
       is_ibkr_fresh: isIbkrFresh,
+      feed_source: getLiveFeedSource(setup.instrument),
       unrealized_pl: unrealizedPL,
       unrealizedR: unrealizedR,
       distance_to_entry_r: distanceToEntryR,
@@ -491,6 +492,7 @@ router.get('/accelerate/runner-setups', async (req: Request, res: Response) => {
         current_price: currentPrice,
         ibkr_price: ibkrPrice,
         is_ibkr_fresh: isIbkrFresh,
+        feed_source: getLiveFeedSource(setup.instrument),
         unrealized_pl: unrealizedPL,
         unrealizedR: unrealizedR,
         is_breakeven: 1,
@@ -576,8 +578,11 @@ router.get('/candles/:instrument', async (req: Request, res: Response) => {
       quotePromise,
     ]);
     const isForex = instrument.includes('/');
-    const isCt = isForex && isCtraderConnected();
-    const provider = isForex ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA') : 'FUTURES';
+    const feedSource = getLiveFeedSource(instrument);
+    const isCt = isForex ? isCtraderConnected() : feedSource === 'synthesized_cfd';
+    const provider = isForex
+      ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA')
+      : (feedSource === 'synthesized_cfd' ? 'SYNTHESIZED CFD (IC MARKETS)' : 'FUTURES (DELAYED)');
     const marketOpen = isTradingSessionActive(isForex ? 'forex' : 'futures');
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -586,6 +591,7 @@ router.get('/candles/:instrument', async (req: Request, res: Response) => {
       candles,
       quote,
       provider,
+      feed_source: feedSource,
       isCtrader: isCt,
       serverTimeMs: Date.now(),
       marketOpen,
@@ -614,15 +620,19 @@ router.get('/quotes', async (req: Request, res: Response) => {
 
     await prefetchLiveQuotes(instruments).catch(() => {});
 
-    const quotes: Record<string, { quote: any; provider: string; isCtrader: boolean; marketOpen: boolean }> = {};
+    const quotes: Record<string, { quote: any; provider: string; feed_source: string; isCtrader: boolean; marketOpen: boolean }> = {};
     await Promise.all(
       instruments.map(async (instrument) => {
         const quote = getFastCachedQuoteDetails(instrument) ?? (await getLiveQuoteDetails(instrument).catch(() => null));
         const isForex = instrument.includes('/');
-        const isCt = isForex && isCtraderConnected();
+        const feedSource = getLiveFeedSource(instrument);
+        const isCt = isForex ? isCtraderConnected() : feedSource === 'synthesized_cfd';
         quotes[instrument] = {
           quote,
-          provider: isForex ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA') : 'FUTURES',
+          provider: isForex
+            ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA')
+            : (feedSource === 'synthesized_cfd' ? 'SYNTHESIZED CFD (IC MARKETS)' : 'FUTURES (DELAYED)'),
+          feed_source: feedSource,
           isCtrader: isCt,
           marketOpen: isTradingSessionActive(isForex ? 'forex' : 'futures'),
         };
@@ -667,14 +677,18 @@ router.get('/quote/:instrument', async (req: Request, res: Response) => {
     const instrument = decodeURIComponent(rawParam);
     const quote = await getLiveQuoteDetails(instrument).catch(() => null);
     const isForex = instrument.includes('/');
-    const isCt = isForex && isCtraderConnected();
-    const provider = isForex ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA') : 'FUTURES';
+    const feedSource = getLiveFeedSource(instrument);
+    const isCt = isForex ? isCtraderConnected() : feedSource === 'synthesized_cfd';
+    const provider = isForex
+      ? (isCt ? 'IC MARKETS RAW ECN' : 'TWELVE DATA')
+      : (feedSource === 'synthesized_cfd' ? 'SYNTHESIZED CFD (IC MARKETS)' : 'FUTURES (DELAYED)');
     const marketOpen = isTradingSessionActive(isForex ? 'forex' : 'futures');
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       instrument,
       quote,
       provider,
+      feed_source: feedSource,
       isCtrader: isCt,
       serverTimeMs: Date.now(),
       marketOpen,
@@ -721,7 +735,8 @@ router.get('/accelerate/decision-matrix', async (req: Request, res: Response) =>
         ...setup,
         current_price: currentPrice,
         ibkr_price: ibkrPrice,
-        is_ibkr_fresh: isIbkrFresh
+        is_ibkr_fresh: isIbkrFresh,
+        feed_source: getLiveFeedSource(setup.instrument)
       };
     });
 

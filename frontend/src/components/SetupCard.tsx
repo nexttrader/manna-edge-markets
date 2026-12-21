@@ -623,8 +623,8 @@ export const SetupCard: React.FC<SetupCardProps> = ({
 
       {!isForex && showPriceDropdown && (
         <div className="sc-feed-note font-mono">
-          {setup.is_ibkr_fresh ? (
-            <span className="text-green">Feed active — receiving real-time I-Feed price ticks.</span>
+          {setup.feed_source === 'synthesized_cfd' ? (
+            <span className="text-green">Feed active — Live Synthesized CFD + Basis (IC Markets).</span>
           ) : (
             <div>
               <div className="sc-feed-note-warn">
