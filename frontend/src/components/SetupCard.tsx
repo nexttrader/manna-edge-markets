@@ -360,6 +360,9 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         <div className="sc-title-group">
           <div className="sc-symbol-row">
             <span className="sc-instrument">{setup.instrument}</span>
+            <span className={`sc-style-pill font-mono is-${styleKey}`}>
+              {styleKey.toUpperCase()}
+            </span>
             <span className="sc-market font-mono">{(setup.market || 'futures').toUpperCase()}</span>
             <span className={`strategy-badge strat-${(strategyId).toLowerCase()} ${strategyId === 'sentinel_v2' ? 'strategy-tag-sentinel_v2' : ''}`}>
               {displayStrategyName}
@@ -478,18 +481,6 @@ export const SetupCard: React.FC<SetupCardProps> = ({
         <div className="sc-header-actions font-mono">
           <div className="sc-right-stack">
             <div className="sc-top-ctrl-row">
-              {onToggleWatchlist && (
-                <button
-                  type="button"
-                  className={`sc-eye-btn ${isWatchlisted ? 'is-starred' : ''}`}
-                  onClick={(e) => { e.stopPropagation(); onToggleWatchlist(setup.id); }}
-                  title={isWatchlisted ? 'Remove from Watchlist' : 'Add to Watchlist'}
-                  aria-label={isWatchlisted ? 'Remove from Watchlist' : 'Add to Watchlist'}
-                >
-                  <span className="eye-icon">{isWatchlisted ? '★' : '☆'}</span>
-                  <span>{isWatchlisted ? 'Watching' : 'Watch'}</span>
-                </button>
-              )}
               <StatusBadge status={stateStr} />
             </div>
             <span className="conviction-text-badge">{convictionVal}% Conviction</span>
@@ -974,8 +965,18 @@ export const SetupCard: React.FC<SetupCardProps> = ({
           </button>
         )}
         <button type="button" className="btn-action btn-copy" onClick={handleCopy}>
-          {copied ? 'Copied ✓' : 'Copy'}
+          {copied ? 'Copied ✓' : 'Copy Levels'}
         </button>
+        {onToggleWatchlist && (
+          <button
+            type="button"
+            className={`btn-action btn-watch${isWatchlisted ? ' btn-watch--active' : ''}`}
+            onClick={(e) => { e.stopPropagation(); onToggleWatchlist(setup.id); }}
+            title={isWatchlisted ? 'Remove from Watchlist' : 'Add to Watchlist'}
+          >
+            {isWatchlisted ? 'Watching' : 'Watch'}
+          </button>
+        )}
         {canAccessBridge && (
           <span className="sc-tvplot-group">
             <button
