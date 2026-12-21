@@ -5,6 +5,7 @@ import {
   DispatchSource,
   SignalCenterConfig,
   TakeProfitMode,
+  getDispatchedSignal,
   getSignalCenterConfig,
   logDispatchAudit,
   markDispatchedSignalEvent,
@@ -377,6 +378,23 @@ class TelegramBotService {
   /**
    * Central Signal Center gate + dispatch + audit logger.
    */
+  private resolveCloseReasonForEvent(
+    key: SignalCenterEventKey,
+    effectiveTpMode: TakeProfitMode,
+    options?: { convertToRunnerBeExit?: boolean; tp1AlreadySent?: boolean }
+  ): string | null {
+    if (key === 'notify_tp1_hit') {
+      if (options?.convertToRunnerBeExit || options?.tp1AlreadySent) return 'runner_be_hit';
+      if (effectiveTpMode === 'full_close_2r') return 'tp1_hit';
+      return null;
+    }
+    if (key === 'notify_tp2_hit') return 'tp2_hit';
+    if (key === 'notify_sl_hit') return 'sl_hit';
+    if (key === 'notify_be_hit') return 'be_hit';
+    if (key === 'notify_invalidation' || key === 'notify_superseded_cancel') return key;
+    return null;
+  }
+
   public async dispatchThroughSignalCenter(params: {
     key: SignalCenterEventKey;
     category: SignalEventCategory;
@@ -402,6 +420,25 @@ class TelegramBotService {
     const eventTypeUpper = (gate.convertToRunnerBeExit ? 'STATUS' : category.toUpperCase()) as 'SIGNAL' | 'MANAGE' | 'STATUS' | 'REPORT';
 
     if (!gate.allowed) {
+      // Single source of truth: if this is a closing lifecycle event for a dispatched trade,
+      // mark it closed internally even though the Telegram alert was suppressed (e.g. MANAGE group OFF).
+      if ((category === 'manage' || category === 'status') && setup?.id) {
+        const tracked = gate.dispatchedRecord ?? await getDispatchedSignal(setup.id);
+        if (tracked && !tracked.closed_at) {
+          const closeReason = this.resolveCloseReasonForEvent(
+            key,
+            tracked.tp_mode || gate.effectiveTpMode,
+            { convertToRunnerBeExit: gate.convertToRunnerBeExit, tp1AlreadySent: Boolean(tracked.tp1_sent) }
+          );
+          if (closeReason) {
+            await markDispatchedSignalEvent(setup.id, { closed: true, closeReason });
+            logger.info(
+              { key, instrument: setup.instrument, setupId: setup.id, closeReason, gateReason: gate.reason },
+              'Closed dispatched Telegram record internally despite suppressed alert (single source of truth)'
+            );
+          }
+        }
+      }
       logger.debug({ key, instrument: setup.instrument, source: gate.source, reason: gate.reason }, 'Telegram message suppressed by Signal Center');
       await logDispatchAudit({
         setup_id: setup.id || null,
@@ -460,6 +497,16 @@ class TelegramBotService {
         await markDispatchedSignalEvent(setup.id, { closed: true, closeReason: 'be_hit' });
       } else if (key === 'notify_invalidation' || key === 'notify_superseded_cancel') {
         await markDispatchedSignalEvent(setup.id, { closed: true, closeReason: key });
+      }
+    } else if ((category === 'manage' || category === 'status') && setup?.id) {
+      // Single source of truth: even if Telegram send failed / bot disabled, mark closing events closed.
+      const closeReason = this.resolveCloseReasonForEvent(
+        key,
+        gate.effectiveTpMode,
+        { convertToRunnerBeExit: gate.convertToRunnerBeExit, tp1AlreadySent: Boolean(gate.dispatchedRecord?.tp1_sent) }
+      );
+      if (closeReason) {
+        await markDispatchedSignalEvent(setup.id, { closed: true, closeReason });
       }
     }
 
@@ -587,6 +634,14 @@ class TelegramBotService {
         setup,
         explicitSource,
         formatMessage: (opts) => this.formatBeExitStatus(setup, opts)
+      });
+    } else if (setup?.id) {
+      // Single source of truth: any other terminal exit (e.g. daily_flatten_405, weekend_close, expired)
+      // must still close the dispatched Telegram trade so new signals aren't blocked.
+      await markDispatchedSignalEvent(setup.id, {
+        closed: true,
+        closedAt: (setup as any).resolved_at || undefined,
+        closeReason: outcomeType || 'resolved'
       });
     }
   }

@@ -582,6 +582,7 @@ export async function markDispatchedSignalEvent(
     tp1Sent?: boolean;
     tp2Sent?: boolean;
     closed?: boolean;
+    closedAt?: string;
     closeReason?: string;
   }
 ): Promise<void> {
@@ -592,10 +593,11 @@ export async function markDispatchedSignalEvent(
   if (updates.tp1Sent) sets.push('tp1_sent = 1');
   if (updates.tp2Sent) sets.push('tp2_sent = 1');
   if (updates.closed) {
-    sets.push('closed_at = ?');
-    params.push(new Date().toISOString());
+    // Preserve first recorded closure timestamp/reason (single source of truth)
+    sets.push('closed_at = COALESCE(closed_at, ?)');
+    params.push(updates.closedAt || new Date().toISOString());
     if (updates.closeReason) {
-      sets.push('close_reason = ?');
+      sets.push('close_reason = COALESCE(close_reason, ?)');
       params.push(updates.closeReason);
     }
   }
@@ -608,12 +610,102 @@ export async function markDispatchedSignalEvent(
   }
 }
 
+const TERMINAL_SETUP_STATES = new Set([
+  'resolved',
+  'invalidated',
+  'superseded',
+  'expired',
+  'closed',
+  'cancelled'
+]);
+
+/**
+ * Reconciles open Telegram dispatch records against the actual source-of-truth setup tables.
+ * If a setup has already resolved, invalidated, expired, or been superseded internally
+ * (even if Telegram close notifications were suppressed or disabled), mark it closed so
+ * runner-overlap and dollar-correlation guards never stall future signals on that asset.
+ */
+async function reconcileOpenDispatchedAgainstSourceTables(
+  openRecords: DispatchedSignalRecord[]
+): Promise<DispatchedSignalRecord[]> {
+  if (openRecords.length === 0) return [];
+
+  const stillOpen: DispatchedSignalRecord[] = [];
+  for (const rec of openRecords) {
+    try {
+      let row: { signal_state?: string | null; superseded?: number | boolean | null; resolved_at?: string | null; exit_reason?: string | null } | null = null;
+
+      if (rec.source === 'elite_fractal') {
+        const rows = await queryDb<{
+          signal_state: string | null;
+          superseded: number | boolean | null;
+          resolved_at: string | null;
+          exit_reason: string | null;
+        }>(
+          `SELECT signal_state, superseded, resolved_at, exit_reason FROM superadmin_edge_setups WHERE id = ?`,
+          [rec.setup_id]
+        );
+        row = rows[0] || null;
+      } else {
+        const rows = await queryDb<{
+          signal_state: string | null;
+          superseded: number | boolean | null;
+          resolved_at: string | null;
+        }>(
+          `SELECT signal_state, superseded, resolved_at FROM edge_setups WHERE id = ?`,
+          [rec.setup_id]
+        );
+        if (rows[0]) {
+          row = { ...rows[0], exit_reason: null };
+        } else {
+          const fxRows = await queryDb<{
+            signal_state: string | null;
+            superseded: number | boolean | null;
+            resolved_at: string | null;
+          }>(
+            `SELECT signal_state, superseded, resolved_at FROM forex_edge_setups WHERE id = ?`,
+            [rec.setup_id]
+          );
+          if (fxRows[0]) {
+            row = { ...fxRows[0], exit_reason: null };
+          }
+        }
+      }
+
+      if (row) {
+        const stateNorm = String(row.signal_state || '').toLowerCase().trim();
+        const isSuperseded = Number(row.superseded) === 1 || row.superseded === true;
+        if (isSuperseded || TERMINAL_SETUP_STATES.has(stateNorm)) {
+          const closeReason = row.exit_reason || (isSuperseded ? 'superseded' : stateNorm || 'resolved');
+          await markDispatchedSignalEvent(rec.setup_id, {
+            closed: true,
+            closedAt: row.resolved_at || undefined,
+            closeReason
+          });
+          logger.info(
+            { setupId: rec.setup_id, instrument: rec.instrument, source: rec.source, closeReason },
+            'Reconciled stale open Telegram dispatch record from source-of-truth setup state'
+          );
+          continue;
+        }
+      }
+    } catch (err: any) {
+      logger.warn({ err: err?.message, setupId: rec.setup_id }, 'Could not reconcile dispatched signal against source table');
+    }
+
+    stillOpen.push(rec);
+  }
+
+  return stillOpen;
+}
+
 export async function getOpenDispatchedSignals(): Promise<DispatchedSignalRecord[]> {
   await ensureSignalCenterTables();
   try {
-    return await queryDb<DispatchedSignalRecord>(
+    const rows = await queryDb<DispatchedSignalRecord>(
       `SELECT * FROM telegram_dispatched_signals WHERE closed_at IS NULL ORDER BY dispatched_at DESC`
     );
+    return await reconcileOpenDispatchedAgainstSourceTables(rows);
   } catch {
     return [];
   }

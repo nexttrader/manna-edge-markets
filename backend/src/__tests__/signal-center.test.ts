@@ -1,8 +1,10 @@
 import assert from 'assert';
-import { initializeDatabase } from '../db/database';
+import { initializeDatabase, queryDb } from '../db/database';
 import { EdgeSetup } from '../discovery/types';
 import {
   getDefaultSignalCenterConfig,
+  getDispatchedSignal,
+  getOpenDispatchedSignals,
   getSignalCenterConfig,
   mergeSignalCenterConfig,
   recordDispatchedSignal,
@@ -250,7 +252,85 @@ async function runSignalCenterTests() {
   assert.strictEqual(tp2Suppressed.allowed, false, 'TP2 must be suppressed for full_close_2r trade');
   console.log('  ✓ Group switches, +1R BE OFF default, In-Flight Handoff, and 100% @ 2R TP2 suppression verified');
 
-  // 8. DB Config Persistence Round-Trip
+  // 8. Single source of truth: suppressed close event & resolved source setup MUST close dispatched record
+  const ssotId = `ef_test_ssot_${Date.now()}`;
+  const ssotSetup = makeSetup({ id: ssotId, instrument: 'GBP/USD' });
+  await recordDispatchedSignal({
+    setupId: ssotId,
+    source: 'elite_fractal',
+    brandPrefix: 'EFractal',
+    tradeId: fmtTradeId(ssotSetup),
+    instrument: 'GBP/USD',
+    market: 'forex',
+    bias: 'short',
+    orderType: 'MARKET',
+    tpMode: 'full_close_2r'
+  });
+
+  // Turn MANAGE OFF (mirrors live config where TP1 close alerts are suppressed)
+  await updateSignalCenterConfig({
+    activeSource: 'efractal',
+    groups: { ...efCfg.groups, manage: false },
+    takeProfitMode: 'full_close_2r'
+  });
+  const suppressedTp1 = await telegramBotService.dispatchThroughSignalCenter({
+    key: 'notify_tp1_hit',
+    category: 'manage',
+    setup: ssotSetup,
+    explicitSource: 'elite_fractal',
+    formatMessage: () => 'tp1'
+  });
+  assert.strictEqual(suppressedTp1.sent, false, 'TP1 alert should remain suppressed when MANAGE is OFF');
+  const afterClose = await getDispatchedSignal(ssotId);
+  assert.ok(afterClose?.closed_at, 'Dispatched record MUST be marked closed even when close alert is suppressed');
+  assert.strictEqual(afterClose?.close_reason, 'tp1_hit');
+
+  // Subsequent signal on same instrument must NOT be blocked by runner overlap
+  const nextSignalGate = await evaluateSignalCenterGate({
+    config: efCfg,
+    category: 'signal',
+    eventKey: 'notify_new_signal',
+    setup: makeSetup({ id: `${ssotId}_next`, instrument: 'GBP/USD' }),
+    explicitSource: 'elite_fractal',
+    now: new Date('2026-12-10T14:00:00.000Z')
+  });
+  assert.strictEqual(nextSignalGate.allowed, true, 'New signal on GBP/USD must be allowed after suppressed closure');
+
+  // Source-table reconciliation: a resolved superadmin_edge_setups row auto-closes stale open dispatched record
+  const reconcileId = `ef_test_reconcile_${Date.now()}`;
+  const reconcileSetup = makeSetup({ id: reconcileId, instrument: 'USD/JPY' });
+  await queryDb(
+    `INSERT INTO superadmin_edge_setups (id, strategy_id, instrument, market, created_at, killzone_origin, bias, entry_zone_low, entry_zone_high, entry_zone_mid, stop, tp1, tp2, signal_state, superseded, resolved_at, exit_reason)
+     VALUES (?, 'elite_fractal', 'USD/JPY', 'forex', '2026-12-10T14:00:00.000Z', 'ny_am', 'short', 150.0, 150.2, 150.1, 150.5, 149.3, 148.9, 'resolved', 0, '2026-12-10T16:00:00.000Z', 'tp2_hit')`,
+    [reconcileId]
+  );
+  await recordDispatchedSignal({
+    setupId: reconcileId,
+    source: 'elite_fractal',
+    brandPrefix: 'EFractal',
+    tradeId: fmtTradeId(reconcileSetup),
+    instrument: 'USD/JPY',
+    market: 'forex',
+    bias: 'short',
+    orderType: 'MARKET',
+    tpMode: 'full_close_2r'
+  });
+  const openAfterReconcile = await getOpenDispatchedSignals();
+  assert.strictEqual(
+    openAfterReconcile.some(r => r.setup_id === reconcileId),
+    false,
+    'Resolved source setup must be reconciled out of open dispatched signals'
+  );
+  const reconciledRow = await getDispatchedSignal(reconcileId);
+  assert.strictEqual(reconciledRow?.closed_at, '2026-12-10T16:00:00.000Z');
+  assert.strictEqual(reconciledRow?.close_reason, 'tp2_hit');
+
+  // Cleanup synthetic test records
+  await queryDb(`DELETE FROM telegram_dispatched_signals WHERE setup_id IN (?, ?, ?)`, [uniqueId, ssotId, reconcileId]);
+  await queryDb(`DELETE FROM superadmin_edge_setups WHERE id = ?`, [reconcileId]);
+  console.log('  ✓ Single-source-of-truth closure (suppressed alert + source-table reconciliation) verified');
+
+  // 9. DB Config Persistence Round-Trip
   const saved = await updateSignalCenterConfig({
     activeSource: 'paused',
     takeProfitMode: 'full_close_2r',
