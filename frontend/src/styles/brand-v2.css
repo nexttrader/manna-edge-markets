@@ -795,31 +795,159 @@ html[data-design="v2"] .ef-table tbody tr.is-selected {
   background: rgba(212, 175, 55, 0.12) !important;
 }
 
-/* Login, Admin Panel, Super Admin Vault, Record Wall & TradingView Setup */
-html[data-design="v2"] .login-page,
-html[data-design="v2"] .admin-page,
-html[data-design="v2"] .super-admin-page,
+/* Login, Admin Console, Super Admin Vault, Record Wall & TradingView Setup — Real Live Classes! */
+html[data-design="v2"] .login-page-container,
+html[data-design="v2"] .console-unified-shell,
 html[data-design="v2"] .record-wall-page,
 html[data-design="v2"] .tv-setup-page {
   background:
-    linear-gradient(rgba(212, 175, 55, 0.024) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(212, 175, 55, 0.024) 1px, transparent 1px),
+    linear-gradient(rgba(212, 175, 55, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(212, 175, 55, 0.025) 1px, transparent 1px),
     radial-gradient(circle at 20% 0%, rgba(124, 58, 237, 0.14) 0%, transparent 45%),
+    radial-gradient(circle at 86% 14%, rgba(212, 175, 55, 0.07) 0%, transparent 42%),
     #090512 !important;
-  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100% !important;
+  background-size: 46px 46px, 46px 46px, 100% 100%, 100% 100%, 100% 100% !important;
+  min-height: 100dvh;
 }
+
+/* Signature Brand V2 Gold Top Hairline Rim on Primary Obsidian Cards */
+html[data-design="v2"] .ef-card,
+html[data-design="v2"] .ef-pinned-inspector,
+html[data-design="v2"] .v2-sd-card,
+html[data-design="v2"] .console-surface,
+html[data-design="v2"] .record-wall-overall-card,
+html[data-design="v2"] .record-wall-empty-card,
 html[data-design="v2"] .admin-card,
-html[data-design="v2"] .login-card,
-html[data-design="v2"] .rw-card,
-html[data-design="v2"] .tv-card {
-  background: linear-gradient(180deg, rgba(22, 14, 38, 0.95) 0%, rgba(12, 7, 22, 0.97) 100%) !important;
-  border: 1px solid rgba(180, 145, 255, 0.16) !important;
-  border-radius: 14px !important;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
-}
 html[data-design="v2"] .login-card {
+  background: linear-gradient(180deg, rgba(22, 14, 38, 0.96) 0%, rgba(11, 6, 20, 0.98) 100%) !important;
+  border: 1px solid rgba(180, 145, 255, 0.16) !important;
+  border-top: 1px solid rgba(242, 209, 107, 0.36) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(242, 209, 107, 0.12) !important;
+}
+
+/* Admin & Super Admin Console Surfaces */
+html[data-design="v2"] .console-surface-inset {
+  background: rgba(9, 5, 18, 0.72) !important;
+  border: 1px solid rgba(180, 145, 255, 0.14) !important;
+  border-radius: 10px !important;
+}
+html[data-design="v2"] .console-surface-title {
+  font-family: var(--font-headline) !important;
+  font-size: 1.45rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.025em !important;
+  text-transform: uppercase;
+  color: #f8f7fc !important;
+}
+html[data-design="v2"] .console-btn {
+  border-radius: 8px !important;
+  font-weight: 700 !important;
+}
+html[data-design="v2"] .console-btn-gold,
+html[data-design="v2"] .daily-ledger-btn.btn-gold {
+  background: var(--v2-gold-grad) !important;
+  border: 1px solid var(--v2-gold-bright) !important;
+  color: #120b03 !important;
+  font-weight: 800 !important;
+  border-radius: 8px !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+}
+
+/* Record Wall Brand V2 Polish */
+html[data-design="v2"] .record-wall-topbar {
+  background: rgba(9, 5, 18, 0.94) !important;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.18) !important;
+}
+html[data-design="v2"] .record-wall-title {
+  font-family: var(--font-headline) !important;
+  font-size: clamp(2.1rem, 3.2vw, 3rem) !important;
+  font-weight: 800 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.015em;
+  color: #f8f7fc !important;
+}
+html[data-design="v2"] .record-wall-overall-val {
+  font-family: var(--font-headline) !important;
+  font-size: 2rem !important;
+  font-weight: 800 !important;
+}
+html[data-design="v2"] .record-wall-brand-badge {
+  border-radius: 999px !important;
+  border: 1px solid rgba(212, 175, 55, 0.42) !important;
+  background: rgba(212, 175, 55, 0.14) !important;
+  color: #f2d16b !important;
+}
+
+/* Unified Dark Obsidian Tables */
+html[data-design="v2"] .ef-table thead th,
+html[data-design="v2"] .runs-table thead th,
+html[data-design="v2"] .record-wall-page table thead th {
+  background: rgba(9, 5, 18, 0.9) !important;
+  color: #9c90b5 !important;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.2) !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.68rem !important;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+html[data-design="v2"] .ef-table tbody tr:hover,
+html[data-design="v2"] .record-wall-page table tbody tr:hover {
+  background: rgba(212, 175, 55, 0.07) !important;
+}
+
+/* Brand V2 2-Column Split Login Page */
+.v2-login-split {
+  width: min(1080px, 100%);
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 440px);
+  gap: 56px;
+  align-items: center;
+  padding: 40px 24px;
+}
+@media (max-width: 900px) {
+  .v2-login-split { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+}
+.v2-login-hero { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.v2-login-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; margin-bottom: 12px; }
+.v2-login-brand-name { font-family: var(--font-headline); font-size: 1.2rem; font-weight: 800; letter-spacing: 0.05em; color: #f8f7fc; }
+.v2-login-kicker {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 5px 12px; border-radius: 999px;
+  border: 1px solid rgba(212, 175, 55, 0.38);
+  background: rgba(212, 175, 55, 0.12);
+  color: #f2d16b; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.08em;
+}
+.v2-login-h1 {
+  font-family: var(--font-headline);
+  font-size: clamp(2.8rem, 5vw, 4.4rem);
+  font-weight: 800;
+  line-height: 0.96;
+  text-transform: uppercase;
+  letter-spacing: -0.015em;
+  color: #f8f7fc;
+  margin: 0;
+}
+.v2-login-h1 span { color: #f2d16b; }
+.v2-login-copy { font-size: 1.02rem; color: #b8afce; line-height: 1.6; max-width: 460px; margin: 0; }
+.v2-login-card-title { font-family: var(--font-headline); font-size: 1.85rem; font-weight: 800; text-transform: uppercase; color: #f8f7fc; margin: 0; letter-spacing: 0.02em; }
+.v2-login-chip { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(212, 175, 55, 0.38); background: rgba(212, 175, 55, 0.12); color: #f2d16b; font-size: 0.68rem; font-weight: 700; }
+html[data-design="v2"] .login-card {
+  width: 100% !important;
+  max-width: 440px !important;
   border-color: rgba(212, 175, 55, 0.36) !important;
 }
+html[data-design="v2"] .login-form .btn-submit {
+  background: var(--v2-gold-grad) !important;
+  color: #120b03 !important;
+  border: 1px solid var(--v2-gold-bright) !important;
+  border-radius: 9px !important;
+  font-weight: 800 !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.3) !important;
+}
+html[data-design="classic"] .v2-login-hero { display: none; }
+html[data-design="classic"] .v2-login-split { display: flex; justify-content: center; }
 
 /* Respect light mode cleanly if user toggles ThemeToggle */
 html[data-design="v2"] .hero-kpi-item {

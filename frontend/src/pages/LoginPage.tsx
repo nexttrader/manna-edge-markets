@@ -267,13 +267,29 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
         <ThemeToggle />
       </div>
 
+      <div className="v2-login-split">
+        <div className="v2-login-hero">
+          <Link to="/" className="v2-login-brand">
+            <span className="logo-emblem">M</span>
+            <span className="font-mono v2-login-brand-name">MANNA EDGE MARKETS</span>
+          </Link>
+          <span className="v2-login-kicker font-mono">● INSTITUTIONAL ACCESS</span>
+          <h1 className="v2-login-h1">
+            Stop Guessing.<br />
+            <span>Trade With Clarity.</span>
+          </h1>
+          <p className="v2-login-copy">
+            Access ranked 56-asset conviction scores, real-time killzone setups, entry proximity alerts, and full EdgeFinder Pro analytics.
+          </p>
+        </div>
+
       <div className="login-card glass-card animate-scale-up">
         {/* Logo Header */}
         <div className="login-header">
-          <Link to="/" className="login-logo-link">
-            <div className="login-logo-emblem">⚡</div>
-            <h1 className="login-logo-text font-mono">MANNA EDGE MARKETS</h1>
-          </Link>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <h2 className="v2-login-card-title">Member Access</h2>
+            <span className="v2-login-chip font-mono">Email First</span>
+          </div>
           <p className="login-subtitle">Institutional Killzone Discovery Engine &amp; Multi-Timeframe Trading Desk</p>
         </div>
 
@@ -605,6 +621,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
           <Link to="/" className="back-link font-mono">← Back to Public Home</Link>
           <span className="copyright font-mono">© 2026 MANNA EDGE MARKETS</span>
         </div>
+      </div>
       </div>
     </div>
   );
