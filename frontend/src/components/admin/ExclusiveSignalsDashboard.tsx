@@ -456,6 +456,23 @@ const ExclusiveSignalCard: React.FC<{ signal: EdgeSetup; onDismiss: (id: string)
           </div>
         </div>
 
+        {(signal.telegram_status === 'SUPPRESSED' || signal.telegram_status === 'FAILED') && (
+          <div
+            className={`ef-tg-note ${signal.telegram_status === 'FAILED' ? 'is-failed' : 'is-suppressed'}`}
+            role="note"
+          >
+            <span className="ef-tg-note-label">
+              {signal.telegram_status === 'FAILED' ? 'TG Failed:' : 'TG Suppressed:'}
+            </span>
+            <span className="ef-tg-note-text">
+              {signal.telegram_reason ||
+                (signal.telegram_status === 'FAILED'
+                  ? 'Telegram delivery failed or bot disabled'
+                  : 'Suppressed by Signal Center rule')}
+            </span>
+          </div>
+        )}
+
         {/* ROW 2: 5-Column Tabular Price Bar + Clean Inline RR Pill */}
         <div className="ef-card-row-2">
           <div className="ef-price-bar">

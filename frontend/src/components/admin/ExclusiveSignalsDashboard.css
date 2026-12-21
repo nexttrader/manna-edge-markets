@@ -551,6 +551,44 @@
   cursor: not-allowed;
 }
 
+/* Inline Telegram Suppression / Failure Reason */
+.ef-tg-note {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  border: 1px solid var(--console-border);
+  background: var(--console-surface-2);
+  color: var(--console-text-secondary);
+}
+
+.ef-tg-note.is-suppressed {
+  background: var(--op-amber-bg);
+  border-color: var(--op-amber-border);
+  color: var(--op-amber-soft);
+}
+
+.ef-tg-note.is-failed {
+  background: var(--op-red-bg);
+  border-color: var(--op-red-border);
+  color: var(--op-red-soft);
+}
+
+.ef-tg-note-label {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ef-tg-note-text {
+  color: var(--console-text-secondary);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Card Row 2: 5-Column Price Bar + Inline RR Pill */
 .ef-card-row-2 {
   display: flex;
