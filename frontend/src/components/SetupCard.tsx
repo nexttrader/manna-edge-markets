@@ -572,7 +572,7 @@ export const SetupCard: React.FC<SetupCardProps> = ({
             title={isForex ? undefined : 'Click to inspect live price feed status'}
           >
             <span className="sc-tel-k">
-              {isForex ? 'Live Feed' : setup.is_ibkr_fresh ? 'Live (I-Feed)' : 'Delayed (Y-Feed) ▾'}
+              {isForex ? 'Live Feed' : setup.feed_source === 'synthesized_cfd' ? 'Live (CFD Synth) ▾' : 'Delayed (Y-Feed) ▾'}
             </span>
             <span className="sc-tel-v">
               <strong>{currentPrice}</strong>{' '}

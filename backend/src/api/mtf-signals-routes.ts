@@ -1,9 +1,17 @@
 import express, { Request, Response } from 'express';
 import { getMtfStyleSignals, SwingPairMode, TradingStyleMode } from '../discovery/mtf-style-signals';
 import { getAllMtfRunners, getMtfCalendarOutcomes } from '../discovery/mtf-style-tracker';
+import { getLiveFeedSource } from '../discovery/yahoo-provider';
 import * as queries from '../db/queries';
 
 const router = express.Router();
+
+function attachFeedSource<T extends { instrument: string }>(list: T[]): Array<T & { feed_source: string }> {
+  return (list || []).map((s) => ({
+    ...s,
+    feed_source: getLiveFeedSource(s.instrument),
+  }));
+}
 
 /**
  * GET /api/mtf-signals?style=scalp|swing&swingMode=d1_h4|h4_h1&role=...
@@ -22,22 +30,29 @@ router.get('/', async (req: Request, res: Response) => {
 
     const snapshot = await getMtfStyleSignals(style, swingMode, forceRefresh);
 
+    const setupsWithFeed = attachFeedSource(snapshot.setups);
+    const runnersWithFeed = attachFeedSource(snapshot.runnerSetups);
+    const pastWithFeed = attachFeedSource(snapshot.pastSetups);
+
     if (role !== 'super_admin') {
       const disabledAssets = await queries.getDisabledDisplayAssets();
       if (disabledAssets.length > 0) {
         return res.json({
           success: true,
           ...snapshot,
-          setups: snapshot.setups.filter(s => !disabledAssets.includes(s.instrument)),
-          runnerSetups: snapshot.runnerSetups.filter(s => !disabledAssets.includes(s.instrument)),
-          pastSetups: snapshot.pastSetups.filter(s => !disabledAssets.includes(s.instrument)),
+          setups: setupsWithFeed.filter(s => !disabledAssets.includes(s.instrument)),
+          runnerSetups: runnersWithFeed.filter(s => !disabledAssets.includes(s.instrument)),
+          pastSetups: pastWithFeed.filter(s => !disabledAssets.includes(s.instrument)),
         });
       }
     }
 
     return res.json({
       success: true,
-      ...snapshot
+      ...snapshot,
+      setups: setupsWithFeed,
+      runnerSetups: runnersWithFeed,
+      pastSetups: pastWithFeed,
     });
   } catch (err: any) {
     return res.status(500).json({
@@ -60,8 +75,8 @@ router.get('/preview', async (_req: Request, res: Response) => {
 
     return res.json({
       success: true,
-      scalp: scalp.setups[0] || null,
-      swing: swing.setups[0] || null,
+      scalp: scalp.setups[0] ? { ...scalp.setups[0], feed_source: getLiveFeedSource(scalp.setups[0].instrument) } : null,
+      swing: swing.setups[0] ? { ...swing.setups[0], feed_source: getLiveFeedSource(swing.setups[0].instrument) } : null,
       generatedAt: new Date().toISOString()
     });
   } catch (err: any) {
@@ -100,7 +115,7 @@ router.get('/outcomes', async (_req: Request, res: Response) => {
 router.get('/runners', async (req: Request, res: Response) => {
   try {
     const role = String(req.query.role || req.headers['x-user-role'] || 'trader').toLowerCase().trim();
-    let setups = await getAllMtfRunners();
+    let setups = attachFeedSource(await getAllMtfRunners());
 
     if (role !== 'super_admin') {
       const disabledAssets = await queries.getDisabledDisplayAssets();

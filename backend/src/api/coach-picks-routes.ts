@@ -5,7 +5,7 @@ import * as queries from '../db/queries';
 import { findUserByEmail } from '../db/user-store';
 import { verifySessionToken } from '../auth/session-auth';
 import { getCurrentKillzone } from '../scheduler/killzone-mapper';
-import { getLiveCurrentPrice, prefetchLiveQuotes } from '../discovery/yahoo-provider';
+import { getLiveCurrentPrice, prefetchLiveQuotes, getLiveFeedSource } from '../discovery/yahoo-provider';
 import { FOREX_INSTRUMENTS, FUTURES_INSTRUMENTS } from '../discovery/mock-data';
 import { telegramBotService } from '../notifications/telegram-bot';
 import type { Bias, EdgeSetup } from '../discovery/types';
@@ -184,9 +184,11 @@ router.get('/', async (_req: Request, res: Response) => {
             const diff = setup.bias === 'long' ? currentPrice - entryPrice : entryPrice - currentPrice;
             unrealizedR = Number((diff / risk).toFixed(2));
           }
+          const instName = setup?.instrument || row.instrument;
           enrichedSetup = {
             ...setup,
             current_price: currentPrice,
+            feed_source: getLiveFeedSource(instName),
             unrealizedR,
           };
         }
@@ -195,6 +197,7 @@ router.get('/', async (_req: Request, res: Response) => {
           ...row,
           setup: enrichedSetup,
           current_price: currentPrice,
+          feed_source: getLiveFeedSource(setup?.instrument || row.instrument),
         };
       })
     );
