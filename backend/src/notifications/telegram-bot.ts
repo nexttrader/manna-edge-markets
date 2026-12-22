@@ -60,20 +60,23 @@ export function fmtTradeId(setup: EdgeSetup): string {
   return `#${sym}-${suffix}`;
 }
 
+/** Determines whether a setup executes as a MARKET order (e.g. Elite Fractal) vs LIMIT zone */
+function isMarketOrder(setup: EdgeSetup, overrideType?: 'MARKET' | 'LIMIT'): boolean {
+  if (overrideType) return overrideType === 'MARKET';
+  const meta: any = (() => {
+    try {
+      return typeof setup.metadata === 'string' ? JSON.parse(setup.metadata || '{}') : (setup.metadata || {});
+    } catch {
+      return {};
+    }
+  })();
+  return String(meta.order_type || '').toUpperCase().includes('MARKET') || resolveSetupSource(setup) === 'elite_fractal';
+}
+
 /** "🔴 SELL LIMIT" | "🟢 BUY LIMIT" | "🔴 SELL MARKET" | "🟢 BUY MARKET" */
 function orderBadge(setup: EdgeSetup, overrideType?: 'MARKET' | 'LIMIT'): string {
   const isLong = (setup.bias || 'long').toLowerCase() === 'long';
-  let isMarket = overrideType === 'MARKET';
-  if (!overrideType) {
-    const meta: any = (() => {
-      try {
-        return typeof setup.metadata === 'string' ? JSON.parse(setup.metadata || '{}') : (setup.metadata || {});
-      } catch {
-        return {};
-      }
-    })();
-    isMarket = String(meta.order_type || '').toUpperCase().includes('MARKET') || resolveSetupSource(setup) === 'elite_fractal';
-  }
+  const isMarket = isMarketOrder(setup, overrideType);
   if (isLong) return isMarket ? '🟢 BUY MARKET' : '🟢 BUY LIMIT';
   return isMarket ? '🔴 SELL MARKET' : '🔴 SELL LIMIT';
 }
@@ -718,12 +721,17 @@ class TelegramBotService {
       targetBlock = `🎯 <b>TP1 (+2R):</b> <code>${setup.tp1}</code>\n🏆 <b>TP2 (+3R):</b> <code>${setup.tp2 ?? 'Open Runner'}</code>`;
     }
 
+    const isMarket = isMarketOrder(setup, options?.effectiveOrderType);
+    const entryLine = isMarket
+      ? `📍 <b>Entry Price:</b> <code>${setup.entry_price_recorded || setup.entry_zone_mid || setup.entry_zone_low}</code>`
+      : `📍 <b>Entry Zone:</b> <code>${setup.entry_zone_low} – ${setup.entry_zone_high}</code>`;
+
     return `<b>🟡 ${p} SIGNAL ⚡</b>
 ━━━━━━━━━━━━━━━━━━━━━
 🆔 <b>Trade ID:</b> <code>${id}</code>
 📊 <b>Asset:</b> ${sym}
 🎯 <b>Order:</b> ${orderBadge(setup, options?.effectiveOrderType)}
-📍 <b>Entry Zone:</b> <code>${setup.entry_zone_low} – ${setup.entry_zone_high}</code>
+${entryLine}
 🛑 <b>Stop Loss:</b> <code>${setup.stop}</code>
 ${targetBlock}
 🔥 <b>Conviction:</b> <b>${conv}</b>

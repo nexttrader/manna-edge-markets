@@ -121,9 +121,22 @@ async function runSignalCenterTests() {
   });
   assert.ok(efSignalMsg.includes('EFractal FOREX SIGNAL'), 'Must include EFractal FOREX SIGNAL header');
   assert.ok(efSignalMsg.includes('SELL MARKET'), 'Must include SELL MARKET badge');
+  assert.ok(efSignalMsg.includes(`Entry Price:</b> <code>${efSetup.entry_price_recorded}</code>`), 'Market order must show exact Entry Price');
+  assert.ok(!efSignalMsg.includes('Entry Zone:'), 'Market order must NOT show Entry Zone range');
   assert.ok(efSignalMsg.includes('TP1 (+2R)'), 'Must include TP1 (+2R)');
   assert.ok(!efSignalMsg.includes('TP2 (+3R)'), '100% @ 2R mode must omit TP2 line');
   assert.ok(!/manna/i.test(efSignalMsg), 'Telegram message must NEVER contain the word Manna');
+
+  // Verify LIMIT order (SND) keeps Entry Zone range
+  const sndSignalMsg = telegramBotService.formatSignal(sndSetup, {
+    brandPrefix: 'SND',
+    includeMarketInHeader: true,
+    effectiveOrderType: 'LIMIT',
+    effectiveTpMode: 'full_close_2r'
+  });
+  assert.ok(sndSignalMsg.includes('SELL LIMIT'), 'Must include SELL LIMIT badge');
+  assert.ok(sndSignalMsg.includes(`Entry Zone:</b> <code>${sndSetup.entry_zone_low} – ${sndSetup.entry_zone_high}</code>`), 'Limit order must keep Entry Zone range');
+  assert.ok(!sndSignalMsg.includes('Entry Price:'), 'Limit order must NOT switch to Entry Price');
 
   const efTp1FullMsg = telegramBotService.formatTp1Manage(efSetup, {
     brandPrefix: 'EFractal',
