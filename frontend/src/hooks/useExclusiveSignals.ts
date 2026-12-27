@@ -89,6 +89,16 @@ export interface PhaseCount {
   rejected: number;
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function useExclusiveSignals() {
   const [signals, setSignals] = useState<EdgeSetup[]>([]);
   const [historySignals, setHistorySignals] = useState<EdgeSetup[]>([]);
@@ -99,6 +109,8 @@ export function useExclusiveSignals() {
   const [analyticsScope, setAnalyticsScope] = useState<'baseline' | 'all_time'>('baseline');
   const [marketFilter, setMarketFilter] = useState<'all' | 'forex' | 'futures'>('all');
   const [loading, setLoading] = useState(true);
+  const [archiveLoading, setArchiveLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [continuousScanEnabled, setContinuousScanEnabled] = useState<boolean>(true);
@@ -124,26 +136,46 @@ export function useExclusiveSignals() {
       };
 
       const [analyticsRes, historyRes, outcomesRes] = await Promise.all([
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/analytics?scope=${analyticsScope}&market=${marketFilter}`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/history`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/outcomes?market=${marketFilter}`, { headers })
+        fetchWithTimeout(`${API_BASE}/api/super-admin/exclusive-signals/analytics?scope=${analyticsScope}&market=${marketFilter}`, { headers }),
+        fetchWithTimeout(`${API_BASE}/api/super-admin/exclusive-signals/history`, { headers }),
+        fetchWithTimeout(`${API_BASE}/api/super-admin/exclusive-signals/outcomes?market=${marketFilter}`, { headers })
       ]);
 
+      const failures: string[] = [];
       if (analyticsRes.ok) {
         const data = await analyticsRes.json();
         if (data.analytics) setAnalytics(data.analytics);
+      } else {
+        failures.push(`analytics (HTTP ${analyticsRes.status})`);
       }
       if (historyRes.ok) {
         const data = await historyRes.json();
         setHistorySignals(data.signals || []);
+      } else {
+        failures.push(`history (HTTP ${historyRes.status})`);
       }
       if (outcomesRes.ok) {
         const data = await outcomesRes.json();
         setOutcomes(data.outcomes || []);
+      } else {
+        failures.push(`calendar outcomes (HTTP ${outcomesRes.status})`);
+      }
+      if (failures.length > 0) {
+        setError(`Failed to load Elite Fractal ${failures.join(', ')}. Your saved data is safe in the database — please retry.`);
+      } else {
+        setError(null);
       }
       lastArchiveFetchAtRef.current = Date.now();
-    } catch (err) {
+    } catch (err: any) {
+      const isTimeout = err?.name === 'AbortError';
+      setError(
+        isTimeout
+          ? 'Elite Fractal API timed out (server is unresponsive). Your saved data is safe in the database — please retry once the backend restarts.'
+          : 'Unable to reach the backend server. Your saved data is safe in the database — please retry.'
+      );
       console.warn('ExclusiveSignals: archive fetch error', err);
+    } finally {
+      setArchiveLoading(false);
     }
   }, [analyticsScope, marketFilter]);
 
@@ -155,10 +187,10 @@ export function useExclusiveSignals() {
       };
 
       const [signalsRes, telemetryRes, continuousScanRes, propGuardsRes] = await Promise.all([
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/state-machine`, { headers }),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/continuous-scan`, { headers }).catch(() => null),
-        fetch(`${API_BASE}/api/super-admin/exclusive-signals/prop-guards`, { headers }).catch(() => null)
+        fetchWithTimeout(`${API_BASE}/api/super-admin/exclusive-signals`, { headers }),
+        fetchWithTimeout(`${API_BASE}/api/super-admin/exclusive-signals/state-machine`, { headers }),
+        fetchWithTimeout(`${API_BASE}/api/super-admin/exclusive-signals/continuous-scan`, { headers }).catch(() => null),
+        fetchWithTimeout(`${API_BASE}/api/super-admin/exclusive-signals/prop-guards`, { headers }).catch(() => null)
       ]);
 
       if (continuousScanRes && continuousScanRes.ok) {
@@ -184,6 +216,8 @@ export function useExclusiveSignals() {
         if (syncArchiveOnChange && changed) {
           void fetchArchive();
         }
+      } else {
+        setError(`Failed to load live Elite Fractal signals (HTTP ${signalsRes.status}). Please retry.`);
       }
       if (telemetryRes.ok) {
         const data = await telemetryRes.json();
@@ -191,7 +225,13 @@ export function useExclusiveSignals() {
         if (data.byPhase) setPhaseCount(data.byPhase);
       }
       setLastUpdated(new Date().toISOString());
-    } catch (err) {
+    } catch (err: any) {
+      const isTimeout = err?.name === 'AbortError';
+      setError(
+        isTimeout
+          ? 'Backend timed out while loading Elite Fractal data. Your saved data is safe — check Render backend status and retry.'
+          : 'Unable to reach the backend server. Your saved data is safe — please retry.'
+      );
       console.warn('ExclusiveSignals: live fetch error', err);
     } finally {
       setLoading(false);
@@ -199,6 +239,7 @@ export function useExclusiveSignals() {
   }, [fetchArchive]);
 
   const fetchAll = useCallback(async () => {
+    setError(null);
     await Promise.all([fetchLive(false), fetchArchive()]);
   }, [fetchLive, fetchArchive]);
 
@@ -207,15 +248,15 @@ export function useExclusiveSignals() {
     const liveInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void fetchLive(true);
-    }, 10_000);
+    }, 15_000);
     const archiveInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void fetchArchive();
-    }, 60_000);
+    }, 180_000);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         void fetchLive(true);
-        if (Date.now() - lastArchiveFetchAtRef.current >= 60_000) {
+        if (Date.now() - lastArchiveFetchAtRef.current >= 180_000) {
           void fetchArchive();
         }
       }
@@ -349,6 +390,8 @@ export function useExclusiveSignals() {
     marketFilter,
     setMarketFilter,
     loading,
+    archiveLoading,
+    error,
     scanning,
     lastUpdated,
     refetch: fetchAll,

@@ -1,4 +1,5 @@
 import { isPg, queryDb } from '../db/database';
+import { dbCache } from '../db/cache';
 import * as queries from '../db/queries';
 import { publishEvents } from '../publish-gate/publish-gate';
 import { computeBlendedRealizedR } from '../analytics/r-accounting';
@@ -327,6 +328,12 @@ export async function ensureMtfTrackerTable(): Promise<void> {
     SET entry_triggered_at = filled_at
     WHERE entry_triggered_at IS NULL AND filled_at IS NOT NULL
   `);
+
+  try {
+    await queryDb(`CREATE INDEX IF NOT EXISTS idx_mtf_style_setups_state_created_desc ON mtf_style_setups(signal_state, created_at DESC)`);
+  } catch {
+    // Index may already exist
+  }
 
   tableEnsured = true;
 }
@@ -971,7 +978,12 @@ export function evaluateMtfRowLifecycle(
   };
 }
 
-async function persistEvaluatedRow(rowId: string, evalRes: LifecycleEvaluationResult, nowIso: string): Promise<void> {
+async function persistEvaluatedRow(
+  rowId: string,
+  evalRes: LifecycleEvaluationResult,
+  nowIso: string,
+  skipCacheInvalidation = false
+): Promise<void> {
   await queryDb(
     `UPDATE mtf_style_setups
      SET signal_state = ?, stop = ?, initial_stop = ?, is_breakeven = ?, realized_r = ?,
@@ -997,7 +1009,8 @@ async function persistEvaluatedRow(rowId: string, evalRes: LifecycleEvaluationRe
       evalRes.metadata,
       nowIso,
       rowId
-    ]
+    ],
+    skipCacheInvalidation ? { skipCacheInvalidation: true } : undefined
   );
 
   if (
@@ -1123,7 +1136,12 @@ async function evaluateAndPersistOpenRows(rows: TrackedMtfSetupRow[], nowIso: st
       beThresholdR: 1.0
     });
     if (evalRes.changed) {
-      await persistEvaluatedRow(row.id, evalRes, nowIso);
+      const onlyPriceOrMetaChanged =
+        row.signal_state === evalRes.signal_state &&
+        row.is_breakeven === evalRes.is_breakeven &&
+        row.outcome_type === evalRes.outcome_type &&
+        row.realized_r === evalRes.realized_r;
+      await persistEvaluatedRow(row.id, evalRes, nowIso, onlyPriceOrMetaChanged);
       if (!row.is_breakeven && evalRes.is_breakeven) {
         publishEvents.emit('mtf_setup_breakeven', {
           setupId: row.id,
@@ -1859,111 +1877,118 @@ export function getMtfRowBlendedR(r: TrackedMtfSetupRow): number {
  */
 export async function getMtfCalendarOutcomes(): Promise<any[]> {
   await ensureMtfTrackerTable();
-  const rawRows = await queryDb<TrackedMtfSetupRow>(
-    `SELECT * FROM mtf_style_setups
-     WHERE signal_state IN ('resolved', 'runner', 'tp1_hit', 'tp2_hit', 'stopped', 'expired')
-     ORDER BY COALESCE(resolved_at, updated_at, created_at) DESC`
-  );
+  return dbCache.cached('analytics', 'mtf_calendar_outcomes', 60_000, async () => {
+    const rawRows = await queryDb<TrackedMtfSetupRow>(
+      `SELECT id, trading_style, swing_mode, strategy_id, context_tf, entry_tf, instrument, market, bias,
+              entry_zone_low, entry_zone_high, entry_zone_mid, stop, initial_stop, tp1, tp2,
+              r_multiple_1, r_multiple_2, conviction_score, killzone_origin, signal_state, realized_r,
+              entry_price_recorded, entry_triggered_at, execution_price, outcome_type,
+              invalidation_reason, invalidation_detail, metadata, filled_at, resolved_at, created_at, updated_at
+       FROM mtf_style_setups
+       WHERE signal_state IN ('resolved', 'runner', 'tp1_hit', 'tp2_hit', 'stopped', 'expired')
+       ORDER BY COALESCE(resolved_at, updated_at, created_at) DESC`
+    );
 
-  const rows = rawRows.filter((r) => {
-    const candidate = {
-      trading_style: r.trading_style,
-      strategy_id: r.strategy_id,
-      metadata: r.metadata,
-      market: r.market,
-      instrument: r.instrument,
-      time_signaled: r.created_at,
-      time_entered: r.entry_triggered_at || r.filled_at,
-      time_exited: r.resolved_at || r.updated_at || r.filled_at || r.created_at
-    };
-    return !isWeekendTrade(candidate) && !isPreCutoffMtfTrade(candidate);
-  });
+    const rows = rawRows.filter((r) => {
+      const candidate = {
+        trading_style: r.trading_style,
+        strategy_id: r.strategy_id,
+        metadata: r.metadata,
+        market: r.market,
+        instrument: r.instrument,
+        time_signaled: r.created_at,
+        time_entered: r.entry_triggered_at || r.filled_at,
+        time_exited: r.resolved_at || r.updated_at || r.filled_at || r.created_at
+      };
+      return !isWeekendTrade(candidate) && !isPreCutoffMtfTrade(candidate);
+    });
 
-  return rows.map((r) => {
-    const mappedOutcomeType =
-      r.outcome_type ||
-      (r.signal_state === 'tp2_hit'
-        ? 'tp2_hit'
-        : r.signal_state === 'tp1_hit' || r.signal_state === 'runner'
-          ? 'tp1_hit'
-          : r.signal_state === 'stopped'
-            ? 'sl_hit'
-            : r.signal_state === 'expired'
-              ? 'be_hit'
-              : 'resolved');
+    return rows.map((r) => {
+      const mappedOutcomeType =
+        r.outcome_type ||
+        (r.signal_state === 'tp2_hit'
+          ? 'tp2_hit'
+          : r.signal_state === 'tp1_hit' || r.signal_state === 'runner'
+            ? 'tp1_hit'
+            : r.signal_state === 'stopped'
+              ? 'sl_hit'
+              : r.signal_state === 'expired'
+                ? 'be_hit'
+                : 'resolved');
 
-    const realizedR = getMtfRowBlendedR(r);
-    const entryPx = r.entry_price_recorded || r.entry_zone_mid;
-    const origStop = r.initial_stop || r.stop;
-    const exitPx =
-      r.execution_price ||
-      (mappedOutcomeType === 'tp2_hit'
-        ? r.tp2
-        : mappedOutcomeType === 'tp1_hit'
-          ? r.tp1
-          : mappedOutcomeType === 'sl_hit'
-            ? origStop
-            : entryPx);
+      const realizedR = getMtfRowBlendedR(r);
+      const entryPx = r.entry_price_recorded || r.entry_zone_mid;
+      const origStop = r.initial_stop || r.stop;
+      const exitPx =
+        r.execution_price ||
+        (mappedOutcomeType === 'tp2_hit'
+          ? r.tp2
+          : mappedOutcomeType === 'tp1_hit'
+            ? r.tp1
+            : mappedOutcomeType === 'sl_hit'
+              ? origStop
+              : entryPx);
 
-    const timeSignaled = r.created_at;
-    const timeEntered = r.entry_triggered_at || r.filled_at || r.created_at;
-    const timeExited = r.resolved_at || r.updated_at || r.filled_at || r.created_at;
+      const timeSignaled = r.created_at;
+      const timeEntered = r.entry_triggered_at || r.filled_at || r.created_at;
+      const timeExited = r.resolved_at || r.updated_at || r.filled_at || r.created_at;
 
-    let timeToFillMin: number | undefined;
-    if (timeSignaled && timeEntered) {
-      const diff = (new Date(timeEntered).getTime() - new Date(timeSignaled).getTime()) / 60000;
-      if (Number.isFinite(diff) && diff >= 0) timeToFillMin = Number(diff.toFixed(1));
-    }
+      let timeToFillMin: number | undefined;
+      if (timeSignaled && timeEntered) {
+        const diff = (new Date(timeEntered).getTime() - new Date(timeSignaled).getTime()) / 60000;
+        if (Number.isFinite(diff) && diff >= 0) timeToFillMin = Number(diff.toFixed(1));
+      }
 
-    let holdMin: number | undefined;
-    if (timeEntered && timeExited) {
-      const diff = (new Date(timeExited).getTime() - new Date(timeEntered).getTime()) / 60000;
-      if (Number.isFinite(diff) && diff >= 0) holdMin = Number(diff.toFixed(1));
-    }
+      let holdMin: number | undefined;
+      if (timeEntered && timeExited) {
+        const diff = (new Date(timeExited).getTime() - new Date(timeEntered).getTime()) / 60000;
+        if (Number.isFinite(diff) && diff >= 0) holdMin = Number(diff.toFixed(1));
+      }
 
-    return {
-      id: `mtf_out_${r.id}`,
-      setup_id: r.id,
-      trading_style: r.trading_style, // 'SCALP' | 'SWING'
-      swing_mode: r.swing_mode || undefined,
-      context_tf: r.context_tf,
-      entry_tf: r.entry_tf,
-      instrument: r.instrument,
-      market: r.market || (r.instrument.includes('/') ? 'forex' : 'futures'),
-      setup_market: r.market || (r.instrument.includes('/') ? 'forex' : 'futures'),
-      bias: r.bias,
-      strategy_id: r.strategy_id || (r.trading_style === 'SCALP' ? 'manna_scalper' : 'manna_swing'),
-      conviction_score: r.conviction_score,
-      outcome_type: mappedOutcomeType,
-      realized_r: realizedR,
-      realized_pl: realizedR,
-      entry_price: entryPx,
-      entry_price_recorded: r.entry_price_recorded || entryPx,
-      entry_zone_low: r.entry_zone_low,
-      entry_zone_high: r.entry_zone_high,
-      entry_zone_mid: r.entry_zone_mid,
-      initial_stop: origStop,
-      stop: r.stop,
-      tp1: r.tp1,
-      tp2: r.tp2,
-      r_multiple_1: r.r_multiple_1 || 2.0,
-      r_multiple_2: r.r_multiple_2 || 3.0,
-      execution_price: exitPx,
-      execution_time: timeExited,
-      time_signaled: timeSignaled,
-      time_entered: timeEntered,
-      time_exited: timeExited,
-      time_to_fill_min: timeToFillMin,
-      holding_duration_min: holdMin,
-      duration_min: holdMin,
-      killzone_origin: r.killzone_origin || 'ny_am',
-      created_at: timeExited,
-      invalidation_reason: r.invalidation_reason || mappedOutcomeType,
-      invalidation_detail: r.invalidation_detail || undefined,
-      trade_id: r.id,
-      metadata: r.metadata
-    };
-  });
+      return {
+        id: `mtf_out_${r.id}`,
+        setup_id: r.id,
+        trading_style: r.trading_style, // 'SCALP' | 'SWING'
+        swing_mode: r.swing_mode || undefined,
+        context_tf: r.context_tf,
+        entry_tf: r.entry_tf,
+        instrument: r.instrument,
+        market: r.market || (r.instrument.includes('/') ? 'forex' : 'futures'),
+        setup_market: r.market || (r.instrument.includes('/') ? 'forex' : 'futures'),
+        bias: r.bias,
+        strategy_id: r.strategy_id || (r.trading_style === 'SCALP' ? 'manna_scalper' : 'manna_swing'),
+        conviction_score: r.conviction_score,
+        outcome_type: mappedOutcomeType,
+        realized_r: realizedR,
+        realized_pl: realizedR,
+        entry_price: entryPx,
+        entry_price_recorded: r.entry_price_recorded || entryPx,
+        entry_zone_low: r.entry_zone_low,
+        entry_zone_high: r.entry_zone_high,
+        entry_zone_mid: r.entry_zone_mid,
+        initial_stop: origStop,
+        stop: r.stop,
+        tp1: r.tp1,
+        tp2: r.tp2,
+        r_multiple_1: r.r_multiple_1 || 2.0,
+        r_multiple_2: r.r_multiple_2 || 3.0,
+        execution_price: exitPx,
+        execution_time: timeExited,
+        time_signaled: timeSignaled,
+        time_entered: timeEntered,
+        time_exited: timeExited,
+        time_to_fill_min: timeToFillMin,
+        holding_duration_min: holdMin,
+        duration_min: holdMin,
+        killzone_origin: r.killzone_origin || 'ny_am',
+        created_at: timeExited,
+        invalidation_reason: r.invalidation_reason || mappedOutcomeType,
+        invalidation_detail: r.invalidation_detail || undefined,
+        trade_id: r.id,
+        metadata: r.metadata
+      };
+    });
+  }, { clone: false });
 }
 
 export async function getTradingStyleComparisonReport(): Promise<{

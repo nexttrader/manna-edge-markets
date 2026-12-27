@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import type { EdgeSetup } from '../types';
 import { API_BASE } from '../config';
 import { SetupChartModal } from './SetupChartModal';
@@ -292,6 +292,15 @@ export function ExpandableCalendar({
   assetPerfOutcomes,
 }: ExpandableCalendarProps) {
   const isCompactViewer = viewerMode === 'compact';
+  const hideCounterBias = strategyFilter === 'manna_snd' || isCompactViewer;
+  const visibleDegreeOptions = useMemo(
+    () =>
+      hideCounterBias
+        ? CONFLUENCE_DEGREE_OPTIONS.filter((opt) => opt.id !== 'COUNTER_MACRO_BIAS')
+        : CONFLUENCE_DEGREE_OPTIONS,
+    [hideCounterBias]
+  );
+  const confluenceFetchedRef = useRef(false);
   const [isExpanded, setIsExpanded] = useState<boolean>(defaultExpanded);
   const [internalMarketFilter, setInternalMarketFilter] = useState<'all' | 'forex' | 'futures'>(propsMarketFilter || 'all');
   const [styleFilter, setStyleFilter] = useState<TradingStyleFilter>('all');
@@ -327,6 +336,22 @@ export function ExpandableCalendar({
   const [liveMacroEvents, setLiveMacroEvents] = useState<LiveFeedEventLike[]>([]);
 
   useEffect(() => {
+    if (strategyFilter === 'elite_fractal') {
+      setConfluenceLoaded(true);
+      return;
+    }
+    const allRows = [...outcomes, ...mtfOutcomes];
+    if (allRows.length === 0) {
+      return;
+    }
+    const missingAnyConfluence = allRows.some((o) => !o.confluence_category);
+    if (!missingAnyConfluence) {
+      setConfluenceLoaded(true);
+      return;
+    }
+    if (confluenceFetchedRef.current) return;
+    confluenceFetchedRef.current = true;
+
     let cancelled = false;
     fetch(`${API_BASE}/api/edge-finder/confluence-analytics/report?period=all`, {
       headers: {
@@ -357,7 +382,7 @@ export function ExpandableCalendar({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [strategyFilter, outcomes, mtfOutcomes]);
 
   useEffect(() => {
     if (!isExpanded) return;
@@ -530,11 +555,12 @@ export function ExpandableCalendar({
   };
 
   const matchesActivePolicy = (o: Outcome): boolean => {
-    // Never default to showing COUNTER_MACRO_BIAS trades on compact client/admin calendars
+    // Never show COUNTER_MACRO_BIAS (counter-trend / counter-bias) trades on the Manna SnD or compact calendars
     // (Counter macro bias trades remain tracked in the database & Confluence Performance Lab)
+    if (hideCounterBias && getTradeConfluenceDegree(o) === 'COUNTER_MACRO_BIAS') {
+      return false;
+    }
     if (isCompactViewer) {
-      const deg = getTradeConfluenceDegree(o);
-      if (deg === 'COUNTER_MACRO_BIAS') return false;
       return true;
     }
     return matchesSelectedDegrees(o) && matchesNewScalpRules(o) && matchesBestCaseSmartFilter(o);
@@ -600,7 +626,11 @@ export function ExpandableCalendar({
     const includeMtf = enableStyleToggle && strategyFilter !== 'elite_fractal' && strategyFilter !== 'sentinel_v2';
     const rawMerged: Outcome[] = includeMtf ? [...taggedIntraday, ...mtfOutcomes] : taggedIntraday;
     const merged: Outcome[] = rawMerged.filter(
-      o => !isWeekendTrade(o) && !isPreCutoffMtfTrade(o) && !isHiddenCalendarMonthTrade(o)
+      o =>
+        !isWeekendTrade(o) &&
+        !isPreCutoffMtfTrade(o) &&
+        !isHiddenCalendarMonthTrade(o) &&
+        !(hideCounterBias && getTradeConfluenceDegree(o) === 'COUNTER_MACRO_BIAS')
     );
     const counts = { intraday: 0, scalp: 0, swing: 0, all: 0 };
 
@@ -613,7 +643,7 @@ export function ExpandableCalendar({
     });
 
     return { combinedOutcomes: merged, styleCounts: counts };
-  }, [outcomes, mtfOutcomes, enableStyleToggle, strategyFilter, selectedDegrees, applyNewScalpRules, bestCaseMode, isCompactViewer, confluenceLookup, confluenceLoaded, hasAnyConfluenceData, chronologicalUnderperfIds]);
+  }, [outcomes, mtfOutcomes, enableStyleToggle, strategyFilter, hideCounterBias, selectedDegrees, applyNewScalpRules, bestCaseMode, isCompactViewer, confluenceLookup, confluenceLoaded, hasAnyConfluenceData, chronologicalUnderperfIds]);
 
   const activeStyleFilter: TradingStyleFilter = enableStyleToggle ? styleFilter : 'intraday';
 
@@ -747,9 +777,9 @@ export function ExpandableCalendar({
   // Outcomes for Prop Firm Simulator: respect active strategy & trading style filters
   // while keeping BOTH Futures and Forex trades available inside the simulator.
   const propSimStrategyOutcomes = useMemo(() => {
-    if (propSimulatorOutcomes && propSimulatorOutcomes.length > 0) return propSimulatorOutcomes;
-    return combinedOutcomes.filter(o => matchesActiveStyleAndStrategy(o));
-  }, [propSimulatorOutcomes, combinedOutcomes, strategyFilter, activeStyleFilter]);
+    const base = propSimulatorOutcomes && propSimulatorOutcomes.length > 0 ? propSimulatorOutcomes : combinedOutcomes.filter(o => matchesActiveStyleAndStrategy(o));
+    return hideCounterBias ? base.filter(o => getTradeConfluenceDegree(o) !== 'COUNTER_MACRO_BIAS') : base;
+  }, [propSimulatorOutcomes, combinedOutcomes, strategyFilter, activeStyleFilter, hideCounterBias, confluenceLookup]);
 
   // Base outcomes for AssetPerformanceModal: preserves strategy, scalp v2 rules, and market filter
   // while keeping all trading styles and EdgeFinder confluence degrees available to filter inside the modal.
@@ -757,13 +787,14 @@ export function ExpandableCalendar({
   const assetPerfBaseOutcomes = useMemo(() => {
     const source = assetPerfOutcomes && assetPerfOutcomes.length > 0 ? assetPerfOutcomes : combinedOutcomes;
     return source.filter(o => {
+      if (hideCounterBias && getTradeConfluenceDegree(o) === 'COUNTER_MACRO_BIAS') return false;
       const style = getTradeStyleCategory(o);
       if (style === 'intraday' && !matchesStrategy(o.strategy_id)) return false;
       if (!matchesNewScalpRules(o)) return false;
       if (currentMarketFilter !== 'all' && getOutcomeMarket(o) !== currentMarketFilter) return false;
       return true;
     });
-  }, [assetPerfOutcomes, combinedOutcomes, strategyFilter, currentMarketFilter, applyNewScalpRules]);
+  }, [assetPerfOutcomes, combinedOutcomes, strategyFilter, currentMarketFilter, applyNewScalpRules, hideCounterBias, confluenceLookup]);
 
   const processedOutcomes = useMemo(() => {
     // Group by Trading Day
@@ -1128,7 +1159,7 @@ export function ExpandableCalendar({
         >
           All Levels
         </button>
-        {CONFLUENCE_DEGREE_OPTIONS.map((opt) => {
+        {visibleDegreeOptions.map((opt) => {
           const isPressed = selectedDegrees.includes(opt.id);
           const count = degreeCounts[opt.id] ?? 0;
           return (
@@ -1755,7 +1786,7 @@ export function ExpandableCalendar({
                     >
                       All Levels
                     </button>
-                    {CONFLUENCE_DEGREE_OPTIONS.map((opt) => {
+                    {visibleDegreeOptions.map((opt) => {
                       const isPressed = selectedDegrees.includes(opt.id);
                       const count = degreeCounts[opt.id] ?? 0;
                       return (

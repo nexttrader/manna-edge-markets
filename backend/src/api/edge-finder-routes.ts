@@ -325,7 +325,7 @@ router.get('/confluence-analytics/report', requireConfluenceAnalyticsAccess, asy
     const style = req.query.style ? String(req.query.style) : 'all';
     const market = req.query.market ? String(req.query.market) : 'all';
     const strategyId = req.query.strategy_id ? String(req.query.strategy_id) : 'all';
-    const autoBackfill = req.query.auto_backfill !== '0' && req.query.auto_backfill !== 'false';
+    const autoBackfill = req.query.auto_backfill === '1' || req.query.auto_backfill === 'true';
 
     const report = await getConfluencePerformanceReport({
       period,

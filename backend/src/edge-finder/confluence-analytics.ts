@@ -1,5 +1,6 @@
 import { computeBlendedRealizedR } from '../analytics/r-accounting';
 import { queryDb } from '../db/database';
+import { dbCache } from '../db/cache';
 import {
   AssetEdgeScorecard,
   buildEdgeFinderSnapshot,
@@ -744,18 +745,41 @@ function resolveDateBounds(periodInput?: string, monthInput?: string): { periodL
 }
 
 async function loadUnifiedSignals(fromIso: string | null, untilIso: string | null): Promise<RawUnifiedSignal[]> {
-  const [futuresRows, forexRows, outcomeRows] = await Promise.all([
-    queryDb<any>(`SELECT * FROM edge_setups ORDER BY created_at DESC`).catch(() => []),
-    queryDb<any>(`SELECT * FROM forex_edge_setups ORDER BY created_at DESC`).catch(() => []),
-    queryDb<any>(`SELECT * FROM outcomes ORDER BY created_at ASC`).catch(() => [])
-  ]);
-
-  let mtfRows: any[] = [];
-  try {
-    mtfRows = await queryDb<any>(`SELECT * FROM mtf_style_setups ORDER BY created_at DESC`);
-  } catch {
-    mtfRows = [];
+  const dateClauses: string[] = [];
+  const dateParams: string[] = [];
+  if (fromIso) {
+    dateClauses.push(`created_at >= ?`);
+    dateParams.push(fromIso);
   }
+  if (untilIso) {
+    dateClauses.push(`created_at <= ?`);
+    dateParams.push(untilIso);
+  }
+  const whereSql = dateClauses.length > 0 ? ` WHERE ${dateClauses.join(' AND ')}` : '';
+
+  const [futuresRows, forexRows, outcomeRows, mtfRows] = await Promise.all([
+    queryDb<any>(
+      `SELECT id, instrument, market, strategy_id, bias, killzone_origin, conviction_score, signal_state,
+              r_multiple_1, r_multiple_2, invalidation_reason, created_at, entry_triggered_at, resolved_at
+       FROM edge_setups${whereSql} ORDER BY created_at DESC`,
+      dateParams
+    ).catch(() => []),
+    queryDb<any>(
+      `SELECT id, instrument, market, strategy_id, bias, killzone_origin, conviction_score, signal_state,
+              r_multiple_1, r_multiple_2, invalidation_reason, created_at, entry_triggered_at, resolved_at
+       FROM forex_edge_setups${whereSql} ORDER BY created_at DESC`,
+      dateParams
+    ).catch(() => []),
+    queryDb<any>(
+      `SELECT setup_id, outcome_type, was_runner, realized_pl, created_at FROM outcomes ORDER BY created_at ASC`
+    ).catch(() => []),
+    queryDb<any>(
+      `SELECT id, trading_style, strategy_id, instrument, market, bias, killzone_origin, conviction_score, signal_state,
+              r_multiple_1, r_multiple_2, invalidation_reason, outcome_type, realized_r, created_at, entry_triggered_at, resolved_at
+       FROM mtf_style_setups${whereSql} ORDER BY created_at DESC`,
+      dateParams
+    ).catch(() => [])
+  ]);
 
   const outcomeBySetupId = new Map<string, any>();
   for (const o of outcomeRows) {
@@ -812,7 +836,7 @@ async function loadUnifiedSignals(fromIso: string | null, untilIso: string | nul
       rMultiple1: Number(row.r_multiple_1 || 2.0),
       rMultiple2: Number(row.r_multiple_2 || 3.0),
       invalidationReason: row.invalidation_reason || null,
-      metadataStr: row.metadata || null,
+      metadataStr: null,
       createdAt,
       entryTriggeredAt: row.entry_triggered_at || null,
       resolvedAt: row.resolved_at || outcome?.created_at || null,
@@ -862,7 +886,7 @@ async function loadUnifiedSignals(fromIso: string | null, untilIso: string | nul
       rMultiple1: Number(r.r_multiple_1 || 2.0),
       rMultiple2: Number(r.r_multiple_2 || 3.0),
       invalidationReason: r.invalidation_reason || null,
-      metadataStr: r.metadata || null,
+      metadataStr: null,
       createdAt,
       entryTriggeredAt: r.entry_triggered_at || null,
       resolvedAt: r.resolved_at || null,
@@ -875,19 +899,23 @@ async function loadUnifiedSignals(fromIso: string | null, untilIso: string | nul
   return Array.from(deduped.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-export async function backfillHistoricalSignalConfluence(options?: {
-  period?: string;
-  month?: string;
-  forceRecompute?: boolean;
-}): Promise<{ processed: number; reconstructed: number; skippedExisting: number }> {
+export async function backfillHistoricalSignalConfluence(
+  options?: {
+    period?: string;
+    month?: string;
+    forceRecompute?: boolean;
+  },
+  preloadedSignals?: RawUnifiedSignal[],
+  preloadedExistingLogs?: Array<{ setup_id: string; provenance: string }>
+): Promise<{ processed: number; reconstructed: number; skippedExisting: number }> {
   await ensureSignalConfluenceTable();
   const bounds = resolveDateBounds(options?.period || 'november_2026', options?.month);
-  const signals = await loadUnifiedSignals(bounds.fromIso, bounds.untilIso);
+  const signals = preloadedSignals ?? await loadUnifiedSignals(bounds.fromIso, bounds.untilIso);
   if (signals.length === 0) {
     return { processed: 0, reconstructed: 0, skippedExisting: 0 };
   }
 
-  const existingLogs = await queryDb<{ setup_id: string; provenance: string }>(
+  const existingLogs = preloadedExistingLogs ?? await queryDb<{ setup_id: string; provenance: string }>(
     `SELECT setup_id, provenance FROM signal_confluence_logs`
   );
   const existingMap = new Map(existingLogs.map((r) => [r.setup_id, r.provenance]));
@@ -1289,23 +1317,41 @@ export async function getConfluencePerformanceReport(
 ): Promise<ConfluencePerformanceReport> {
   await ensureSignalConfluenceTable();
   const bounds = resolveDateBounds(filters.period || 'november_2026', filters.month);
-
-  if (filters.autoBackfill !== false) {
-    await backfillHistoricalSignalConfluence({
-      period: bounds.periodLabel,
-      month: filters.month,
-      forceRecompute: false
-    }).catch(() => null);
-  }
-
   const styleFilter = (filters.style || 'all').toUpperCase();
   const marketFilter = (filters.market || 'all').toLowerCase();
   const strategyFilter = (filters.strategyId || 'all').toLowerCase();
+  const shouldBackfill = filters.autoBackfill === true;
 
-  const [rawSignals, logRows] = await Promise.all([
+  const computeReport = async (): Promise<ConfluencePerformanceReport> => {
+  let [rawSignals, logRows] = await Promise.all([
     loadUnifiedSignals(bounds.fromIso, bounds.untilIso),
-    queryDb<any>(`SELECT * FROM signal_confluence_logs`)
+    queryDb<any>(
+      `SELECT setup_id, resolved_instrument, category_key, badge_text, confluence_state,
+              scalp_score, intraday_score, swing_score, total_score, bias_label,
+              matching_horizons, opposing_horizons, summary_text, provenance
+       FROM signal_confluence_logs`
+    )
   ]);
+
+  if (shouldBackfill) {
+    const backfillRes = await backfillHistoricalSignalConfluence(
+      {
+        period: bounds.periodLabel,
+        month: filters.month,
+        forceRecompute: false
+      },
+      rawSignals,
+      logRows
+    ).catch(() => null);
+    if (backfillRes && backfillRes.reconstructed > 0) {
+      logRows = await queryDb<any>(
+        `SELECT setup_id, resolved_instrument, category_key, badge_text, confluence_state,
+                scalp_score, intraday_score, swing_score, total_score, bias_label,
+                matching_horizons, opposing_horizons, summary_text, provenance
+         FROM signal_confluence_logs`
+      );
+    }
+  }
 
   const logBySetupId = new Map<string, any>(logRows.map((l: any) => [String(l.setup_id), l]));
 
@@ -1550,4 +1596,12 @@ export async function getConfluencePerformanceReport(
     styleBreakdown,
     signals: signalsDesc
   };
+  };
+
+  if (shouldBackfill) {
+    return computeReport();
+  }
+
+  const cacheKey = `confluence_report:${bounds.periodLabel}:${bounds.fromIso || ''}:${bounds.untilIso || ''}:${styleFilter}:${marketFilter}:${strategyFilter}`;
+  return dbCache.cached('analytics', cacheKey, 120_000, computeReport, { clone: false });
 }

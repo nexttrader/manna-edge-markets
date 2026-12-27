@@ -1017,7 +1017,7 @@ router.post('/retroactive-restore', async (_req: Request, res: Response) => {
 router.get('/analytics', async (req: Request, res: Response) => {
   try {
     if (isTradingSessionActive('both')) {
-      await outcomeDetector.evaluateAllSetups(false);
+      outcomeDetector.triggerBackgroundEvaluation();
     }
     const now = new Date();
     const selectedStrategy = req.query.strategy_id as string | undefined;
@@ -1026,7 +1026,7 @@ router.get('/analytics', async (req: Request, res: Response) => {
     const assetVisibility = (req.query.asset_visibility || req.query.asset_scope || 'all').toString();
     const cacheKey = `admin_analytics:${role}:${email.toLowerCase()}:${selectedStrategy || 'all'}:${assetVisibility}`;
 
-    const cachedBody = await dbCache.cached('analytics', cacheKey, 30_000, async () => {
+    const cachedBody = await dbCache.cached('analytics', cacheKey, 60_000, async () => {
     const hiddenStrategyIds = await queries.getHiddenStrategyIdsForRole(role, email);
     const disabledAssets = await queries.getDisabledDisplayAssets();
 
@@ -1066,10 +1066,15 @@ router.get('/analytics', async (req: Request, res: Response) => {
       ORDER BY COALESCE(e.resolved_at, f.resolved_at, o.execution_time, o.created_at) DESC
     `;
     
-    // We will do filtering in-memory to ensure hiddenStrategyIds and asset visibility are properly applied
-    let allFutures = await queryDb(futuresQuery);
-    let allForex = await queryDb(forexQuery);
-    let allOutcomes = (await queryDb(outcomesQuery)).filter((o: any) => !isWeekendTrade(o));
+    // Fetch all independent analytics datasets in parallel (single round-trip wave)
+    let [allFutures, allForex, rawOutcomes, futuresActiveSetups, forexActiveSetups] = await Promise.all([
+      queryDb(futuresQuery),
+      queryDb(forexQuery),
+      queryDb(outcomesQuery),
+      queries.getActiveSetups('futures'),
+      queries.getActiveSetups('forex')
+    ]);
+    let allOutcomes = rawOutcomes.filter((o: any) => !isWeekendTrade(o));
 
     if (role !== 'super_admin') {
       allFutures = allFutures.filter((s: any) => isStrategyVisible(s.strategy_id, hiddenStrategyIds) && !disabledAssets.includes(s.instrument));
@@ -1101,9 +1106,6 @@ router.get('/analytics', async (req: Request, res: Response) => {
     const futuresTotal = allFutures.length;
     const forexTotal = allForex.length;
     
-    let futuresActiveSetups = await queries.getActiveSetups('futures');
-    let forexActiveSetups = await queries.getActiveSetups('forex');
-
     const resolvedSetupIds = new Set(allOutcomes.map((o: any) => String(o.setup_id)));
     if (role !== 'super_admin') {
       futuresActiveSetups = futuresActiveSetups.filter(s => isStrategyVisible(s.strategy_id, hiddenStrategyIds) && !resolvedSetupIds.has(String(s.id)) && !disabledAssets.includes(s.instrument));
@@ -1434,21 +1436,25 @@ router.get('/analytics', async (req: Request, res: Response) => {
     const avgTimeToFill = fillTimeCount > 0 ? Number((totalFillTimeMs / (fillTimeCount * 60000)).toFixed(1)) : 0;
     const avgHoldingDuration = holdingTimeCount > 0 ? Number((totalHoldingTimeMs / (holdingTimeCount * 60000)).toFixed(1)) : 0;
 
-    const mtfOutcomesRaw = await getMtfCalendarOutcomes().catch(() => []);
-
-    const confluenceBySetupId = new Map<string, { category_key: string; badge_text: string; confluence_state: string }>();
-    try {
-      const confRows = await queryDb<{ setup_id: string; category_key: string; badge_text: string; confluence_state: string }>(
-        `SELECT setup_id, category_key, badge_text, confluence_state FROM signal_confluence_logs`
-      );
-      for (const r of confRows) {
-        if (r.setup_id) {
-          confluenceBySetupId.set(String(r.setup_id), r);
+    const [mtfOutcomesRaw, confluenceBySetupId] = await Promise.all([
+      getMtfCalendarOutcomes().catch(() => []),
+      dbCache.cached('analytics', 'confluence_lookup_map', 60_000, async () => {
+        const map = new Map<string, { category_key: string; badge_text: string; confluence_state: string }>();
+        try {
+          const confRows = await queryDb<{ setup_id: string; category_key: string; badge_text: string; confluence_state: string }>(
+            `SELECT setup_id, category_key, badge_text, confluence_state FROM signal_confluence_logs`
+          );
+          for (const r of confRows) {
+            if (r.setup_id) {
+              map.set(String(r.setup_id), r);
+            }
+          }
+        } catch {
+          // Table may not exist yet before first confluence report run
         }
-      }
-    } catch {
-      // Table may not exist yet before first confluence report run
-    }
+        return map;
+      }, { clone: false })
+    ]);
 
     const attachConfluence = (item: any) => {
       const rawId = String(item.setup_id || item.trade_id || item.id || '').replace(/^mtf_out_/, '');
@@ -2722,7 +2728,7 @@ router.get('/analytics/strategies', async (req: Request, res: Response) => {
     const email = (req.query.email as string) || (req.query.userEmail as string) || '';
     const cacheKey = `admin_strategies:${role}:${email.toLowerCase()}`;
 
-    const payload = await dbCache.cached('analytics', cacheKey, 30_000, async () => {
+    const payload = await dbCache.cached('analytics', cacheKey, 60_000, async () => {
     const hiddenIds = await queries.getHiddenStrategyIdsForRole(role, email);
 
     const [futuresSetups, forexSetups, allOutcomes] = await Promise.all([

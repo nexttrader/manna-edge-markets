@@ -152,16 +152,24 @@ export const Dashboard: React.FC = () => {
   useEffect(() => {
     if (!clientCalendarVisible) return;
     let cancelled = false;
-    Promise.all([
-      fetch(`${API_BASE}/api/admin/analytics?strategy_id=manna_snd`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      fetch(`${API_BASE}/api/mtf-signals/outcomes`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    ]).then(([an, mtf]) => {
-      if (cancelled) return;
-      setClientCalendarData({
-        outcomes: Array.isArray(an?.recentOutcomes) ? an.recentOutcomes : [],
-        mtfOutcomes: Array.isArray(mtf?.outcomes) ? mtf.outcomes : []
+    fetch(`${API_BASE}/api/admin/analytics?strategy_id=manna_snd`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .then(async (an) => {
+        if (cancelled) return;
+        let mtfOutcomes = Array.isArray(an?.mtfOutcomes) ? an.mtfOutcomes : null;
+        if (mtfOutcomes === null) {
+          const mtf = await fetch(`${API_BASE}/api/mtf-signals/outcomes`)
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+          mtfOutcomes = Array.isArray(mtf?.outcomes) ? mtf.outcomes : [];
+        }
+        if (cancelled) return;
+        setClientCalendarData({
+          outcomes: Array.isArray(an?.recentOutcomes) ? an.recentOutcomes : [],
+          mtfOutcomes
+        });
       });
-    });
     return () => {
       cancelled = true;
     };

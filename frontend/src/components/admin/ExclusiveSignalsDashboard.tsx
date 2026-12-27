@@ -641,8 +641,11 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
     marketFilter,
     setMarketFilter,
     loading,
+    archiveLoading,
+    error,
     scanning,
     lastUpdated,
+    refetch,
     triggerScan,
     dismissSignal,
     resetAnalytics,
@@ -879,6 +882,35 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
           </div>
         </div>
       </header>
+
+      {/* ERROR BANNER — never let a backend outage silently look like missing data */}
+      {error && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            border: '1px solid rgba(239, 68, 68, 0.45)',
+            background: 'rgba(127, 29, 29, 0.28)',
+            color: '#fecaca',
+            fontSize: '0.84rem',
+          }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            className="console-btn console-btn-sm"
+            onClick={() => void refetch()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* SLEEK 1-ROW EXECUTIVE KPI RIBBON */}
       {analytics && (() => {
@@ -1251,24 +1283,30 @@ export const ExclusiveSignalsDashboard: React.FC<ExclusiveSignalsDashboardProps>
             </div>
           </div>
 
-          <ExpandableCalendar
-            outcomes={outcomes}
-            strategyFilter="elite_fractal"
-            marketFilter={marketFilter}
-            onMarketFilterChange={setMarketFilter}
-            enableStyleToggle={false}
-            defaultExitProfile="all_2r"
-            defaultSelectedDegrees={[]}
-            defaultApplyScalpRules={true}
-            defaultIncludeFees={true}
-            showDailyTradeCount={true}
-            consoleTheme={true}
-            defaultExpanded={true}
-            enablePropSimulator={true}
-            propSimulatorLabel="Elite Fractal"
-            propSimulatorOutcomes={allNonWeekendOutcomes}
-            assetPerfOutcomes={allNonWeekendOutcomes}
-          />
+          {archiveLoading && outcomes.length === 0 ? (
+            <div className="ef-empty-state">
+              <div className="ef-empty-title">Loading Elite Fractal calendar data...</div>
+            </div>
+          ) : (
+            <ExpandableCalendar
+              outcomes={outcomes}
+              strategyFilter="elite_fractal"
+              marketFilter={marketFilter}
+              onMarketFilterChange={setMarketFilter}
+              enableStyleToggle={false}
+              defaultExitProfile="all_2r"
+              defaultSelectedDegrees={[]}
+              defaultApplyScalpRules={true}
+              defaultIncludeFees={true}
+              showDailyTradeCount={true}
+              consoleTheme={true}
+              defaultExpanded={true}
+              enablePropSimulator={true}
+              propSimulatorLabel="Elite Fractal"
+              propSimulatorOutcomes={allNonWeekendOutcomes}
+              assetPerfOutcomes={allNonWeekendOutcomes}
+            />
+          )}
         </div>
       )}
 

@@ -16,7 +16,8 @@ export type CacheNamespace =
   | 'maintenance'
   | 'users'
   | 'user_mgmt'
-  | 'analytics';
+  | 'analytics'
+  | 'exclusive';
 
 interface CacheEntry<T> {
   value: T;
@@ -45,6 +46,8 @@ const TABLE_NAMESPACE_MAP: Array<{ pattern: RegExp; namespaces: CacheNamespace[]
   { pattern: /\bcustom_trial_templates\b/i, namespaces: ['user_mgmt'] },
   { pattern: /\bmtf_style_setups\b/i, namespaces: ['analytics'] },
   { pattern: /\bsignal_confluence_logs\b/i, namespaces: ['analytics'] },
+  { pattern: /\bsuperadmin_edge_setups\b/i, namespaces: ['exclusive'] },
+  { pattern: /\bsuperadmin_strategy_settings\b/i, namespaces: ['exclusive'] },
 ];
 
 const WRITE_SQL_PREFIX = /^\s*(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|TRUNCATE|CREATE)\b/i;

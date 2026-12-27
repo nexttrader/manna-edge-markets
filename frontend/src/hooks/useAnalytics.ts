@@ -95,38 +95,48 @@ export interface AnalyticsData {
   mtfOutcomes?: Array<any>;
 }
 
-export function useAnalytics(strategyId: string = 'all', pollIntervalMs: number = 30000) {
+export function useAnalytics(strategyId: string = 'all', pollIntervalMs: number = 60_000) {
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { user, effectiveRole } = useAuth();
 
   const fetchAnalytics = useCallback(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
     try {
       const role = effectiveRole || user?.role || 'admin';
       const email = encodeURIComponent(user?.email || '');
       const baseUrl = strategyId && strategyId !== 'all'
         ? `${API_BASE}/api/admin/analytics?strategy_id=${encodeURIComponent(strategyId)}&role=${role}&email=${email}`
         : `${API_BASE}/api/admin/analytics?role=${role}&email=${email}`;
-      const res = await fetch(baseUrl);
+
+      // Fetch analytics and strategy matrix in parallel instead of sequentially
+      const [res, stratRes] = await Promise.all([
+        fetch(baseUrl, { signal: controller.signal }),
+        fetch(`${API_BASE}/api/admin/analytics/strategies?role=${role}&email=${email}`, { signal: controller.signal }).catch(() => null)
+      ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
 
-      // Also fetch strategy matrix if not already included
-      try {
-        const stratRes = await fetch(`${API_BASE}/api/admin/analytics/strategies?role=${role}&email=${email}`);
-        if (stratRes.ok) {
+      if (stratRes && stratRes.ok) {
+        try {
           const stratData = await stratRes.json();
           data.collective = stratData.collective;
           data.strategies = stratData.strategies;
-        }
-      } catch {}
+        } catch {}
+      }
 
       setAnalytics(data);
       setError(null);
     } catch (err: any) {
-      setError(err.message || 'Failed to fetch analytics');
+      setError(
+        err?.name === 'AbortError'
+          ? 'Analytics request timed out. Please retry.'
+          : err.message || 'Failed to fetch analytics'
+      );
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }, [strategyId, user, effectiveRole]);

@@ -2480,41 +2480,51 @@ router.get('/exclusive-signals', verifySuperAdmin, async (req: Request, res: Res
 router.get('/exclusive-signals/history', verifySuperAdmin, async (req: Request, res: Response) => {
   try {
     const { start_date, end_date, since_reset } = req.query;
+    const cacheKey = `ef_history:${since_reset === 'true' ? 'reset' : 'all'}:${start_date || ''}:${end_date || ''}`;
 
-    let resetAt: string | null = null;
-    try {
-      const resetRows = await queryDb<any>(`SELECT value FROM superadmin_strategy_settings WHERE key = 'elite_fractal_reset_at'`);
-      if (resetRows.length > 0 && resetRows[0].value) resetAt = resetRows[0].value;
-    } catch {}
+    const payload = await dbCache.cached('exclusive', cacheKey, 60_000, async () => {
+      let resetAt: string | null = null;
+      try {
+        const resetRows = await queryDb<any>(`SELECT value FROM superadmin_strategy_settings WHERE key = 'elite_fractal_reset_at'`);
+        if (resetRows.length > 0 && resetRows[0].value) resetAt = resetRows[0].value;
+      } catch {}
 
-    let sql = `SELECT * FROM superadmin_edge_setups WHERE signal_state IN ('invalidated','resolved','superseded')`;
-    const params: any[] = [];
+      let sql = `SELECT id, instrument, market, bias, created_at, killzone_origin, entry_zone_low, entry_zone_high, entry_zone_mid,
+                        entry_price_recorded, initial_stop, stop, tp1, tp2, r_multiple_1, r_multiple_2, signal_state, superseded,
+                        invalidation_reason, invalidation_detail, entry_triggered_at, conviction_score, strategy_id, strategy_tier,
+                        resolved_at, is_breakeven, mae, mfe, duration_min, exit_price, realized_r, exit_reason,
+                        spread_at_entry, is_news_window, news_event_name, audit_status, audit_verified_at, metadata
+                 FROM superadmin_edge_setups WHERE signal_state IN ('invalidated','resolved','superseded')`;
+      const params: any[] = [];
 
-    if (since_reset === 'true' && resetAt) {
-      sql += ` AND created_at >= ?`;
-      params.push(resetAt);
-    }
-    if (start_date) {
-      sql += ` AND created_at >= ?`;
-      params.push(new Date(String(start_date)).toISOString());
-    }
-    if (end_date) {
-      const endIso = new Date(new Date(String(end_date)).getTime() + 86400000).toISOString();
-      sql += ` AND created_at <= ?`;
-      params.push(endIso);
-    }
+      if (since_reset === 'true' && resetAt) {
+        sql += ` AND created_at >= ?`;
+        params.push(resetAt);
+      }
+      if (start_date) {
+        sql += ` AND created_at >= ?`;
+        params.push(new Date(String(start_date)).toISOString());
+      }
+      if (end_date) {
+        const endIso = new Date(new Date(String(end_date)).getTime() + 86400000).toISOString();
+        sql += ` AND created_at <= ?`;
+        params.push(endIso);
+      }
 
-    sql += ` ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT 100`;
+      sql += ` ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT 100`;
 
-    const rawRows = await queryDb<any>(sql, params);
-    const rows = rawRows.filter((s: any) => !isWeekendTrade({
-      instrument: s.instrument,
-      market: s.market,
-      time_signaled: s.created_at,
-      time_entered: s.entry_triggered_at,
-      time_exited: s.resolved_at || s.created_at
-    }));
-    return res.json({ success: true, signals: rows, resetAt, count: rows.length });
+      const rawRows = await queryDb<any>(sql, params);
+      const rows = rawRows.filter((s: any) => !isWeekendTrade({
+        instrument: s.instrument,
+        market: s.market,
+        time_signaled: s.created_at,
+        time_entered: s.entry_triggered_at,
+        time_exited: s.resolved_at || s.created_at
+      }));
+      return { success: true, signals: rows, resetAt, count: rows.length };
+    }, { clone: false });
+
+    return res.json(payload);
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -2523,113 +2533,124 @@ router.get('/exclusive-signals/history', verifySuperAdmin, async (req: Request, 
 router.get('/exclusive-signals/outcomes', verifySuperAdmin, async (req: Request, res: Response) => {
   try {
     const { since_reset, market } = req.query;
-    let resetAt: string | null = null;
-    try {
-      const resetRows = await queryDb<any>(`SELECT value FROM superadmin_strategy_settings WHERE key = 'elite_fractal_reset_at'`);
-      if (resetRows.length > 0 && resetRows[0].value) resetAt = resetRows[0].value;
-    } catch {}
+    const cacheKey = `ef_outcomes:${since_reset === 'true' ? 'reset' : 'all'}:${market || 'all'}`;
 
-    let sql = `SELECT * FROM superadmin_edge_setups WHERE signal_state IN ('resolved','invalidated')`;
-    const params: any[] = [];
-    if (since_reset === 'true' && resetAt) {
-      sql += ` AND created_at >= ?`;
-      params.push(resetAt);
-    }
-    sql += ` ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT 2500`;
+    const payload = await dbCache.cached('exclusive', cacheKey, 60_000, async () => {
+      let resetAt: string | null = null;
+      try {
+        const resetRows = await queryDb<any>(`SELECT value FROM superadmin_strategy_settings WHERE key = 'elite_fractal_reset_at'`);
+        if (resetRows.length > 0 && resetRows[0].value) resetAt = resetRows[0].value;
+      } catch {}
 
-    const rawRows = await queryDb<any>(sql, params);
-    const rows = rawRows.filter((s: any) => {
-      if (isWeekendTrade({
-        instrument: s.instrument,
-        market: s.market,
-        time_signaled: s.created_at,
-        time_entered: s.entry_triggered_at,
-        time_exited: s.resolved_at || s.created_at
-      })) {
-        return false;
+      let sql = `SELECT id, instrument, market, bias, strategy_id, conviction_score, signal_state,
+                        entry_price_recorded, entry_zone_mid, initial_stop, stop, tp1, tp2, r_multiple_1, r_multiple_2,
+                        mae, mfe, exit_price, realized_r, exit_reason, invalidation_reason, duration_min,
+                        killzone_origin, created_at, entry_triggered_at, resolved_at,
+                        spread_at_entry, is_news_window, news_event_name, audit_status, audit_verified_at, metadata
+                 FROM superadmin_edge_setups WHERE signal_state IN ('resolved','invalidated')`;
+      const params: any[] = [];
+      if (since_reset === 'true' && resetAt) {
+        sql += ` AND created_at >= ?`;
+        params.push(resetAt);
       }
-      if (!market || market === 'all') return true;
-      const isFx = s.market === 'forex' || s.instrument?.includes('/');
-      return market === 'forex' ? isFx : !isFx;
-    });
+      sql += ` ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT 2500`;
 
-    const outcomes = rows.map((s: any) => {
-      let meta: any = {};
-      try { meta = JSON.parse(s.metadata || '{}'); } catch {}
-      const entryPrice = s.entry_price_recorded || s.entry_zone_mid;
-      const r1 = Number(s.r_multiple_1 || 2.0);
-      const r2 = 3.0;
-      const canonicalReason = String(s.invalidation_reason || s.exit_reason || meta.outcome_type || '').toLowerCase();
-      const isFlatten = canonicalReason === 'daily_flatten_405' || canonicalReason === 'eod_flatten' || meta.outcome_type === 'daily_flatten_405';
-      const isSlHit = !isFlatten && (canonicalReason === 'sl_hit' || canonicalReason.includes('sl') || canonicalReason.includes('stop'));
-      const isBeHit = !isFlatten && !isSlHit && (canonicalReason === 'be_hit' || canonicalReason.includes('be') || canonicalReason.includes('breakeven'));
-      const isTp2Hit = !isFlatten && !isSlHit && !isBeHit && (canonicalReason === 'tp2_hit' || meta.outcome_type === 'tp2_hit');
-      const isTp1Achieved = !isFlatten && !isSlHit && !isBeHit && !isTp2Hit && (canonicalReason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit');
+      const rawRows = await queryDb<any>(sql, params);
+      const rows = rawRows.filter((s: any) => {
+        if (isWeekendTrade({
+          instrument: s.instrument,
+          market: s.market,
+          time_signaled: s.created_at,
+          time_entered: s.entry_triggered_at,
+          time_exited: s.resolved_at || s.created_at
+        })) {
+          return false;
+        }
+        if (!market || market === 'all') return true;
+        const isFx = s.market === 'forex' || s.instrument?.includes('/');
+        return market === 'forex' ? isFx : !isFx;
+      });
 
-      let realizedR: number;
-      if (isFlatten && (s.realized_r !== null && s.realized_r !== undefined)) {
-        realizedR = Number(s.realized_r);
-      } else if (isTp2Hit) {
-        realizedR = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
-      } else if (isTp1Achieved) {
-        realizedR = Number((0.80 * r1).toFixed(2));
-      } else if (isBeHit) {
-        realizedR = 0.0;
-      } else if (isSlHit) {
-        realizedR = -1.0;
-      } else if (s.realized_r !== null && s.realized_r !== undefined) {
-        realizedR = Number(s.realized_r);
-      } else if (meta.realized_r !== undefined) {
-        realizedR = Number(meta.realized_r);
-      } else {
-        realizedR = -1.0;
-      }
+      const outcomes = rows.map((s: any) => {
+        let meta: any = {};
+        try { meta = JSON.parse(s.metadata || '{}'); } catch {}
+        const entryPrice = s.entry_price_recorded || s.entry_zone_mid;
+        const r1 = Number(s.r_multiple_1 || 2.0);
+        const r2 = 3.0;
+        const canonicalReason = String(s.invalidation_reason || s.exit_reason || meta.outcome_type || '').toLowerCase();
+        const isFlatten = canonicalReason === 'daily_flatten_405' || canonicalReason === 'eod_flatten' || meta.outcome_type === 'daily_flatten_405';
+        const isSlHit = !isFlatten && (canonicalReason === 'sl_hit' || canonicalReason.includes('sl') || canonicalReason.includes('stop'));
+        const isBeHit = !isFlatten && !isSlHit && (canonicalReason === 'be_hit' || canonicalReason.includes('be') || canonicalReason.includes('breakeven'));
+        const isTp2Hit = !isFlatten && !isSlHit && !isBeHit && (canonicalReason === 'tp2_hit' || meta.outcome_type === 'tp2_hit');
+        const isTp1Achieved = !isFlatten && !isSlHit && !isBeHit && !isTp2Hit && (canonicalReason === 'tp1_hit' || Boolean(meta.tp1_hit_at) || meta.outcome_type === 'tp1_hit');
 
-      const detectedMarket = s.market || (s.instrument?.includes('/') ? 'forex' : 'futures');
+        let realizedR: number;
+        if (isFlatten && (s.realized_r !== null && s.realized_r !== undefined)) {
+          realizedR = Number(s.realized_r);
+        } else if (isTp2Hit) {
+          realizedR = Number(((0.80 * r1) + (0.20 * r2)).toFixed(2));
+        } else if (isTp1Achieved) {
+          realizedR = Number((0.80 * r1).toFixed(2));
+        } else if (isBeHit) {
+          realizedR = 0.0;
+        } else if (isSlHit) {
+          realizedR = -1.0;
+        } else if (s.realized_r !== null && s.realized_r !== undefined) {
+          realizedR = Number(s.realized_r);
+        } else if (meta.realized_r !== undefined) {
+          realizedR = Number(meta.realized_r);
+        } else {
+          realizedR = -1.0;
+        }
 
-      return {
-        id: s.id,
-        setup_id: s.id,
-        instrument: s.instrument,
-        market: detectedMarket,
-        bias: s.bias || 'short',
-        strategy_id: 'elite_fractal',
-        conviction_score: s.conviction_score || 85,
-        outcome_type: s.invalidation_reason === 'tp2_hit' ? 'tp2_hit' : isTp1Achieved ? 'tp1_hit' : (s.invalidation_reason || meta.outcome_type || 'resolved'),
-        realized_r: realizedR,
-        realized_pl: realizedR,
-        entry_price: entryPrice,
-        entry_price_recorded: entryPrice,
-        initial_stop: s.initial_stop || meta.initial_stop || s.stop,
-        stop: s.stop,
-        tp1: s.tp1,
-        tp2: s.tp2,
-        r_multiple_1: r1,
-        r_multiple_2: r2,
-        mae: s.mae !== null && s.mae !== undefined ? Number(s.mae) : (meta.mae_r !== undefined ? Number(meta.mae_r) : null),
-        mfe: s.mfe !== null && s.mfe !== undefined ? Number(s.mfe) : (meta.mfe_r !== undefined ? Number(meta.mfe_r) : null),
-        execution_price: s.exit_price || meta.exit_price || (realizedR > 0 ? s.tp1 : s.stop),
-        execution_time: s.resolved_at || s.created_at,
-        time_signaled: s.created_at,
-        time_entered: s.entry_triggered_at || s.created_at,
-        time_exited: s.resolved_at || s.created_at,
-        duration_min: s.duration_min || meta.duration_min,
-        holding_duration_min: s.duration_min || meta.duration_min,
-        killzone_origin: s.killzone_origin,
-        created_at: s.created_at,
-        setup_market: detectedMarket,
-        invalidation_reason: s.invalidation_reason || meta.outcome_type,
-        spread_at_entry: s.spread_at_entry !== null && s.spread_at_entry !== undefined ? Number(s.spread_at_entry) : (meta.spread_at_entry ?? meta.spread_used ?? null),
-        is_news_window: Boolean(s.is_news_window || meta.is_news_window),
-        news_event_name: s.news_event_name || meta.news_event_name || null,
-        audit_status: s.audit_status || meta.audit_status || null,
-        audit_verified_at: s.audit_verified_at || meta.audit_verified_at || null,
-        trade_id: s.id,
-        metadata: s.metadata
-      };
-    });
+        const detectedMarket = s.market || (s.instrument?.includes('/') ? 'forex' : 'futures');
 
-    return res.json({ success: true, outcomes, resetAt, count: outcomes.length });
+        return {
+          id: s.id,
+          setup_id: s.id,
+          instrument: s.instrument,
+          market: detectedMarket,
+          bias: s.bias || 'short',
+          strategy_id: 'elite_fractal',
+          conviction_score: s.conviction_score || 85,
+          outcome_type: s.invalidation_reason === 'tp2_hit' ? 'tp2_hit' : isTp1Achieved ? 'tp1_hit' : (s.invalidation_reason || meta.outcome_type || 'resolved'),
+          realized_r: realizedR,
+          realized_pl: realizedR,
+          entry_price: entryPrice,
+          entry_price_recorded: entryPrice,
+          initial_stop: s.initial_stop || meta.initial_stop || s.stop,
+          stop: s.stop,
+          tp1: s.tp1,
+          tp2: s.tp2,
+          r_multiple_1: r1,
+          r_multiple_2: r2,
+          mae: s.mae !== null && s.mae !== undefined ? Number(s.mae) : (meta.mae_r !== undefined ? Number(meta.mae_r) : null),
+          mfe: s.mfe !== null && s.mfe !== undefined ? Number(s.mfe) : (meta.mfe_r !== undefined ? Number(meta.mfe_r) : null),
+          execution_price: s.exit_price || meta.exit_price || (realizedR > 0 ? s.tp1 : s.stop),
+          execution_time: s.resolved_at || s.created_at,
+          time_signaled: s.created_at,
+          time_entered: s.entry_triggered_at || s.created_at,
+          time_exited: s.resolved_at || s.created_at,
+          duration_min: s.duration_min || meta.duration_min,
+          holding_duration_min: s.duration_min || meta.duration_min,
+          killzone_origin: s.killzone_origin,
+          created_at: s.created_at,
+          setup_market: detectedMarket,
+          invalidation_reason: s.invalidation_reason || meta.outcome_type,
+          spread_at_entry: s.spread_at_entry !== null && s.spread_at_entry !== undefined ? Number(s.spread_at_entry) : (meta.spread_at_entry ?? meta.spread_used ?? null),
+          is_news_window: Boolean(s.is_news_window || meta.is_news_window),
+          news_event_name: s.news_event_name || meta.news_event_name || null,
+          audit_status: s.audit_status || meta.audit_status || null,
+          audit_verified_at: s.audit_verified_at || meta.audit_verified_at || null,
+          trade_id: s.id,
+          metadata: s.metadata
+        };
+      });
+
+      return { success: true, outcomes, resetAt, count: outcomes.length };
+    }, { clone: false });
+
+    return res.json(payload);
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -2758,14 +2779,19 @@ router.get('/exclusive-signals/state-machine', verifySuperAdmin, async (req: Req
 router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request, res: Response) => {
   try {
     const { scope = 'baseline', market = 'all' } = req.query;
+    const cacheKey = `ef_analytics:${scope}:${market}`;
 
+    const payload = await dbCache.cached('exclusive', cacheKey, 60_000, async () => {
     let resetAt: string | null = null;
     try {
       const resetRows = await queryDb<any>(`SELECT value FROM superadmin_strategy_settings WHERE key = 'elite_fractal_reset_at'`);
       if (resetRows.length > 0 && resetRows[0].value) resetAt = resetRows[0].value;
     } catch {}
 
-    let sql = `SELECT * FROM superadmin_edge_setups`;
+    let sql = `SELECT id, instrument, market, bias, conviction_score, signal_state, r_multiple_1, r_multiple_2,
+                      mae, mfe, realized_r, exit_reason, invalidation_reason, killzone_origin,
+                      created_at, entry_triggered_at, resolved_at, metadata
+               FROM superadmin_edge_setups`;
     const params: any[] = [];
     if (scope !== 'all_time' && resetAt) {
       sql += ` WHERE created_at >= ?`;
@@ -2975,7 +3001,7 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
       end: signalTimestamps.length > 0 ? signalTimestamps[signalTimestamps.length - 1] : null
     };
 
-    return res.json({
+    return {
       success: true,
       analytics: {
         ...overallMetrics,
@@ -2990,7 +3016,10 @@ router.get('/exclusive-signals/analytics', verifySuperAdmin, async (req: Request
         scope: resetAt && scope !== 'all_time' ? 'since_reset' : 'all_time',
         strategyId: 'elite_fractal'
       }
-    });
+    };
+    }, { clone: false });
+
+    return res.json(payload);
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
