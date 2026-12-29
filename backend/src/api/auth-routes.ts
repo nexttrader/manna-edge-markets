@@ -12,6 +12,17 @@ import {
   sanitizeUserForClient,
   SKOOL_UPGRADE_URL,
 } from '../auth/session-auth.js';
+import {
+  isMemberStrictlyActive,
+  createPasswordResetToken,
+  verifyPasswordResetToken,
+  consumePasswordResetToken,
+  sendPasswordResetEmailIfConfigured,
+  getPublicAppUrl,
+  MIN_RESET_PASSWORD_LENGTH,
+} from '../auth/password-reset.js';
+import { recordAuditLog } from '../db/user-management-store.js';
+import { createTicket } from '../db/ticket-store.js';
 
 const router = express.Router();
 
@@ -60,7 +71,7 @@ router.post('/auth/check-email', async (req: Request, res: Response) => {
       role: user.role,
       tier: user.tier,
       membershipTier: user.membershipTier,
-      membershipSource: user.membershipSource,
+      membershipSource: user.membershipSource?.startsWith('partner_mcp:') ? undefined : user.membershipSource,
       accessExpiresAt: user.accessExpiresAt,
       graceExpiresAt: user.graceExpiresAt,
       billingRenewalAt: user.billingRenewalAt,
@@ -77,7 +88,7 @@ router.post('/auth/check-email', async (req: Request, res: Response) => {
     role: user.role,
     tier: user.tier,
     membershipTier: user.membershipTier,
-    membershipSource: user.membershipSource,
+    membershipSource: user.membershipSource?.startsWith('partner_mcp:') ? undefined : user.membershipSource,
     accessExpiresAt: user.accessExpiresAt,
     graceExpiresAt: user.graceExpiresAt,
     billingRenewalAt: user.billingRenewalAt,
@@ -196,6 +207,173 @@ router.post('/auth/register', async (req: Request, res: Response) => {
 
   const token = createSessionToken(newUser);
   return res.json({ success: true, token, user: sanitizeUserForClient(newUser) });
+});
+
+// Self-Service Password Reset Request (strictly gated to verified active members)
+router.post('/auth/forgot-password', async (req: Request, res: Response) => {
+  try {
+    const rawEmail = req.body?.email;
+    if (!rawEmail || typeof rawEmail !== 'string' || !rawEmail.includes('@')) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    const email = rawEmail.trim().toLowerCase();
+    const rawUser = await findUserByEmail(email);
+    if (!rawUser) {
+      return res.status(404).json({
+        error: 'No Manna Edge Markets account was found for that email address.',
+        code: 'NOT_FOUND',
+        upgradeUrl: SKOOL_UPGRADE_URL,
+      });
+    }
+
+    const activeCheck = await isMemberStrictlyActive(rawUser);
+    if (!activeCheck.active) {
+      return res.status(403).json({
+        error: activeCheck.message,
+        code: activeCheck.code || 'MEMBERSHIP_INACTIVE',
+        upgradeUrl: activeCheck.upgradeUrl,
+      });
+    }
+
+    const user = activeCheck.user;
+    const requestedIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip;
+    const tokenResult = await createPasswordResetToken(user, requestedIp);
+
+    if (!tokenResult.success || !tokenResult.rawToken || !tokenResult.expiresAt) {
+      const statusCode = tokenResult.code === 'RATE_LIMITED' ? 429 : 500;
+      return res.status(statusCode).json({
+        error: tokenResult.error || 'Unable to initiate password reset right now.',
+        code: tokenResult.code || 'RESET_FAILED',
+      });
+    }
+
+    const resetUrl = `${getPublicAppUrl()}/reset-password?token=${encodeURIComponent(tokenResult.rawToken)}`;
+    const delivery = await sendPasswordResetEmailIfConfigured({
+      to: user.email,
+      name: user.name,
+      resetUrl,
+      expiresAt: tokenResult.expiresAt,
+    });
+
+    await recordAuditLog({
+      adminEmail: user.email,
+      adminRole: user.role,
+      action: 'PASSWORD_RESET_REQUESTED',
+      targetUserId: user.id,
+      detailsJson: JSON.stringify({
+        delivered: delivery.delivered,
+        provider: delivery.provider || 'manual_queue',
+        expiresAt: tokenResult.expiresAt,
+        error: delivery.delivered ? undefined : delivery.error,
+      }),
+    });
+
+    if (!delivery.delivered) {
+      try {
+        await createTicket({
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          currentTier: user.tier,
+          type: 'access_issue',
+          priority: 'high',
+          subject: `Password Reset Request — ${user.name}`,
+          body:
+            `Active member ${user.name} (${user.email}) requested a self-service password reset on Manna Edge Markets, ` +
+            `but automated email delivery is not configured yet (${delivery.error || 'no mailer'}). ` +
+            `Please verify and assist them with logging in.`,
+        });
+      } catch (_ticketErr) {
+        // Non-fatal: audit log already recorded
+      }
+    }
+
+    return res.json({
+      success: true,
+      delivered: delivery.delivered,
+      expiresAt: tokenResult.expiresAt,
+      message: delivery.delivered
+        ? `We've sent a password reset link to ${user.email}. It expires in 60 minutes and can only be used once.`
+        : `Your active Manna Edge Markets account (${user.email}) is verified. Automated reset email delivery isn't enabled yet, so our team has been notified to send your reset right away.`,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Internal server error', details: String(error) });
+  }
+});
+
+// Verify Password Reset Token (checks token validity + active membership status)
+router.get('/auth/verify-reset-token', async (req: Request, res: Response) => {
+  try {
+    const token = String(req.query.token || '').trim();
+    const result = await verifyPasswordResetToken(token);
+    if (!result.valid || !result.user || !result.tokenRow) {
+      const statusCode =
+        result.code === 'MEMBERSHIP_INACTIVE' ||
+        result.code === 'ACCESS_EXPIRED' ||
+        result.code === 'GRACE_EXPIRED' ||
+        result.code === 'ACCOUNT_PAUSED'
+          ? 403
+          : 400;
+      return res.status(statusCode).json({
+        valid: false,
+        code: result.code,
+        error: result.error,
+        upgradeUrl: result.upgradeUrl,
+      });
+    }
+
+    return res.json({
+      valid: true,
+      name: result.user.name,
+      email: result.user.email,
+      expiresAt: result.tokenRow.expires_at,
+    });
+  } catch (error) {
+    return res.status(500).json({ valid: false, error: 'Internal server error', details: String(error) });
+  }
+});
+
+// Complete Self-Service Password Reset (single-use token + active member re-check)
+router.post('/auth/reset-password', async (req: Request, res: Response) => {
+  try {
+    const { token, newPassword } = req.body || {};
+    if (!token || typeof token !== 'string') {
+      return res.status(400).json({ error: 'Reset token is required.', code: 'INVALID_TOKEN' });
+    }
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < MIN_RESET_PASSWORD_LENGTH) {
+      return res.status(400).json({
+        error: `Please choose a password with at least ${MIN_RESET_PASSWORD_LENGTH} characters.`,
+        code: 'WEAK_PASSWORD',
+      });
+    }
+
+    const result = await consumePasswordResetToken(token, newPassword);
+    if (!result.success || !result.user) {
+      const statusCode =
+        result.code === 'MEMBERSHIP_INACTIVE' ||
+        result.code === 'ACCESS_EXPIRED' ||
+        result.code === 'GRACE_EXPIRED' ||
+        result.code === 'ACCOUNT_PAUSED'
+          ? 403
+          : 400;
+      return res.status(statusCode).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+        upgradeUrl: result.upgradeUrl,
+      });
+    }
+
+    const sessionToken = createSessionToken(result.user);
+    return res.json({
+      success: true,
+      token: sessionToken,
+      user: sanitizeUserForClient(result.user),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Internal server error', details: String(error) });
+  }
 });
 
 // Sync user profile state dynamically on reload (also validates active session token if provided)

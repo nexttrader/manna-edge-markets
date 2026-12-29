@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -6,7 +6,7 @@ import { API_BASE, BOOK_DEMO_URL, SKOOL_UPGRADE_URL } from '../config';
 import './LoginPage.css';
 
 export interface LoginPageProps {
-  initialMode?: 'login' | 'demo';
+  initialMode?: 'login' | 'demo' | 'reset';
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
@@ -14,19 +14,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
   const location = useLocation();
   const { login } = useAuth();
 
-  const isExplicitDemo =
-    initialMode === 'demo' ||
-    location.pathname === '/signup' ||
-    location.pathname === '/trial' ||
-    new URLSearchParams(location.search).get('signup') === 'true' ||
-    new URLSearchParams(location.search).get('trial') === 'true' ||
-    new URLSearchParams(location.search).get('demo') === 'true';
+  const searchParams = new URLSearchParams(location.search);
+  const urlResetToken = searchParams.get('token') || searchParams.get('resetToken') || '';
+  const isResetMode =
+    initialMode === 'reset' ||
+    location.pathname === '/reset-password' ||
+    Boolean(urlResetToken);
 
-  // Auth Flow Steps: 'email' | 'create_password' | 'enter_password' | 'book_demo' | 'access_expired'
-  const [step, setStep] = useState<'email' | 'create_password' | 'enter_password' | 'book_demo' | 'access_expired'>(
-    isExplicitDemo ? 'book_demo' : 'email'
+  const isExplicitDemo =
+    !isResetMode &&
+    (initialMode === 'demo' ||
+      location.pathname === '/signup' ||
+      location.pathname === '/trial' ||
+      searchParams.get('signup') === 'true' ||
+      searchParams.get('trial') === 'true' ||
+      searchParams.get('demo') === 'true');
+
+  // Auth Flow Steps: 'email' | 'create_password' | 'enter_password' | 'forgot_password' | 'reset_password' | 'book_demo' | 'access_expired'
+  const [step, setStep] = useState<'email' | 'create_password' | 'enter_password' | 'forgot_password' | 'reset_password' | 'book_demo' | 'access_expired'>(
+    isResetMode ? 'reset_password' : isExplicitDemo ? 'book_demo' : 'email'
   );
   const [expiredNotice, setExpiredNotice] = useState<{ message: string; upgradeUrl: string } | null>(null);
+  const [resetToken, setResetToken] = useState(urlResetToken);
+  const [resetNotice, setResetNotice] = useState<{ delivered: boolean; message: string } | null>(null);
+  const [resetTokenState, setResetTokenState] = useState<'checking' | 'valid' | 'invalid'>('checking');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -49,6 +60,54 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Verify password reset token when opening /reset-password?token=...
+  useEffect(() => {
+    if (step !== 'reset_password') return;
+    if (!resetToken) {
+      setResetTokenState('invalid');
+      setError('No reset token found in this link. Request a new password reset below.');
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        setResetTokenState('checking');
+        setError(null);
+        const res = await fetch(`${API_BASE}/api/admin/auth/verify-reset-token?token=${encodeURIComponent(resetToken)}`);
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (res.status === 403 && (data.code === 'ACCESS_EXPIRED' || data.code === 'MEMBERSHIP_INACTIVE' || data.code === 'GRACE_EXPIRED' || data.code === 'ACCOUNT_PAUSED')) {
+          setExpiredNotice({
+            message: data.error || 'Only active Manna Edge Markets members can reset a password.',
+            upgradeUrl: data.upgradeUrl || SKOOL_UPGRADE_URL,
+          });
+          setStep('access_expired');
+          return;
+        }
+
+        if (!res.ok || !data.valid) {
+          setResetTokenState('invalid');
+          setError(data.error || 'This password reset link is invalid or has expired.');
+          return;
+        }
+
+        setEmail(data.email || '');
+        setUserInfo({ name: data.name || 'Member' });
+        setResetTokenState('valid');
+      } catch (err: any) {
+        if (cancelled) return;
+        setResetTokenState('invalid');
+        setError(err.message || 'Unable to verify reset link right now.');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [step, resetToken]);
 
   // Step 1: Check Email
   const handleCheckEmail = async (e: React.FormEvent) => {
@@ -252,11 +311,129 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
     }
   };
 
+  // Step 2E: Request Self-Service Password Reset (active members only)
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError(null);
+      setResetNotice(null);
+
+      const res = await fetch(`${API_BASE}/api/admin/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmedEmail }),
+      });
+
+      const data = await res.json();
+      setLoading(false);
+
+      if (res.status === 403 && (data.code === 'ACCESS_EXPIRED' || data.code === 'MEMBERSHIP_INACTIVE' || data.code === 'GRACE_EXPIRED' || data.code === 'ACCOUNT_PAUSED')) {
+        setExpiredNotice({
+          message: data.error || 'Only active Manna Edge Markets members can reset a password.',
+          upgradeUrl: data.upgradeUrl || SKOOL_UPGRADE_URL,
+        });
+        setStep('access_expired');
+        return;
+      }
+
+      if (!res.ok || !data.success) {
+        setError(data.error || 'Unable to request password reset right now.');
+        return;
+      }
+
+      setResetNotice({
+        delivered: Boolean(data.delivered),
+        message: data.message || 'Password reset instructions have been processed.',
+      });
+    } catch (err: any) {
+      setLoading(false);
+      setError(err.message || 'Unable to request password reset right now.');
+    }
+  };
+
+  // Step 2F: Complete Password Reset with single-use token
+  const handleCompletePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!password || password.length < 6) {
+      setError('Please choose a password with at least 6 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match. Please re-enter your password.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError(null);
+
+      const res = await fetch(`${API_BASE}/api/admin/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: resetToken, newPassword: password }),
+      });
+
+      const data = await res.json();
+      setLoading(false);
+
+      if (res.status === 403 && (data.code === 'ACCESS_EXPIRED' || data.code === 'MEMBERSHIP_INACTIVE' || data.code === 'GRACE_EXPIRED' || data.code === 'ACCOUNT_PAUSED')) {
+        setExpiredNotice({
+          message: data.error || 'Only active Manna Edge Markets members can reset a password.',
+          upgradeUrl: data.upgradeUrl || SKOOL_UPGRADE_URL,
+        });
+        setStep('access_expired');
+        return;
+      }
+
+      if (!res.ok || !data.success) {
+        setError(data.error || 'Failed to reset password. Please request a new reset link.');
+        return;
+      }
+
+      const activeUser = data.user;
+      login(
+        activeUser.email,
+        activeUser.role,
+        activeUser.name,
+        activeUser.tier,
+        activeUser.mustChangePassword,
+        activeUser.isTrial,
+        activeUser.trialDaysRemaining,
+        activeUser.trialExpired,
+        activeUser.trialExpiresAt,
+        activeUser.customFeatures,
+        {
+          token: data.token,
+          status: activeUser.status,
+          membershipTier: activeUser.membershipTier,
+          membershipSource: activeUser.membershipSource,
+          accessExpiresAt: activeUser.accessExpiresAt,
+          billingRenewalAt: activeUser.billingRenewalAt,
+          graceExpiresAt: activeUser.graceExpiresAt,
+          revokedReason: activeUser.revokedReason,
+        }
+      );
+      navigate(activeUser.role === 'admin' || activeUser.role === 'super_admin' ? '/admin' : '/dashboard');
+    } catch (err: any) {
+      setLoading(false);
+      setError(err.message || 'Unable to reset password right now.');
+    }
+  };
+
   const handleResetStep = () => {
     setStep('email');
     setPassword('');
     setConfirmPassword('');
     setUnregisteredEmail(null);
+    setResetNotice(null);
+    setResetToken('');
     setError(null);
   };
 
@@ -472,9 +649,167 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
               {loading ? 'Signing In...' : '🚀 Sign In to Trading Desk'}
             </button>
 
-            <button type="button" onClick={handleResetStep} className="btn-back-step font-mono">
-              ← Change Email
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
+              <button
+                type="button"
+                onClick={handleResetStep}
+                className="btn-back-step font-mono"
+                style={{ padding: '6px 0', marginTop: 0 }}
+              >
+                ← Change Email
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPassword('');
+                  setConfirmPassword('');
+                  setResetNotice(null);
+                  setError(null);
+                  setStep('forgot_password');
+                }}
+                className="btn-back-step font-mono"
+                style={{ padding: '6px 0', marginTop: 0, color: '#f5e096', fontWeight: 700 }}
+              >
+                Forgot password?
+              </button>
+            </div>
+            <p className="font-mono" style={{ margin: 0, fontSize: '0.72rem', color: '#94a3b8', textAlign: 'center' }}>
+              Your email address is your login — there is no separate username.
+            </p>
+          </form>
+        )}
+
+        {/* STEP 2E: FORGOT PASSWORD REQUEST (ACTIVE MEMBERS ONLY) */}
+        {step === 'forgot_password' && (
+          <form onSubmit={handleForgotPassword} className="login-form">
+            <div className="welcome-banner glass-card font-mono">
+              <div className="welcome-icon">🔐</div>
+              <div>
+                <h4>Reset Your Password</h4>
+                <p>Available for verified active Manna Edge Markets members. Your email is your login (no separate username).</p>
+              </div>
+            </div>
+
+            {resetNotice && (
+              <div
+                className="font-mono"
+                style={{
+                  background: 'rgba(16, 185, 129, 0.14)',
+                  border: '1px solid rgba(16, 185, 129, 0.5)',
+                  color: '#a7f3d0',
+                  padding: '12px 14px',
+                  borderRadius: '8px',
+                  fontSize: '0.82rem',
+                  lineHeight: 1.5,
+                }}
+              >
+                {resetNotice.message}
+              </div>
+            )}
+
+            <div className="form-group">
+              <label className="font-mono">Active Member Email</label>
+              <input
+                type="email"
+                placeholder="name@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="font-mono"
+                autoFocus
+                required
+              />
+            </div>
+
+            <button type="submit" className="btn-submit font-mono" disabled={loading}>
+              {loading ? 'Verifying Membership...' : 'Send Reset Link'}
             </button>
+
+            <button type="button" onClick={handleResetStep} className="btn-back-step font-mono">
+              ← Back to Sign In
+            </button>
+          </form>
+        )}
+
+        {/* STEP 2F: SET NEW PASSWORD FROM SINGLE-USE RESET LINK */}
+        {step === 'reset_password' && (
+          <form onSubmit={handleCompletePasswordReset} className="login-form">
+            {resetTokenState === 'checking' && (
+              <div className="welcome-banner glass-card font-mono">
+                <div className="welcome-icon">⏳</div>
+                <div>
+                  <h4>Verifying Reset Link...</h4>
+                  <p>Checking link validity and confirming your active Manna Edge Markets membership.</p>
+                </div>
+              </div>
+            )}
+
+            {resetTokenState === 'invalid' && (
+              <>
+                <button
+                  type="button"
+                  className="btn-submit font-mono"
+                  onClick={() => {
+                    setError(null);
+                    setResetNotice(null);
+                    setResetToken('');
+                    setStep('forgot_password');
+                  }}
+                >
+                  Request a New Reset Link
+                </button>
+                <button type="button" onClick={handleResetStep} className="btn-back-step font-mono">
+                  ← Back to Sign In
+                </button>
+              </>
+            )}
+
+            {resetTokenState === 'valid' && (
+              <>
+                <div className="welcome-banner glass-card font-mono">
+                  <div className="welcome-icon">🔑</div>
+                  <div>
+                    <h4>Set a New Password</h4>
+                    <p>Verified active member: <strong>{userInfo?.name || email}</strong>. Choose a new password (at least 6 characters).</p>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="font-mono">Account Email</label>
+                  <input type="text" value={email} disabled className="font-mono disabled-input" />
+                </div>
+
+                <div className="form-group">
+                  <label className="font-mono">New Password</label>
+                  <input
+                    type="password"
+                    placeholder="At least 6 characters"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="font-mono"
+                    minLength={6}
+                    autoFocus
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="font-mono">Confirm New Password</label>
+                  <input
+                    type="password"
+                    placeholder="Re-enter new password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="font-mono"
+                    minLength={6}
+                    required
+                  />
+                </div>
+
+                <button type="submit" className="btn-submit font-mono" disabled={loading}>
+                  {loading ? 'Saving Password...' : 'Save New Password & Sign In'}
+                </button>
+              </>
+            )}
           </form>
         )}
 

@@ -550,6 +550,19 @@ export async function initializeDatabase(): Promise<void> {
                     CREATE INDEX IF NOT EXISTS idx_user_profiles_status ON user_profiles(status);
                     CREATE INDEX IF NOT EXISTS idx_coupons_created_desc ON coupons(created_at DESC);
 
+                    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                        id TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        email TEXT NOT NULL,
+                        token_hash TEXT NOT NULL UNIQUE,
+                        expires_at TEXT NOT NULL,
+                        used_at TEXT,
+                        requested_ip TEXT,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_created ON password_reset_tokens(user_id, created_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_email ON password_reset_tokens(email);
+
                     CREATE TABLE IF NOT EXISTS system_uptime_daily (
                         day_utc TEXT PRIMARY KEY,
                         scheduled_runs INTEGER DEFAULT 0,
@@ -825,6 +838,18 @@ export async function initializeDatabase(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_user_tag_mappings_tag_id ON user_tag_mappings(tag_id);
         CREATE INDEX IF NOT EXISTS idx_user_profiles_status ON user_profiles(status);
         CREATE INDEX IF NOT EXISTS idx_coupons_created_desc ON coupons(created_at DESC);
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          expires_at TEXT NOT NULL,
+          used_at TEXT,
+          requested_ip TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_created ON password_reset_tokens(user_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_email ON password_reset_tokens(email);
       `);
     } catch {}
 
