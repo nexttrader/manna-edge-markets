@@ -36,9 +36,6 @@ import edgeFinderRoutes from './api/edge-finder-routes';
 import mtfSignalsRoutes from './api/mtf-signals-routes';
 import coachPicksRoutes from './api/coach-picks-routes';
 import webhookRoutes from './api/webhook-routes';
-import partnerMcpRoutes from './api/partner-mcp-routes';
-import partnerMcpAdminRoutes from './api/partner-mcp-admin-routes';
-import { initializePartnerMcpTables } from './db/partner-mcp-store';
 import { enforceMemberAccess } from './auth/session-auth';
 import { startMtfLifecycleLoop, stopMtfLifecycleLoop } from './discovery/mtf-style-tracker';
 import { startMtfDiscoveryWarmup, stopMtfDiscoveryWarmup } from './discovery/mtf-style-signals';
@@ -79,11 +76,9 @@ app.use((req: any, _res: Response, next: NextFunction) => {
 
 // Routes
 app.use('/api/webhooks', webhookRoutes);
-app.use('/api/partner-mcp', partnerMcpRoutes);
 app.use('/api', enforceMemberAccess);
 app.use('/api', setupRoutes);
 app.use('/api/admin', adminRoutes);
-app.use('/api/super-admin/partner-mcp', partnerMcpAdminRoutes);
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/super-admin/broker-feed', brokerFeedRoutes);
 app.use('/api/admin/system', userManagementRoutes);
@@ -144,7 +139,6 @@ async function startServer() {
     try {
         logger.info('Initializing database...');
         await initializeDatabase();
-        await initializePartnerMcpTables();
         brokerFeedDispatcher.start();
 
         logger.info('Starting IBKR price streaming daemon (if enabled)...');
