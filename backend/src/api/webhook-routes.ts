@@ -4,6 +4,7 @@ import { findUserByEmail, upsertUser, UserProfile } from '../db/user-store.js';
 import { recordAuditLog, sendNotificationToUser } from '../db/user-management-store.js';
 import { publishEvents } from '../notifications/signal-events.js';
 import { MANNA_LOGIN_URL, SKOOL_UPGRADE_URL } from '../auth/session-auth.js';
+import { getKajabiSyncConfigStatus, reconcileKajabiPurchases } from '../integrations/kajabi-sync.js';
 
 const router = Router();
 
@@ -194,7 +195,7 @@ interface MembershipActionResult {
   body: Record<string, any>;
 }
 
-async function processMembershipAction(input: MembershipActionInput): Promise<MembershipActionResult> {
+export async function processMembershipAction(input: MembershipActionInput): Promise<MembershipActionResult> {
   const action = typeof input.action === 'string' ? input.action.trim().toLowerCase() : '';
   const email = normalizeEmail(input.email);
   const auditActor = input.auditActor || 'KDT Membership Webhook';
@@ -740,7 +741,20 @@ router.get('/kajabi/health', (_req: Request, res: Response) => {
     activateUrl: MANNA_ACTIVATE_URL,
     kajabiResetUrl: KAJABI_RESET_URL,
     defaultRevokeGraceHours: getDefaultGraceHours(),
+    apiSync: getKajabiSyncConfigStatus(),
   });
+});
+
+router.get('/kajabi/sync-status', (_req: Request, res: Response) => {
+  res.json({ ok: true, ...getKajabiSyncConfigStatus() });
+});
+
+router.post('/kajabi/sync-now', async (req: Request, res: Response) => {
+  if (!verifyKajabiWebhookAuth(req, res)) {
+    return;
+  }
+  const summary = await reconcileKajabiPurchases();
+  return res.status(summary.error ? 502 : 200).json({ ok: !summary.error, summary });
 });
 
 router.get('/stripe/health', (_req: Request, res: Response) => {

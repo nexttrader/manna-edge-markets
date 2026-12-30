@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { getAllUsers, pauseUserSubscription, resumeUserSubscription, upsertUser } from '../db/user-store.js';
 import { sendNotificationToUser, recordAuditLog } from '../db/user-management-store.js';
 import { evaluateAndSyncUserAccess, SKOOL_UPGRADE_URL } from '../auth/session-auth.js';
+import { reconcileKajabiPurchases } from '../integrations/kajabi-sync.js';
 
 /**
  * Fast sweep (runs every 5 minutes) to finalize expired 24-hour grace windows
@@ -188,6 +189,18 @@ export function startSubscriptionScheduler() {
       }
     } catch (e: any) {
       console.error('⚠️ Error running 5-minute grace expiry sweep:', e.message);
+    }
+  });
+
+  // 15-minute Kajabi Public API reconciliation (auto-catches PayPal & Stripe cancellations when KAJABI_API_KEY/SECRET are set)
+  cron.schedule('*/15 * * * *', async () => {
+    try {
+      const res = await reconcileKajabiPurchases();
+      if (res.ran && (res.revokedCount > 0 || res.reactivatedCount > 0)) {
+        console.log(`🔄 Kajabi API sync: revoked ${res.revokedCount}, reactivated ${res.reactivatedCount} across ${res.offersChecked} offers.`);
+      }
+    } catch (e: any) {
+      console.error('⚠️ Error running Kajabi API sync:', e.message);
     }
   });
 
