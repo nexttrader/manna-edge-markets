@@ -39,7 +39,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
   const [resetNotice, setResetNotice] = useState<{ delivered: boolean; message: string } | null>(null);
   const [resetTokenState, setResetTokenState] = useState<'checking' | 'valid' | 'invalid'>('checking');
 
-  const [email, setEmail] = useState('');
+  const urlEmail = searchParams.get('email') || '';
+  const [email, setEmail] = useState(urlEmail);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [unregisteredEmail, setUnregisteredEmail] = useState<string | null>(null);
@@ -565,6 +566,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialMode }) => {
                     <>Set up your private password below to activate your <strong>Administrative Access</strong>.</>
                   ) : userInfo?.membershipTier === 'trial_7day' ? (
                     <>Your <strong>7-Day Full Access Pass</strong> is active! Create your password below to launch Manna Edge Markets.</>
+                  ) : userInfo?.membershipTier === 'fast_track_2mo' ? (
+                    <>Your <strong>2-Month Fast Track Access</strong> is active! Create your password below to launch Manna Edge Markets.</>
                   ) : userInfo?.membershipTier === 'premium' || userInfo?.membershipTier === 'vip' ? (
                     <>Your <strong>Kingdom Day Traders {userInfo.membershipTier.toUpperCase()} Membership</strong> is active! Create your password below to launch Manna Edge Markets.</>
                   ) : userInfo?.isTrial ? (

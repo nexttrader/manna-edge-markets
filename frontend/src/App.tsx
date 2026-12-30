@@ -195,6 +195,7 @@ function App() {
           } 
         />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/activate" element={<LoginPage />} />
         <Route path="/reset-password" element={<LoginPage initialMode="reset" />} />
         <Route path="/signup" element={<LoginPage initialMode="demo" />} />
         <Route path="/trial" element={<LoginPage initialMode="demo" />} />
